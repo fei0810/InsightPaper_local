@@ -222,8 +222,8 @@
     <string name="keeping_wifi_lost">Wi‑Fi 断了，没存完的下次再存。</string>
     <string name="offline_cache">上次看到的</string>
     <string name="privacy">隐私</string>
-    <string name="privacy_body">Wisp Study 不收集任何信息：没有账号，没有统计，没有第三方服务，也不用 Google 的服务。手机和电脑之间的内容经过中转服务器时是加密的，服务器读不到，也不保存到磁盘上。</string>
-    <string name="privacy_camera">相机只用来读配对二维码，画面不保存、不发送。</string>
+    <string name="privacy_body">Wisp Study 不收集任何信息：没有账号，没有统计，没有第三方服务，也不用 Google 的服务。手机和电脑之间的内容经过中转服务器时是加密的，服务器读不到内容。</string>
+    <string name="privacy_camera">相机用于扫码配对和扫描签名。笔迹保存在本机，只有点「发到电脑」才发送笔迹，原照片不发送。</string>
     <string name="about">关于</string>
     <string name="version">版本</string>
     <string name="about_body">手机上看的是电脑上 Wisp Study 里的文献库；文献、全文、助手和模型的 Key 都留在电脑上。</string>

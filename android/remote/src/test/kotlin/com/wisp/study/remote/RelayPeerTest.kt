@@ -93,6 +93,51 @@ class RelayPeerTest {
     private fun test(body: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { withTimeout(30_000) { body() } }
 
     @Test
+    fun readingResumesAndOnlyTheMaskIsSent() = test {
+        val file = "wisp_" + "a".repeat(48)
+        val ink = Ink(2, 1, byteArrayOf(-1,0))
+        relay.desk = { request ->
+            val id = request.head.at("id")
+            when (request.head.at("do").text) {
+                "reading" -> listOf(Frame(jsonOf("v" to 1, "re" to id, "ok" to mapOf("items" to listOf(mapOf("id" to file))))))
+                "readingFile" -> parts(id, FILE, request.head.at("from").int!!)
+                "signature" -> {
+                    assertArrayEquals(ink.mask, request.body)
+                    assertEquals(2, request.head.at("width").int)
+                    listOf(Frame(jsonOf("v" to 1, "re" to id, "ok" to emptyMap<String, String>())))
+                }
+                else -> listOf(Frame(jsonOf("v" to 1, "re" to id, "ok" to emptyMap<String, String>())))
+            }
+        }
+        val peer = peer()
+        assertEquals(file, peer.waitingPdfs().single().at("id").text)
+        val dir = Files.createTempDirectory("reading").toFile()
+        try {
+            val cache = PdfCache(dir, 100)
+            File(dir, cache.name(file, peer.cacheScope) + ".part").writeBytes(FILE.copyOf(800))
+            val held = cache.fetch(file, "", "", peer, reading = true) { _, _ -> }
+            assertArrayEquals(FILE, held.readBytes())
+            assertEquals(800, relay.heads.last().at("from").int)
+            peer.received(file)
+            peer.sendSignature(ink)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
+    fun inkFollowsTheStrokesAndStaysOnThePage() {
+        val pixels = IntArray(100*60) { -1 }
+        assertNull(Ink.extract(100,60,pixels))
+        for (x in 10..69) pixels[20*100+x] = 0
+        for (y in 20..39) pixels[y*100+10] = 0
+        val ink = Ink.extract(100,60,pixels)!!
+        assertEquals(60, ink.width)
+        assertEquals(20, ink.height)
+        assertEquals(-16777216, ink.pixels().first())
+        assertEquals(0, ink.pixels().last())
+        assertEquals(Stamp(90f, 90f, 30f, 10f), ink.rect(120f,100f,1f,1f,0.25f))
+    }
+
+    @Test
     fun helloOpensTheRoomAndIsAnswered() = test {
         val hello = peer().hello()
         assertEquals("书房的 Mac", hello.name)

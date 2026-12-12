@@ -44,12 +44,25 @@ final class ShareModel {
     var tags: [String] { state?.tags?[library] ?? [] }
 
     func load() async {
-        guard let state, !state.libraries.isEmpty else { phase = .unpaired; return }
-        library = state.libraries.first { $0.id == state.last }?.id ?? state.libraries[0].id
-        whole = state.whole ?? false
         let items = context?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
         shared = await Self.extract(items)
+        guard let state, !state.libraries.isEmpty else { phase = pdf ? .ready : .unpaired; return }
+        library = state.libraries.first { $0.id == state.last }?.id ?? state.libraries[0].id
+        whole = state.whole ?? false
         phase = shared == nil ? .unusable : .ready
+    }
+
+    var pdf: Bool {
+        if case .file(_, let name) = shared { return name.lowercased().hasSuffix(".pdf") }
+        return false
+    }
+
+    func keep() {
+        guard case .file(let url, let name) = shared, pdf else { return }
+        do {
+            try OutboxStore.keepForReading(url, name: name)
+            done()
+        } catch { problem = String(localized: "这个文件读不出来。") }
     }
 
     /// Writes the item into the outbox; the sheet closes a moment later.
@@ -203,20 +216,28 @@ struct ShareSheet: View {
                     if let shared = model.shared {
                         Section { SharedRow(shared: shared) }
                     }
-                    Section {
-                        Picker("文献库", selection: $model.library) {
-                            ForEach(model.libraries, id: \.id) { library in
-                                Text(verbatim: library.name).tag(library.id)
-                            }
+                    if model.phase == .ready && model.pdf {
+                        Section {
+                            Button("仅加入本机待读") { model.keep() }
+                            if model.libraries.isEmpty, let problem = model.problem { Text(verbatim: problem).foregroundStyle(.red) }
                         }
-                        .disabled(model.phase == .added)
-                    } footer: {
-                        if let problem = model.problem {
-                            Text(verbatim: problem).foregroundStyle(.orange)
-                        } else if model.phase == .added {
-                            Label { Text("已存进待发箱，打开 Wisp Study 时发到电脑") } icon: { Image(systemName: "checkmark.circle.fill") }
-                        } else {
-                            Text("打开 Wisp Study 时发到电脑")
+                    }
+                    if !model.libraries.isEmpty {
+                        Section {
+                            Picker("文献库", selection: $model.library) {
+                                ForEach(model.libraries, id: \.id) { library in
+                                    Text(verbatim: library.name).tag(library.id)
+                                }
+                            }
+                            .disabled(model.phase == .added)
+                        } footer: {
+                            if let problem = model.problem {
+                                Text(verbatim: problem).foregroundStyle(.orange)
+                            } else if model.phase == .added {
+                                Label { Text("已存进待发箱，打开 Wisp Study 时发到电脑") } icon: { Image(systemName: "checkmark.circle.fill") }
+                            } else {
+                                Text("打开 Wisp Study 时发到电脑")
+                            }
                         }
                     }
                     if case .text(let text) = model.shared {
@@ -233,7 +254,7 @@ struct ShareSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     switch model.phase {
-                    case .ready: Button("添加") { model.add() }.disabled(model.library.isEmpty)
+                    case .ready: if !model.library.isEmpty { Button("添加") { model.add() } }
                     case .added: Button("完成") { model.done() }
                     default: Button("好") { model.cancel() }
                     }

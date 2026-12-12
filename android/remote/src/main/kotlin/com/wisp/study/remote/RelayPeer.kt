@@ -172,11 +172,25 @@ class RelayPeer(
         return shelf.answer(tool, args, { state.value }) { request(mapOf("do" to "call", "tool" to tool, "args" to args)) }
     }
 
-    override fun file(library: String, paper: String, file: String, from: Long): Flow<FilePart> {
+    private val hints = Channel<Unit>(Channel.CONFLATED)
+    val readingHints = hints.receiveAsFlow()
+    fun checkReading() { hints.trySend(Unit) }
+    suspend fun waitingPdfs() = request(mapOf("do" to "reading")).json.at("items").list
+    suspend fun received(id: String) { request(mapOf("do" to "received", "file" to id)) }
+    suspend fun sendSignature(ink: Ink) {
+        request(mapOf("do" to "signature", "width" to ink.width, "height" to ink.height), body = ink.mask)
+    }
+
+    fun readingFile(file: String, from: Long) = parts(mapOf("do" to "readingFile", "file" to file, "from" to from))
+
+    override fun file(library: String, paper: String, file: String, from: Long) =
+        parts(mapOf("do" to "file", "library" to library, "paper" to paper, "file" to file, "from" to from))
+
+    private fun parts(head: Map<String, Any?>): Flow<FilePart> {
         // Where the next byte goes. A part from before it came again (the request was sent again by another relay, and
         // answered there from its start): what is already here of it is passed over.
         var at = -1L
-        return stream(mapOf("do" to "file", "library" to library, "paper" to paper, "file" to file, "from" to from)).transformWhile { frame ->
+        return stream(head).transformWhile { frame ->
             error(frame)?.let { throw it }
             val part = frame.head.at("part")
             val start = part.at("from").long ?: throw PeerError(PeerError.Code.BROKEN)
@@ -632,6 +646,7 @@ class RelayPeer(
             if (re != null) synchronized(lock) { waiting[re] }?.close(PeerError(PeerError.Code.APP_TOO_OLD))
             return
         }
+        if (opened.head.at("note").at("kind").str == "reading") { checkReading(); return }
         if (opened.head.at("note").at("kind").str == "notice") {
             Notice.of(opened.head.at("note"))?.let { noticed.trySend(it) }
             return

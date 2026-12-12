@@ -38,6 +38,7 @@ class AppState(private val context: Context) {
 
     val scope: CoroutineScope = MainScope()
     private val store = PairingStore(context)
+    val reading = ReadingList(context)
     val cache = PdfCache(File(context.cacheDir, "pdf"))
     val updates = Updates(context, scope)
     /** 播客: the player, which plays on while the screens come and go. */
@@ -64,6 +65,7 @@ class AppState(private val context: Context) {
     var route by mutableStateOf<Route?>(null); private set
     /** Whether the phone is on Wi-Fi or Ethernet, where the computer's own relay may be. */
     @Volatile private var localNetwork = false
+    private var readingJob: Job? = null
     private var presenceJob: Job? = null
     private var routeJob: Job? = null
     private var noticesJob: Job? = null
@@ -159,7 +161,7 @@ class AppState(private val context: Context) {
         peer?.cameToFront()
         synchronized(doneAway) { doneAway.clear() }
         outbox?.prune()
-        if (presence == Presence.HERE) sendOutbox()
+        if (presence == Presence.HERE) { sendOutbox(); checkReading() }
     }
 
     /** The name the person gave the phone in its settings, or its model. */
@@ -218,6 +220,9 @@ class AppState(private val context: Context) {
         outbox = box
         outboxJob = box?.let { scope.launch { it.items.collect { items -> if (this@AppState.peer === peer) outboxItems = items } } }
         if (box != null && peer is RelayPeer && box.dueCount > 0) OutboxWorker.schedule(context, peer.keys.room)
+        if (peer is RelayPeer) readingJob = scope.launch {
+            peer.readingHints.collect { if (this@AppState.peer === peer) reading.receive(peer) }
+        }
         presenceJob = scope.launch {
             peer.presence().collect { state ->
                 if (this@AppState.peer !== peer) return@collect
@@ -225,10 +230,14 @@ class AppState(private val context: Context) {
                 presence = state
                 if (state == Presence.UNPAIRED) ended()
                 // The computer is back: what waits goes.
-                if (state == Presence.HERE && was != Presence.HERE) sendOutbox()
+                if (state == Presence.HERE && was != Presence.HERE) { sendOutbox(); checkReading() }
             }
         }
         // `hello` is said by the shelf, the first screen of every peer.
+    }
+
+    private fun checkReading() {
+        if (hello?.reading == true && presence == Presence.HERE) (peer as? RelayPeer)?.checkReading()
     }
 
     /** Asks the computer for its name and libraries; called again when the shelf is pulled. Gives the error, if any. */
@@ -238,6 +247,7 @@ class AppState(private val context: Context) {
             val hello = peer.hello()
             if (this.peer !== peer) return null
             this.hello = hello
+            checkReading()
             val pairing = pairing
             if (mode == Mode.PAIRED && pairing != null && hello.name.isNotEmpty() && pairing.name != hello.name) {
                 this.pairing = pairing.copy(name = hello.name).also { store.pairing = it }
@@ -270,6 +280,8 @@ class AppState(private val context: Context) {
         listening.stop()
         makings.stopAll()
         quoting.forget()
+        readingJob?.cancel()
+        readingJob = null
         presenceJob?.cancel()
         presenceJob = null
         routeJob?.cancel()

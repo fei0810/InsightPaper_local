@@ -1,6 +1,296 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "从本机待读中删除这份 PDF？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this PDF from this phone?"
+          }
+        }
+      }
+    },
+    "删除本机签名？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete the signature from this phone?"
+          }
+        }
+      }
+    },
+    "%@（已签名）.pdf": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (signed).pdf"
+          }
+        }
+      }
+    },
+    "待读与签名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading & signatures"
+          }
+        }
+      }
+    },
+    "仅加入本机待读": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep in reading list only"
+          }
+        }
+      }
+    },
+    "待读": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading list"
+          }
+        }
+      }
+    },
+    "打开本机 PDF": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a local PDF"
+          }
+        }
+      }
+    },
+    "读完移除": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from this phone"
+          }
+        }
+      }
+    },
+    "收取 PDF": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Receive PDFs"
+          }
+        }
+      }
+    },
+    "正在接收 PDF": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Receiving PDF"
+          }
+        }
+      }
+    },
+    "从电脑发送 PDF，或在这里打开文件。收到的文件可离线阅读。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send a PDF from your computer or open one here. Received files are available offline."
+          }
+        }
+      }
+    },
+    "这些副本留在本机，取消配对后仍保留。向左滑动可移除。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These copies stay on this phone after unpairing. Swipe left to remove one."
+          }
+        }
+      }
+    },
+    "分享 PDF": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share PDF"
+          }
+        }
+      }
+    },
+    "签署 PDF": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign PDF"
+          }
+        }
+      }
+    },
+    "手写签名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handwritten signature"
+          }
+        }
+      }
+    },
+    "扫描签名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan signature"
+          }
+        }
+      }
+    },
+    "从照片提取": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a photo"
+          }
+        }
+      }
+    },
+    "在白纸上用深色笔签名，取景时只保留签名。只保存确认后的笔迹。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in dark ink on white paper. Frame just the signature. Only the ink you confirm is saved."
+          }
+        }
+      }
+    },
+    "保存签名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save signature"
+          }
+        }
+      }
+    },
+    "放弃这次扫描": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard scan"
+          }
+        }
+      }
+    },
+    "删除本机签名": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete local signature"
+          }
+        }
+      }
+    },
+    "发到电脑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send to computer"
+          }
+        }
+      }
+    },
+    "发送笔迹并替换电脑上保存的签名？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send this signature and replace the one saved on the computer?"
+          }
+        }
+      }
+    },
+    "已发到电脑。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent to computer."
+          }
+        }
+      }
+    },
+    "没有识别到笔迹，请重新拍摄。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No ink detected. Try another photo."
+          }
+        }
+      }
+    },
+    "签名大小": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signature size"
+          }
+        }
+      }
+    },
+    "拖动签名调整位置。签名是图像，副本会加入本机待读。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag to place the signature image. A copy will be added to your reading list."
+          }
+        }
+      }
+    },
+    "另存副本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save a copy"
+          }
+        }
+      }
+    },
+    "无法签署受保护或打不开的 PDF。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot sign a protected or unreadable PDF."
+          }
+        }
+      }
+    },
     "\n我的笔记：%@": {
       "localizations": {
         "en": {
@@ -104,12 +394,12 @@
     "Wisp Study": {
       "shouldTranslate": false
     },
-    "Wisp Study 不收集任何信息：没有账号，没有统计，没有第三方服务。手机和电脑之间的内容经过中转服务器时是加密的，服务器读不到，也不保存到磁盘上。": {
+    "Wisp Study 不收集任何信息：没有账号，没有统计，没有第三方服务。手机和电脑之间的内容经过中转服务器时是加密的，服务器读不到内容。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wisp Study collects nothing: no account, no analytics, no third-party services. What passes between the phone and the computer is encrypted on its way through the relay; the relay cannot read it and does not write it to disk."
+            "value": "Wisp Study collects nothing: no account, no analytics, no third-party services. What passes between the phone and the computer is encrypted on its way through the relay; the relay cannot read it."
           }
         }
       }
@@ -1741,12 +2031,12 @@
         }
       }
     },
-    "相机只用来读配对二维码，画面不保存、不发送。": {
+    "相机用于扫码配对和扫描签名。笔迹保存在本机，只有点「发到电脑」才发送笔迹，原照片不发送。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The camera is used only to read the pairing QR code; nothing it sees is kept or sent."
+            "value": "The camera scans pairing codes and signatures. Ink stays on the phone unless you choose Send to computer. The photo is never sent."
           }
         }
       }

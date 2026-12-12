@@ -67,6 +67,7 @@ struct ShelfView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                ReadingButton(compact: true)
                 Button { settings = true } label: { Image(systemName: "gearshape") }
                     .accessibilityLabel(Text("设置"))
                     .accessibilityIdentifier("settings")

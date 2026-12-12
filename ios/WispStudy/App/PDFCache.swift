@@ -31,7 +31,7 @@ actor PDFCache {
 
     /// Fetches a file from the computer in parts, reporting the bytes held of the total, and checks the
     /// hash of the whole when the computer gave one. A break leaves the part file to go on from.
-    func fetch(_ file: String, library: String, paper: String, peer: any Peer, progress: @Sendable @escaping (Int, Int) -> Void) async throws -> URL {
+    func fetch(_ file: String, library: String, paper: String, peer: any Peer, reading: Bool = false, progress: @Sendable @escaping (Int, Int) -> Void) async throws -> URL {
         if let url = cached(file, scope: peer.cacheScope) { return url }
         let base = name(file, scope: peer.cacheScope)
         let part = folder.appendingPathComponent(base + ".part")
@@ -41,7 +41,11 @@ actor PDFCache {
         defer { try? handle.close() }
         var held = Int(try handle.seekToEnd())
         var hash: String?
-        for try await piece in peer.file(library: library, paper: paper, file: file, from: held) {
+        let parts: AsyncThrowingStream<FilePart, Error>
+        if reading, let relay = peer as? RelayPeer { parts = relay.readingFile(file, from: held) }
+        else { parts = peer.file(library: library, paper: paper, file: file, from: held) }
+        var finished = false
+        for try await piece in parts {
             if piece.from != held {
                 // The computer started elsewhere (the file changed there): the part is begun again.
                 guard piece.from == 0 else { throw PeerError.broken() }
@@ -52,10 +56,11 @@ actor PDFCache {
             held += piece.bytes.count
             if let sha = piece.sha256 { hash = sha }
             progress(held, piece.total)
-            if piece.last { break }
+            if piece.last { finished = held == piece.total; break }
         }
         try handle.synchronize()
         try handle.close()
+        if reading && (!finished || hash == nil) { throw PeerError.broken() }
         if let hash {
             let data = try Data(contentsOf: part, options: .mappedIfSafe)
             guard sha256Hex(data) == hash.lowercased() else {
@@ -65,7 +70,7 @@ actor PDFCache {
         }
         try? FileManager.default.removeItem(at: done)
         try FileManager.default.moveItem(at: part, to: done)
-        trim()
+        if !reading { trim() }
         return done
     }
 

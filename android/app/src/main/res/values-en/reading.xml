@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reading_list">Reading &amp; signatures</string>
+    <string name="keep_on_phone">Keep in reading list only</string>
+    <string name="reading_title">Reading list</string>
+    <string name="read_local">Open a local PDF</string>
+    <string name="read_done">Remove from this phone</string>
+    <string name="receive_pdf">Receive PDFs</string>
+    <string name="reading_error">Could not read or write the file. Check free space and try again.</string>
+    <string name="reading_wait">Receiving PDF</string>
+    <string name="reading_empty">Send a PDF from your computer or open one here. Received files are available offline.</string>
+    <string name="read_remove">Delete this PDF from this phone?</string>
+    <string name="reading_local">These copies stay on this phone after unpairing.</string>
+    <string name="share_pdf">Share PDF</string>
+    <string name="signed_pdf">%1$s (signed).pdf</string>
+    <string name="sign_pdf">Sign PDF</string>
+    <string name="ink">Handwritten signature</string>
+    <string name="ink_scan">Scan signature</string>
+    <string name="ink_photo">Use a photo</string>
+    <string name="ink_hint">Sign in dark ink on white paper. Frame just the signature. Only the ink you confirm is saved.</string>
+    <string name="ink_keep">Save signature</string>
+    <string name="ink_discard">Discard scan</string>
+    <string name="ink_remove">Delete local signature</string>
+    <string name="ink_send">Send to computer</string>
+    <string name="ink_replace">Send this signature and replace the one saved on the computer?</string>
+    <string name="ink_sent">Sent to computer.</string>
+    <string name="ink_missing">No ink detected. Try another photo.</string>
+    <string name="ink_size">Signature size</string>
+    <string name="ink_place">Drag to place the signature image. A copy will be added to your reading list.</string>
+    <string name="ink_export">Save a copy</string>
+    <string name="ink_error">Cannot sign a protected or unreadable PDF.</string>
+    <string name="ink_saved">Signed copy saved to the reading list.</string>
+    <string name="ink_camera">Allow camera access or choose a photo.</string>
+</resources>

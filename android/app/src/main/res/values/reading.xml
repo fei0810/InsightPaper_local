@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reading_list">待读与签名</string>
+    <string name="keep_on_phone">仅加入本机待读</string>
+    <string name="reading_title">待读</string>
+    <string name="read_local">打开本机 PDF</string>
+    <string name="read_done">读完移除</string>
+    <string name="receive_pdf">收取 PDF</string>
+    <string name="reading_error">文件读写失败，请检查空间后重试。</string>
+    <string name="reading_wait">正在接收 PDF</string>
+    <string name="reading_empty">从电脑发送 PDF，或在这里打开文件。收到的文件可离线阅读。</string>
+    <string name="read_remove">从本机待读中删除这份 PDF？</string>
+    <string name="reading_local">这些副本留在本机，取消配对后仍保留。</string>
+    <string name="share_pdf">分享 PDF</string>
+    <string name="signed_pdf">%1$s（已签名）.pdf</string>
+    <string name="sign_pdf">签署 PDF</string>
+    <string name="ink">手写签名</string>
+    <string name="ink_scan">扫描签名</string>
+    <string name="ink_photo">从照片提取</string>
+    <string name="ink_hint">在白纸上用深色笔签名，取景时只保留签名。只保存确认后的笔迹。</string>
+    <string name="ink_keep">保存签名</string>
+    <string name="ink_discard">放弃这次扫描</string>
+    <string name="ink_remove">删除本机签名</string>
+    <string name="ink_send">发到电脑</string>
+    <string name="ink_replace">发送笔迹并替换电脑上保存的签名？</string>
+    <string name="ink_sent">已发到电脑。</string>
+    <string name="ink_missing">没有识别到笔迹，请重新拍摄。</string>
+    <string name="ink_size">签名大小</string>
+    <string name="ink_place">拖动签名调整位置。签名是图像，副本会加入本机待读。</string>
+    <string name="ink_export">另存副本</string>
+    <string name="ink_error">无法签署受保护或打不开的 PDF。</string>
+    <string name="ink_saved">已另存副本到待读。</string>
+    <string name="ink_camera">请允许使用相机，或从照片提取。</string>
+</resources>

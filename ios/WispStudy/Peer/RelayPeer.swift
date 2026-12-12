@@ -71,12 +71,32 @@ final class RelayPeer: Peer, @unchecked Sendable {
         return answer
     }
 
+    var readingHints: AsyncStream<Void> { link.reading.stream }
+    func checkReading() { link.reading.continuation.yield(()) }
+
+    func waitingPDFs() async throws -> [JSON] { try await link.request(["do": "reading"]).json["items"].array }
+    func received(_ id: String) async throws { _ = try await link.request(["do": "received", "file": .string(id)]) }
+
+    func sendSignature(_ ink: Ink) async throws {
+        let head: JSON = ["do": "signature", "width": .number(Double(ink.width)), "height": .number(Double(ink.height))]
+        let frame = try await Link.whole(Link.answer(of: link.stream(head, body: ink.mask, silence: RelayPeer.answerWait)))
+        if let error = Link.error(of: frame) { throw error }
+    }
+
     func file(library: String, paper: String, file: String, from: Int) -> AsyncThrowingStream<FilePart, Error> {
+        parts(["do": "file", "library": .string(library), "paper": .string(paper), "file": .string(file), "from": .number(Double(from))])
+    }
+
+    func readingFile(_ id: String, from: Int) -> AsyncThrowingStream<FilePart, Error> {
+        parts(["do": "readingFile", "file": .string(id), "from": .number(Double(from))])
+    }
+
+    private func parts(_ head: JSON) -> AsyncThrowingStream<FilePart, Error> {
         let link = self.link
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let frames = try await link.stream(["do": "file", "library": .string(library), "paper": .string(paper), "file": .string(file), "from": .number(Double(from))])
+                    let frames = try await link.stream(head)
                     for try await frame in frames {
                         if let error = Link.error(of: frame) { throw error }
                         let part = frame.head["part"]
@@ -325,6 +345,7 @@ extension RelayPeer {
         private var noticeWatchers: [UUID: AsyncStream<Notice>.Continuation] = [:]
         /// Notices read before anyone listened, given to the first who does.
         private var unheard: [Notice] = []
+        nonisolated let reading = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         /// Answers that came for an id nobody waited for any more, the last few ids' (`register`).
         private var late: [String: [Frame]] = [:]
         private var lateOrder: [String] = []
@@ -733,6 +754,7 @@ extension RelayPeer {
                 if let re = frame.head["re"].string { waiting[re]?.finish(throwing: PeerError.appTooOld()) }
                 return
             }
+            if frame.head["note"]["kind"].string == "reading" { reading.continuation.yield(()); return }
             if frame.head["note"]["kind"].string == "notice" {
                 guard let notice = Notice(frame.head["note"]) else { return }
                 if noticeWatchers.isEmpty { unheard.append(notice) }

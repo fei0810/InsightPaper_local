@@ -51,6 +51,7 @@ struct WelcomeView: View {
                     }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("demo")
+                    ReadingButton(compact: false)
                 }
                 .controlSize(.large)
                 Text("演示里有一个示例文献库和一个会回答几个问题的助手，不用电脑也能看看。")

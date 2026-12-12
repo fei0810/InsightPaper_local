@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,6 +78,7 @@ fun Welcome(state: AppState) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Way(Icons.Outlined.QrCodeScanner, stringResource(R.string.scan_to_pair), primary = true, tag = "scan") { scanning = true }
                 Way(Icons.Outlined.Link, stringResource(R.string.paste_link), tag = "paste") { pasting = true }
+                Way(Icons.Outlined.Inbox, stringResource(R.string.reading_list), tag = "reading-list") { state.reading.show = true }
                 Way(Icons.Outlined.PlayCircleOutline, stringResource(R.string.try_demo), tag = "demo") { state.startDemo() }
             }
             Text(stringResource(R.string.welcome_demo), style = MaterialTheme.typography.bodySmall, color = wisp.muted)

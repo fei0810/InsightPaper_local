@@ -129,6 +129,7 @@ pub(crate) const QUIET: usize = 4;
 /// The window's phones while it runs.
 #[derive(Default)]
 pub(crate) struct Phones {
+    pub(crate) signing: Option<crate::phone_files::Signing>,
     desk: Option<Desk>,
     /// Counts the desks started: what an earlier one still says, while its threads end, is not listened to.
     run: usize,
@@ -429,6 +430,14 @@ pub fn hello(phones: &mut Vec<Phone>, waiting: Option<&Phone>, secret: &str, dev
 }
 
 /// A phone as the window calls it: by the name it gave, or 手机 when it gave none (the settings keep what it said).
+/// Keep identically named phones distinguishable in both the settings and the paper menu.
+pub(crate) fn destination(phones: &[&Phone], index: usize) -> String {
+    let name = named(&phones[index].name);
+    if phones.iter().filter(|phone| named(&phone.name) == name).count() > 1 {
+        format!("{name} ({})", index + 1)
+    } else { name }
+}
+
 fn named(name: &str) -> String {
     if name.trim().is_empty() { t("手机").to_string() } else { name.trim().to_string() }
 }
@@ -580,6 +589,7 @@ impl Workspace {
             Do::Unpair(secret) => {
                 if let Some(desk) = &self.phones.desk { desk.unpair(&secret) }
                 if let Some(phone) = forget(&mut self.settings.phones, &secret) {
+                    if let Some(keys) = phone.keys() { wisp_core::delivery::forget(&self.root, &keys.room) }
                     self.save_settings(cx);
                     self.say(tf!("已取消与「{}」的配对。", "Unpaired “{}”.", named(&phone.name)), cx);
                 }
@@ -685,6 +695,7 @@ impl Workspace {
             }
             Heard::Unpaired { secret } => {
                 if let Some(phone) = forget(&mut self.settings.phones, &secret) {
+                    if let Some(keys) = phone.keys() { wisp_core::delivery::forget(&self.root, &keys.room) }
                     self.save_settings(cx);
                     self.say(tf!("「{}」在手机上取消了配对。", "“{}” was unpaired on the phone.", named(&phone.name)), cx);
                 }
@@ -1199,8 +1210,8 @@ impl Workspace {
             row(t("密钥"), Some(t("可选：中转服务器设了密钥时才填。它只留在这台电脑上，不交给手机。").into()), key).into_any_element(),
             row_lines(t("使用这个中转"), use_lines, use_button).into_any_element(),
         ]);
-        let mut rows: Vec<AnyElement> = paired(&self.settings.phones)
-            .into_iter()
+        let targets = paired(&self.settings.phones);
+        let mut rows: Vec<AnyElement> = targets.iter().copied()
             .enumerate()
             .map(|(i, phone)| {
                 let seen = if phone.seen_at.is_empty() { t("还没有用过").to_string() } else { tf!("最近使用：{}", "Last used: {}", when(&phone.seen_at)) };
@@ -1214,7 +1225,10 @@ impl Workspace {
                     Some(route) => format!("{seen} · {}", t(route)),
                     None => seen,
                 };
-                row(named(&phone.name), Some(seen.into()), button(("phone-unpair", i), t("取消配对")).on_click(self.on(Cmd::Phone(Do::AskUnpair(phone.secret.clone())), cx))).into_any_element()
+                let actions = div().flex().flex_wrap().gap(px(6.))
+                    .when(on, |d| d.child(button(("phone-send", i), t("发送 PDF…")).on_click(self.on(Cmd::PhoneFile(crate::phone_files::Do::Send(phone.secret.clone(), None)), cx))))
+                    .child(button(("phone-unpair", i), t("取消配对")).on_click(self.on(Cmd::Phone(Do::AskUnpair(phone.secret.clone())), cx)));
+                row(destination(&targets, i), Some(seen.into()), actions).into_any_element()
             })
             .collect();
         let offered = pairing_offered(&self.settings);
@@ -1232,9 +1246,13 @@ impl Workspace {
             .child(link)
             .child(far)
             .child(group(Some(t("配对")), rows))
+            .child(group(Some(t("手写签名")), vec![
+                row(t("签署 PDF"), Some(t("在手机的「待读与签名」中把签名发到电脑，选择 PDF 后点击页面放置。").into()), button("sign-pick", t("选择 PDF")).on_click(self.on(Cmd::PhoneFile(crate::phone_files::Do::Sign(None)), cx))).into_any_element(),
+                row(t("电脑上的签名"), Some(t("只在本机使用。重新发送会替换上一次的签名。").into()), button("sign-remove", t("删除…")).on_click(self.on(Cmd::PhoneFile(crate::phone_files::Do::AskRemove), cx))).into_any_element(),
+            ]))
             .child(remind)
             .children(self.apps_line("phone-page-app", cx))
-            .child(note(t("手机上看到的都来自这台电脑：电脑要开着、没有睡眠，并且打开着 Wisp Study，手机才连得上。")))
+            .child(note(t("手机连接时，电脑需要开着、没有睡眠并且运行着 Wisp Study。已收到的待读 PDF 可以离线看。")))
             // What the system asks when the relay first listens is said before it asks.
             .when(self.settings.phone_near, |page| page.child(note(t("本机网络只在手机和电脑连着同一个网络（比如同一个 Wi-Fi）时有用。打开后系统可能会问是否允许 Wisp Study 接受传入的网络连接：选「允许」，手机才连得上；手机第一次连过来时，也会问是否允许它访问本地网络。"))))
             .into_any_element()
@@ -1315,7 +1333,7 @@ impl Workspace {
                         .child(code)
                         // What decides whether to go on comes before the link, which is for a phone without a camera:
                         // at a large interface font the link takes six lines.
-                        .child(line("配对后，这台手机可以查看这台电脑上的文献库、读 PDF 和以前的对话，向这里的助手提问，按 DOI 或链接添加文献，为一篇文献生成播客；要你同意的步骤，只能回到电脑上做。"))
+                        .child(line("配对后，这台手机可以查看这台电脑上的文献库、读 PDF 和以前的对话，向这里的助手提问，按 DOI 或链接添加文献，生成播客，接收你选择的 PDF，也能把手写签名发到电脑。需要你同意的助手操作仍要回到电脑上做。"))
                         .child(line("手机和电脑之间的内容都经过加密；经过中转服务器时，它只负责转交，读不到。"))
                         .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("二维码 10 分钟内有效，只能配对一台手机；关掉这个窗口，它就作废。没有相机（比如模拟器）时，复制下面的链接粘贴过去。")))
                         .child(link),

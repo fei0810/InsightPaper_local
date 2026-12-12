@@ -168,6 +168,7 @@ pub mod provider;
 pub mod quoting;
 pub mod referee;
 pub mod relay;
+pub mod delivery;
 pub mod remote;
 pub mod reflist;
 pub mod restyle;

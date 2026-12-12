@@ -163,6 +163,15 @@ impl Desk {
         told
     }
 
+    /// A hint only. A missed note is made up for by the next connection.
+    pub fn reading(&self, secret: &str) {
+        if let Some(pairing) = self.pairings().get(secret).cloned() {
+            for via in 0..pairing.vias.len() {
+                pairing.push(via, Frame::new(json!({"v":remote::V, "note":{"kind":"reading"}})), false);
+            }
+        }
+    }
+
     /// The pairings answered now, by their secrets.
     pub fn paired(&self) -> Vec<String> {
         self.pairings().iter().filter(|(_, pairing)| !pairing.stopped.load(Ordering::SeqCst)).map(|(secret, _)| secret.clone()).collect()
@@ -638,7 +647,7 @@ impl Pairing {
         let far = self.shared.far.read().unwrap_or_else(PoisonError::into_inner).as_ref().map(|(url, _)| url.clone());
         let device = self.device();
         let near_address = near.as_deref().and_then(crate::relay::near_by_address);
-        let desk = remote::Desk { root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, near: near.as_deref(), near_address: near_address.as_deref(), far: far.as_deref(), fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
+        let desk = remote::Desk { room: &self.keys.room, root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, near: near.as_deref(), near_address: near_address.as_deref(), far: far.as_deref(), fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
         // What is kept to be sent again, by what the phone names it: an `add` by its id, a file by its upload; and the
         // library a paper may come into.
         let added = match &request {

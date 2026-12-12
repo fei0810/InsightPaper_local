@@ -135,6 +135,12 @@ struct AddPaperSheet: View {
                     }
                 }
                 .accessibilityIdentifier("add-file")
+                if editable && file.pathExtension.lowercased() == "pdf" {
+                    Button("仅加入本机待读") {
+                        if model.reading.add(file) { close(); model.reading.show = true }
+                        else { problem = model.reading.problem }
+                    }
+                }
             } else {
                 TextField("DOI、PMID、arXiv 编号，或文献、文章的链接", text: $text, axis: .vertical)
                     .lineLimit(3...6)
@@ -440,8 +446,7 @@ struct AddPaperSheet: View {
 
     /// The system's copy of a file opened in the app (`Documents/Inbox`), let go of once it was copied or not wanted.
     private func letGoOfFile() {
-        guard let file, file.path.contains("/Inbox/") else { return }
-        try? FileManager.default.removeItem(at: file)
+        if let file { ReadingList.releaseInboxCopy(file) }
     }
 
     static func words(_ refusal: OutboxStore.Refusal) -> String {

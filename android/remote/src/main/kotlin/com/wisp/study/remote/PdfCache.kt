@@ -38,7 +38,7 @@ class PdfCache(val folder: File, private val cap: Long = CAP) {
      * Fetches a file from the computer in parts, reporting the bytes held of the total, and checks the hash of the
      * whole when the computer gave one. A break leaves the part file to go on from.
      */
-    suspend fun fetch(file: String, library: String, paper: String, peer: Peer, progress: (held: Long, total: Long) -> Unit): File {
+    suspend fun fetch(file: String, library: String, paper: String, peer: Peer, reading: Boolean = false, progress: (held: Long, total: Long) -> Unit): File {
         val base = name(file, peer.cacheScope)
         return lockOf(base).withLock {
             cached(file, peer.cacheScope) ?: withContext(Dispatchers.IO) {
@@ -46,10 +46,12 @@ class PdfCache(val folder: File, private val cap: Long = CAP) {
                 val part = File(folder, "$base.part")
                 val done = File(folder, "$base.pdf")
                 var hash: String? = null
+                var complete = false
                 RandomAccessFile(part, "rw").use { out ->
                     var held = out.length()
                     out.seek(held)
-                    peer.file(library, paper, file, held).collect { piece ->
+                    val parts = if (reading && peer is RelayPeer) peer.readingFile(file, held) else peer.file(library, paper, file, held)
+                    parts.collect { piece ->
                         if (piece.from != held) {
                             // The computer started elsewhere (the file changed there): the part is begun again.
                             if (piece.from != 0L) throw PeerError(PeerError.Code.BROKEN)
@@ -60,10 +62,12 @@ class PdfCache(val folder: File, private val cap: Long = CAP) {
                         out.write(piece.bytes)
                         held += piece.bytes.size
                         piece.sha256?.let { hash = it }
+                        complete = piece.last && held == piece.total
                         progress(held, piece.total)
                     }
                     out.fd.sync()
                 }
+                if (reading && (!complete || hash == null)) throw PeerError(PeerError.Code.BROKEN)
                 hash?.let { expected ->
                     if (sha256Of(part) != expected.lowercase()) {
                         part.delete()
@@ -72,7 +76,7 @@ class PdfCache(val folder: File, private val cap: Long = CAP) {
                 }
                 done.delete()
                 if (!part.renameTo(done)) throw PeerError(PeerError.Code.BROKEN)
-                trim()
+                if (!reading) trim()
                 done
             }
         }

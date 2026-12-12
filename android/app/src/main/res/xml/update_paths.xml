@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The one folder the installer is lent: the release downloaded into the cache (Updates.kt). -->
+<!-- Grant access only to the chosen file. Keep the reading list and saved ink outside these folders. -->
 <paths>
+    <cache-path name="exports" path="exports/" />
+    <cache-path name="capture" path="capture/" />
     <cache-path name="update" path="update/" />
 </paths>
