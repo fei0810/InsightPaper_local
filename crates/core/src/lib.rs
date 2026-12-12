@@ -86,6 +86,7 @@ pub mod citedby;
 pub mod citegraph;
 pub mod citeref;
 pub mod citekeys;
+pub mod citeline;
 pub mod collected;
 pub mod citefind;
 pub mod comment;

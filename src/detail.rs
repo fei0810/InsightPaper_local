@@ -414,10 +414,21 @@ impl Workspace {
                 .when(!j.warning.is_empty(), |d| d.child(div().text_color(Theme::warning()).child(t(&j.warning).to_string())))
                 .tooltip(ui::tip(about.join("\n")))
         });
-        let identifiers: Vec<AnyElement> = [("DOI", &p.doi, format!("https://doi.org/{}", p.doi)), ("PMID", &p.pmid, format!("https://pubmed.ncbi.nlm.nih.gov/{}/", p.pmid))]
+        // A number is a link: a press on it opens its page, so a click (or two) never picks it. The button beside it copies it.
+        let identifiers: Vec<AnyElement> = [("DOI", "copy-doi", t("复制 DOI"), &p.doi, format!("https://doi.org/{}", p.doi)), ("PMID", "copy-pmid", t("复制 PMID"), &p.pmid, format!("https://pubmed.ncbi.nlm.nih.gov/{}/", p.pmid))]
             .into_iter()
-            .filter(|(_, value, _)| !value.is_empty())
-            .map(|(name, value, url)| div().flex().gap(px(6.)).text_size(text_px(12.)).child(div().flex_none().w(px(40.)).text_color(Theme::text_tertiary()).child(name)).child(self.selectable_link(name, value.clone(), url, cx).min_w_0()).into_any_element())
+            .filter(|(_, _, _, value, _)| !value.is_empty())
+            .map(|(name, button, copy, value, url)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(text_px(12.))
+                    .child(div().flex_none().w(px(40.)).text_color(Theme::text_tertiary()).child(name))
+                    .child(self.selectable_link(name, value.clone(), url, cx).min_w_0())
+                    .child(ui::icon_action(button, "copy", Theme::text_tertiary(), copy).size(text_px(20.)).on_click(self.on(Cmd::CopyText(value.clone()), cx)))
+                    .into_any_element()
+            })
             .collect();
         let notices = self.render_notices(lib, p, cx);
         let field_rows = self.render_field_rows(p, cx);
@@ -662,6 +673,7 @@ impl Workspace {
                     // One with its number and a gap in what it says can be completed from the record the number names.
                     .when((!p.doi.is_empty() || !p.pmid.is_empty()) && (p.journal.is_empty() || p.authors.is_empty() || p.year.is_none()), |d| d.child(ui::secondary_button("detail-complete-id", if p.doi.is_empty() { t("按 PMID 补全") } else { t("按 DOI 补全") }).on_click(self.on(Cmd::CompleteById(id.clone()), cx))))
                     .when(!link.is_empty(), |d| d.child(ui::secondary_button("detail-link", t("打开网页")).on_click(self.on(Cmd::OpenLink(id.clone()), cx))))
+                    .child(ui::secondary_button("detail-cite", t("复制引用")).on_click(self.on_menu(MenuKind::PaperCite(id.clone()), cx)))
                     // Filing and removing are rarer: under ⋯, by the names and commands of the paper's right-click menu
                     // (`MenuKind::PaperMore`), so the row stays one line and the PDF and attachments stay in sight.
                     .child(ui::ghost_button("detail-more", Some("ellipsis"), None).h(text_px(32.)).min_w(text_px(32.)).tooltip(ui::tip(t("更多操作"))).on_click(self.on_menu(MenuKind::PaperMore(id.clone()), cx))),

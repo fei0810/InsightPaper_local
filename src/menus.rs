@@ -109,6 +109,8 @@ pub enum MenuKind {
     Paper(String),
     /// The ⋯ of the 信息 tab's row of actions: the paper's filing and removing, as its right-click menu names them.
     PaperMore(String),
+    /// 复制引用 of the 信息 tab: the paper as a line for somebody else, whole or as short as a slide wants it (#749).
+    PaperCite(String),
     /// 收进文献库: where the PDF read in this conversation goes (shelve.rs).
     Shelve(String),
     /// Several papers marked in the list.
@@ -381,7 +383,7 @@ impl Workspace {
         };
         let filter = matches!(kind, MenuKind::Filter(_));
         match kind {
-            MenuKind::Paper(_) | MenuKind::PaperMore(_) | MenuKind::Papers(_) | MenuKind::Trashed(_) | MenuKind::TrashedMany(_) | MenuKind::File(_) | MenuKind::Tag(_) | MenuKind::Conversation(..) | MenuKind::Text(_) | MenuKind::Answer(..) | MenuKind::ReadPiece(..) => (items, breaks) = self.context_menu(&kind),
+            MenuKind::Paper(_) | MenuKind::PaperMore(_) | MenuKind::PaperCite(_) | MenuKind::Papers(_) | MenuKind::Trashed(_) | MenuKind::TrashedMany(_) | MenuKind::File(_) | MenuKind::Tag(_) | MenuKind::Conversation(..) | MenuKind::Text(_) | MenuKind::Answer(..) | MenuKind::ReadPiece(..) => (items, breaks) = self.context_menu(&kind),
             MenuKind::Figure(id) => (items, breaks) = self.figure_menu(&id),
             MenuKind::Shelve(from) => (items, breaks) = self.shelve_menu(&from),
             MenuKind::TagOrder => items = self.tag_order_menu(),
