@@ -885,6 +885,51 @@ pub fn every_pair(panels: usize) -> Vec<(usize, usize)> {
     (0..panels).flat_map(|a| (a..panels).map(move |b| (a, b))).collect()
 }
 
+/// A visual check of an existing match. Only matches with corresponding polygon vertices are
+/// registered. A strip or two independently computed hulls do not give that correspondence.
+/// This diagnostic never changes which panels were found or the score of a match.
+pub fn registration(found: &Match, a: &image::RgbImage, by_a: f32, b: &image::RgbImage, by_b: f32) -> Option<(image::RgbImage, &'static str)> {
+    if found.strip || found.within || found.outline_1.len() < 3 || found.outline_1.len() != found.outline_2.len() { return None }
+    let points = |outline: &[[f32; 2]], by: f32| outline.iter().map(|[x,y]| [x*by,y*by]).collect::<Vec<_>>();
+    let (left, right) = (points(&found.outline_1, by_a), points(&found.outline_2, by_b));
+    let map = stretched(&left, &right, &(0..left.len()).collect::<Vec<_>>())?;
+    if left.iter().zip(&right).any(|(&p, q)| {
+        let [x, y] = apply(&map, p);
+        (x-q[0]).hypot(y-q[1]) > 3.
+    }) { return None }
+    let mut view = image::RgbImage::from_pixel(a.width()*2 + 6, a.height(), image::Rgb([128; 3]));
+    let (mut n, mut different, mut blank) = (0usize, 0usize, 0usize);
+    for (x, y, p) in a.enumerate_pixels() {
+        let here = [x as f32, y as f32];
+        // The shared polygon is convex. Stay inside it, including when it is mirrored.
+        let (mut pos, mut neg) = (false, false);
+        for (i, v) in left.iter().enumerate() {
+            let w = left[(i+1) % left.len()];
+            let cross = (w[0]-v[0])*(here[1]-v[1]) - (w[1]-v[1])*(here[0]-v[0]);
+            pos |= cross > 0.;
+            neg |= cross < 0.;
+            if pos && neg { break }
+        }
+        if pos && neg { continue }
+        let [u, v] = apply(&map, here);
+        if u < 0. || v < 0. { continue }
+        let Some(q) = b.get_pixel_checked(u.round() as u32, v.round() as u32) else { continue };
+        let q = if found.inverted { q.0.map(|k| 255-k) } else { q.0 };
+        let diff: [u8; 3] = std::array::from_fn(|i| p.0[i].abs_diff(q[i]));
+        let mix = std::array::from_fn(|i| ((p.0[i] as u16 + q[i] as u16) / 2) as u8);
+        view.put_pixel(x, y, image::Rgb(mix));
+        view.put_pixel(x+a.width()+6, y, image::Rgb(diff));
+        n += 1;
+        if p.0.iter().chain(&q).all(|&c| c > 235) { blank += 1 }
+        if diff.iter().max()? - diff.iter().min()? > 35 { different += 1 }
+    }
+    if n < 64 { return None }
+    let cue = if blank * 10 > n * 8 { "重叠区大部分为白底，检查标签、文字和比例尺。" }
+        else if different * 20 > n { "重叠区有明显色彩差异，检查同视野不同通道或合并图。" }
+        else { "请结合图注检查局部放大、共用对照及已说明的重复展示。" };
+    Some((view, cue))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

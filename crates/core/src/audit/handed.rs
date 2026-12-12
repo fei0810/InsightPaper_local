@@ -88,6 +88,11 @@ fn gather(store: &Store, tables: Option<&Auditing>, figures: Option<&Picturing>,
             let there = to.join(&lead.evidence);
             if !plain(&lead.evidence) || !there.exists() && copy_shared(&from.join(&lead.evidence), &there).is_err() { lead.evidence.clear() }
         }
+        for lead in run.leads.iter_mut().filter(|lead| !lead.registered.is_empty()) {
+            let name = &lead.registered;
+            if !plain(name) || !name.starts_with("registered-") || !name.ends_with(".png")
+                || !from.join(name).symlink_metadata().is_ok_and(|m| m.is_file()) || copy_shared(&from.join(name), &to.join(name)).is_err() { lead.registered.clear() }
+        }
         // Without it the other person compares anew; it is read while a comparing may be writing it, so not shared.
         let _ = std::fs::copy(from.join(KEPT), to.join(KEPT));
         for (at, source) in run.sources.iter_mut().enumerate() {
@@ -109,6 +114,35 @@ fn gather(store: &Store, tables: Option<&Auditing>, figures: Option<&Picturing>,
             };
         }
         made.save_picturing(&run)?;
+    }
+    if let (Some(tables), Some(figures)) = (tables, figures) {
+        use super::replot::{self, FIGURE};
+        // Only the active check. No scratch files, local paths or unrelated runs.
+        if let Some(mut run) = store.replottings()?.into_iter().find(|r| r.tables == tables.id && r.figures == figures.id && plain(&r.id)) {
+            for sheet in run.pairs.iter_mut().flat_map(|p| p.sheets.iter_mut()).chain(&mut run.unpaired) {
+                if !tables.materials.iter().any(|m| m.file == sheet.file) {
+                    let mut matching = tables.materials.iter().filter(|m| m.name == sheet.file_name);
+                    sheet.file = matching.next().filter(|_| matching.next().is_none()).map(|m| m.file.clone()).unwrap_or_default();
+                }
+            }
+            let base = store.check_folder(&run.id);
+            for result in run.results.iter_mut().filter(|r| plain(&r.folder)) {
+                let from = base.join(&result.folder);
+                let to = made.check_folder(&run.id).join(&result.folder);
+                std::fs::create_dir_all(&to)?;
+                let names = result.answer.panels.iter().map(|p| p.replot.as_str()).filter(|name| replot::artifact(name)).chain([FIGURE]).map(str::to_string).collect::<BTreeSet<_>>();
+                for name in &names {
+                    let file = from.join(name);
+                    let valid = [&base, &from, &file].iter().all(|path| path.symlink_metadata().is_ok_and(|m| !m.is_symlink()))
+                        && file.is_file() && result.evidence.hashes.iter().filter(|(n, _)| n == name).all(|(_, hash)| replot::fingerprint(&file).as_ref() == Ok(hash));
+                    if !valid || copy_shared(&file, &to.join(name)).is_err() {
+                        missing.push(format!("{} / {name}", result.folder));
+                        for panel in &mut result.answer.panels { if &panel.replot == name { panel.replot.clear() } }
+                    }
+                }
+            }
+            made.save_replotting(&run)?;
+        }
     }
     missing.sort();
     missing.dedup();
@@ -227,6 +261,15 @@ mod tests {
         for (name, body) in [("p1.png", "a figure"), ("lead-1.png", "a lead"), ("leaf-3.png", "my-secret-page"), (KEPT, r#"{"done":[[2,2]]}"#)] { std::fs::write(folder.join(name), body).unwrap() }
         std::fs::write(&gone, "written to since").unwrap();
 
+        use crate::audit::replot;
+        let work = store.check_folder("R1").join("fig1");
+        std::fs::create_dir_all(&work).unwrap();
+        for name in ["figure.png", "replot_c.png", "extra.txt"] { std::fs::write(work.join(name), name).unwrap() }
+        let pair = replot::Pair { figure: 1, sheets: vec![replot::Sheet { file: from(&table), file_name: "S1.csv".into(), ..Default::default() }], ..Default::default() };
+        let mut run = replot::Record::new("R1", "paper", "K1", "G1", vec![pair], vec![], "中文");
+        run.results[0].folder = "fig1".into();
+        run.results[0].answer.panels.push(replot::Panel { replot: "replot_c.png".into(), ..Default::default() });
+        store.save_replotting(&run).unwrap();
         let target = root.join("check.wispstudy");
         let handed = export(&store, Some(&tables), Some(&figures), "A paper", &target).unwrap();
         assert_eq!((handed.missing, handed.manifest.papers), (vec!["later.png".to_string()], 1));
@@ -237,6 +280,10 @@ mod tests {
         for words in ["my-secret", "my-own-desk"] { assert!(!says(&info.dir, words), "{words}") }
 
         let there = Store::open(&info.dir).unwrap();
+        let plot = there.replottings().unwrap().remove(0);
+        assert_eq!(plot.pairs[0].sheets[0].file, read.id);
+        let work = there.check_folder(&plot.id).join("fig1");
+        assert!(work.join("figure.png").is_file() && work.join("replot_c.png").is_file() && !work.join("extra.txt").exists());
         let (got, seen) = (there.auditings().unwrap().remove(0), there.picturings().unwrap().remove(0));
         let body = |path: &str| { assert!(Path::new(path).starts_with(&info.dir), "{path}"); std::fs::read_to_string(path).unwrap() };
         assert_eq!((body(&got.pdf_from), body(&got.materials[0].from)), ("%PDF the paper".into(), "a,b\n1,2\n".into()));

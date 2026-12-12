@@ -489,6 +489,15 @@ pub fn pick_up(run: &Picturing, folder: &Path, tag: &str) -> Option<Compared> {
 fn drawn(run: &Picturing, folder: &Path, tag: &str, mut came: Compared) -> Compared {
     for lead in came.leads.iter_mut() {
         let name = format!("lead-{tag}-{}.png", lead.id);
+        if let Some(found) = &lead.found && !found.within && !found.strip
+            && let (Some((a, left)), Some((b, right))) = (shown(run, folder, lead.first), shown(run, folder, lead.second))
+            && let Some((view, cue)) = reuse::registration(found, &a, left, &b, right) {
+            let registered = format!("registered-{tag}-{}.png", lead.id);
+            if keep(&view, folder, &registered).is_ok() {
+                lead.registered = registered;
+                lead.cue = cue.into();
+            }
+        }
         if evidence(run, folder, lead).is_some_and(|picture| keep(&picture, folder, &name).is_ok()) { lead.evidence = name }
     }
     came
@@ -651,6 +660,7 @@ mod tests {
         assert_eq!((pick_up(&run, &check, "a").as_ref(), came.partial, check.join(format!("{KEPT}.part")).exists()), (Some(&came), None, false));
         let (leads, checks) = (&came.leads, &came.checks);
         assert_eq!(leads.iter().map(|lead| (lead.kind.as_str(), lead.first, lead.second, lead.evidence.as_str())).collect::<Vec<_>>(), vec![("reuse", 2, 3, "lead-a-1.png")], "{checks:?}");
+        assert!(check.join(&leads[0].registered).is_file() && !leads[0].cue.is_empty());
         // The lead's picture: both panels, the shared region outlined in each.
         let drawn = open(&check.join("lead-a-1.png")).unwrap();
         assert_eq!((drawn.width(), drawn.height()), (240 + GAP + 200, 240));

@@ -47,6 +47,11 @@ pub(crate) const LABELS: [&str; 12] = ["对图", "配对", "结果", "图注", "
 pub enum Act {
     /// Pair the figures and the sheets anew, from what the other two modules hold now.
     Pair,
+    Unpair(usize, usize),
+    Choose(usize),
+    Assign(usize, usize),
+    Trace(usize, usize),
+    Report,
     /// The person's yes: the check begins.
     Start,
     Stop,
@@ -76,6 +81,9 @@ pub(crate) struct Replotting {
     pub open: usize,
     agreed: HashSet<(usize, usize)>,
     runs: bool,
+    manual: bool,
+    chooser: Option<usize>,
+    traces: HashSet<(usize, usize)>,
     /// Why it cannot begin, or why the last step failed.
     pub error: String,
     scroll: ScrollHandle,
@@ -83,7 +91,7 @@ pub(crate) struct Replotting {
 
 impl Replotting {
     fn new(run: Record) -> Replotting {
-        Replotting { run, busy: false, halt: Arc::new(AtomicBool::new(false)), live: vec![], ran: false, open: 0, agreed: HashSet::new(), runs: false, error: String::new(), scroll: ScrollHandle::new() }
+        Replotting { run, busy: false, halt: Arc::new(AtomicBool::new(false)), live: vec![], ran: false, open: 0, agreed: HashSet::new(), runs: false, manual: false, chooser: None, traces: HashSet::new(), error: String::new(), scroll: ScrollHandle::new() }
     }
 
     /// Whether the person has said yes: a record has an id from then on.
@@ -118,7 +126,8 @@ impl Workspace {
     /// The record a library just opened was last left with.
     pub(crate) fn replot_take_up(&mut self) {
         let Some(lib) = self.lib.as_mut() else { return };
-        if lib.replotting.is_none() && let Some(mut run) = lib.store.replottings().ok().and_then(|runs| runs.into_iter().next()) {
+        if lib.replotting.is_none() && let (Some(ck), Some(lk)) = (&lib.auditing, &lib.picturing)
+            && let Some(mut run) = lib.store.replottings().ok().and_then(|runs| runs.into_iter().find(|r| r.tables == ck.run.id && r.figures == lk.run.id && replot::leaf(&r.id))) {
             // Kept by an earlier build, an answer may still have panels the figure has no data for.
             for (pair, result) in run.pairs.iter().zip(run.results.iter_mut()) { result.answer = std::mem::take(&mut result.answer).of(pair) }
             lib.replotting = Some(Replotting::new(run));
@@ -128,7 +137,8 @@ impl Workspace {
     /// The figures read and the sheets of the table files, paired by their names; a record begun is kept as it is.
     pub(crate) fn replot_pair(&mut self) {
         let Some(lib) = self.lib.as_mut() else { return };
-        if lib.replotting.as_ref().is_some_and(Replotting::begun) { return }
+        if let Some(rp) = &lib.replotting && (rp.working() || (lib.auditing.as_ref().is_some_and(|ck| ck.run.id == rp.run.tables)
+            && lib.picturing.as_ref().is_some_and(|lk| lk.run.id == rp.run.figures) && (rp.begun() || rp.manual))) { return }
         let figures: Vec<Figure> = lib.picturing.as_ref().map(|lk| lk.run.figures.iter().filter(|figure| !figure.label.is_empty()).map(|figure| Figure { id: figure.id, label: figure.label.clone() }).collect()).unwrap_or_default();
         let mut sheets = vec![];
         let mut error = String::new();
@@ -137,8 +147,12 @@ impl Workspace {
             for material in &ck.run.materials {
                 let Some(file) = held.iter().find(|file| file.id == material.file) else { continue };
                 let path = lib.store.file_path(file);
-                match wisp_core::audit::sheet::read_grids(&path) {
-                    Ok(grids) => sheets.extend(grids.into_iter().map(|grid| Sheet { file: path.display().to_string(), file_name: material.name.clone(), sheet: grid.name, panels: String::new() })),
+                match wisp_core::table::open(&path) {
+                    Ok(book) => sheets.extend(book.sheets.into_iter().map(|sheet| Sheet {
+                        file: material.file.clone(), file_name: material.name.clone(),
+                        sheet: if sheet.is_empty() { std::path::Path::new(&material.name).file_stem().unwrap_or_default().to_string_lossy().into_owned() } else { sheet },
+                        panels: String::new()
+                    })),
                     Err(err) => error = format!("{}：{err}", material.name),
                 }
             }
@@ -159,13 +173,30 @@ impl Workspace {
             return cx.notify();
         };
         match act {
-            Act::Pair => self.replot_pair(),
+            Act::Pair => if !rp.busy { lib.replotting = None; self.replot_pair() },
+            Act::Unpair(at, index) => {
+                rp.manual = true;
+                rp.run.unpair(at, index);
+                rp.chooser = rp.run.unpaired.len().checked_sub(1);
+            }
+            Act::Choose(index) => rp.chooser = (rp.chooser != Some(index)).then_some(index),
+            Act::Assign(index, id) => if let Some(f) = lib.picturing.as_ref().and_then(|lk| lk.run.figures.iter().find(|f| f.id == id)) {
+                rp.manual = true;
+                rp.run.assign(index, Figure { id, label: f.label.clone() });
+                rp.chooser = None;
+            },
+            Act::Trace(f, p) => if !rp.traces.remove(&(f, p)) { rp.traces.insert((f, p)); },
+            Act::Report => {
+                cx.write_to_clipboard(ClipboardItem::new_string(rp.run.report()));
+                return self.say(t("核查记录已复制。"), cx);
+            }
             Act::Start => return self.replot_start(cx),
             Act::Stop => {
                 rp.halt.store(true, Ordering::Relaxed);
                 return cx.notify();
             }
             Act::Go => {
+                if rp.busy || !rp.begun() { return }
                 rp.run.again();
                 rp.error.clear();
                 return self.replot_pump(cx);
@@ -202,6 +233,10 @@ impl Workspace {
     fn replot_start(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(rp) = lib.replotting.as_mut().filter(|rp| !rp.begun() && !rp.run.pairs.is_empty()) else { return };
+        if !cfg!(target_os = "macos") && std::env::var("WISP_STUDY_REPLOT_IMAGE").ok().is_none_or(|s| s.trim().is_empty()) {
+            rp.error = t("请用 WISP_STUDY_REPLOT_IMAGE 指定已安装 Python、R 和所需包的本地 Docker 镜像。").into();
+            return cx.notify();
+        }
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             rp.error = t(missing).to_string();
             return cx.notify();
@@ -230,41 +265,64 @@ impl Workspace {
         rp.halt.store(false, Ordering::Relaxed);
         let pair = rp.run.pairs[at].clone();
         let folder = lib.store.check_folder(&rp.run.id);
-        let name = format!("{}-{}", replot::folder(&pair.label), wisp_core::time::now_iso().chars().filter(char::is_ascii_digit).collect::<String>());
+        let name = wisp_core::model::new_id(&replot::folder(&pair.label));
         let work = folder.join(&name);
-        // The figure's picture, as the figures' module read it.
-        let picture = lib.picturing.as_ref().and_then(|lk| lk.run.figures.iter().find(|figure| figure.id == pair.figure).map(|figure| lib.store.check_folder(&lk.run.id).join(&figure.picture)));
-        let text = lib.auditing.as_ref().and_then(|ck| lib.store.paper_pages(ck.run.text_of()).ok().flatten()).map(|pages| pages.join("\n\n")).unwrap_or_default();
+        let mut evidence = replot::Evidence::default();
+        let mut related = vec![];
+        let mut context = vec![];
+        let mut picture = None;
+        let mut files: Vec<(PathBuf, String)> = vec![];
+        let mut text = String::new();
+        if let (Some(ck), Some(lk)) = (&lib.auditing, &lib.picturing)
+            && rp.run.tables == ck.run.id && rp.run.figures == lk.run.id && replot::leaf(&lk.run.id)
+            && let Some(figure) = lk.run.figures.iter().find(|f| f.id == pair.figure && f.label == pair.label && replot::leaf(&f.picture)) {
+            let folder = lib.store.check_folder(&lk.run.id);
+            picture = Some(folder.join(&figure.picture));
+            evidence.page = figure.page;
+            if lk.run.sources.get(figure.source).is_some_and(|s| !s.from.is_empty() && s.from == ck.run.pdf_from) {
+                text = lib.store.paper_pages(ck.run.text_of()).ok().flatten().unwrap_or_default().join("\n\n");
+            }
+            let held = lib.store.paper_files(&ck.run.paper).unwrap_or_default();
+            for sheet in &pair.sheets {
+                // Only library attachments of this check, never an absolute path supplied by a saved record.
+                if let Some(file) = held.iter().find(|file| ck.run.materials.iter().any(|m| m.file == file.id && m.name == sheet.file_name)
+                    && (file.id == sheet.file || lib.store.file_path(file).to_string_lossy() == sheet.file)) {
+                    let path = lib.store.file_path(file);
+                    if path.canonicalize().ok().zip(lib.store.root().canonicalize().ok()).is_some_and(|(p, root)| p.starts_with(root))
+                        && !files.iter().any(|(p, _)| p == &path) { files.push((path, sheet.file_name.clone())) }
+                }
+            }
+            let matches = |i: usize, table: &str| ck.run.materials.get(i).is_some_and(|m| pair.sheets.iter().any(|s| s.file == m.file && (s.sheet == table
+                || ck.run.sheets.iter().any(|t| t.file == i && t.name == table && t.worksheet == s.sheet))));
+            for lead in ck.run.leads.iter().filter(|l| l.open() && (matches(l.file, &l.table) || l.sides.iter().any(|s| matches(s.file, &s.table)))).take(8) {
+                context.push(ck.run.lead_in_words(lead));
+            }
+            for lead in lk.run.leads.iter().filter(|l| !l.cut && l.panels().any(|id| lk.run.panel(id).is_some_and(|p| p.figure == pair.figure))).take(6) {
+                context.push(lk.run.lead_in_words(lead));
+                if replot::leaf(&lead.evidence) { related.push(folder.join(&lead.evidence)) }
+            }
+        }
+        evidence.context = context.join("\n").chars().take(5000).collect();
         let result = &mut rp.run.results[at];
         *result = Figured { state: State::Working, folder: name, ..Default::default() };
-        let Some(picture) = picture.filter(|picture| picture.is_file()) else {
-            (result.state, result.error) = (State::Failed, t("找不到这张图的图片：在「图片」里重新读入论文的 PDF。").to_string());
-            return self.replot_keep(cx);
-        };
-        let _ = std::fs::create_dir_all(&work);
-        let _ = std::fs::copy(&picture, work.join(FIGURE));
-        let mut shown: Vec<(Sheet, Vec<Vec<String>>)> = vec![];
-        for sheet in &pair.sheets {
-            let rows = wisp_core::audit::sheet::read_grids(std::path::Path::new(&sheet.file)).ok().and_then(|grids| grids.into_iter().find(|grid| grid.name == sheet.sheet)).map(|grid| grid.rows).unwrap_or_default();
-            shown.push((sheet.clone(), rows));
-        }
-        let sheets: Vec<(&Sheet, &[Vec<String>])> = shown.iter().map(|(sheet, rows)| (sheet, rows.as_slice())).collect();
-        let prompt = replot::prompt(&rp.run.title, &pair, replot::legend(&text, &pair.label).as_deref(), &replot::statistics(&text), &sheets, &rp.run.language);
-        let mut files: Vec<(PathBuf, String)> = vec![];
-        for sheet in &pair.sheets { if !files.iter().any(|(_, name)| *name == sheet.file_name) { files.push((PathBuf::from(&sheet.file), sheet.file_name.clone())) } }
-        let (profile, runtime, plugins) = (self.settings.profile_for_or_default(Task::Chat), self.settings.plugin_runtime.clone(), wisp_core::plugin::folder(&wisp_core::settings::settings_file()));
+        let (profile, runtime) = (self.settings.profile_for_or_default(Task::Chat), self.settings.plugin_runtime.clone());
+        let (title, language) = (rp.run.title.clone(), rp.run.language.clone());
+        let missing = t("找不到这张图的图片：在「图片」里重新读入论文的 PDF。").to_string();
         rp.busy = true;
         rp.live.clear();
         let (id, halt) = (rp.run.id.clone(), rp.halt.clone());
         let (said, heard) = async_channel::unbounded::<Ran>();
         let task = cx.background_executor().spawn(async move {
             let started = Instant::now();
-            let job = wisp_net::replot::Job { profile: &profile, plugins: &plugins, runtime: &runtime, work: &work, picture: &work.join(FIGURE), files, prompt };
-            let done = wisp_net::replot::check(&job, &|| halt.load(Ordering::Relaxed), &mut |ran| { let _ = said.try_send(ran.clone()); });
+            evidence.legend = replot::legend(&text, &pair.label).unwrap_or_default();
+            evidence.statistics = replot::statistics(&text);
+            let done = picture.filter(|p| p.is_file()).ok_or(missing).and_then(|picture| {
+                let job = wisp_net::replot::Job { profile: &profile, runtime: &runtime, work: &work, picture: &picture, files, pair: &pair, title: &title, language: &language, evidence, related };
+                wisp_net::replot::check(&job, &|| halt.load(Ordering::Relaxed), &mut |ran| { let _ = said.try_send(ran.clone()); })
+            });
             (done, started.elapsed().as_secs())
         });
         let (library_heard, id_heard) = (library.clone(), id.clone());
-        let pair = pair.clone();
         cx.spawn(async move |this, cx| {
             while let Ok(ran) = heard.recv().await {
                 let told = this.update(cx, |this, cx| {
@@ -287,7 +345,8 @@ impl Workspace {
                 result.seconds = seconds;
                 match done {
                     Ok(done) => {
-                        (result.state, result.answer, result.ran, result.used) = (State::Done, done.answer.of(&pair), done.ran, done.used);
+                        (result.state, result.answer, result.ran, result.used) = (State::Done, done.answer, done.ran, done.used);
+                        result.evidence = done.evidence;
                         rp.ran = true;
                     }
                     // A stop leaves the figure waiting, with nothing of it kept: it is begun again on going on.
@@ -336,22 +395,34 @@ impl Workspace {
         let wants = match (figures, tables) {
             (false, _) => Some(t("先在「图片」里读入论文的 PDF：要对的是它的图。")),
             (true, false) => Some(t("先在「数据」里放进论文附带的原始数据表（source data）。")),
-            _ if rp.run.pairs.is_empty() => Some(t("没有工作表的名字对得上图号。原始数据表的工作表或文件名要写明是哪张图，例如 Fig.1c、Source Data Extended Data Fig. 3。")),
+            _ if rp.run.pairs.is_empty() => Some(t("请为工作表选择对应的图。")),
             _ => None,
         };
-        let rows = rp.run.pairs.iter().enumerate().map(|(at, pair)| {
-            div().id(("replot-pair", at)).flex().items_start().gap(px(12.)).py(px(8.)).border_b_1().border_color(Theme::line())
-                .child(div().flex_none().w(px(170.)).text_size(text_px(13.5)).line_height(text_px(21.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(pair.label.clone()))
-                .child(div().flex_1().min_w_0().flex().flex_wrap().gap(px(6.)).children(pair.sheets.iter().map(|sheet| {
-                    div().flex_none().h(text_px(22.)).px(px(8.)).flex().items_center().rounded(px(6.)).bg(Theme::bg_sunken()).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(SharedString::from(ui::one_line(&sheet.sheet)))
-                })))
-        });
-        let unpaired = (!rp.run.unpaired.is_empty()).then(|| div().pt(px(6.)).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_tertiary())
-            .child(tf!("没配上图的工作表：{}", "Sheets that name no figure: {}", rp.run.unpaired.iter().map(|sheet| sheet.sheet.as_str()).collect::<Vec<_>>().join("、"))));
+        let rows: Vec<_> = rp.run.pairs.iter().enumerate().map(|(at, pair)| {
+            let page = lib.picturing.as_ref().and_then(|lk| lk.run.figures.iter().find(|f| f.id == pair.figure)).map_or(0, |f| f.page);
+            let chips: Vec<_> = pair.sheets.iter().enumerate().map(|(index, sheet)| {
+                let label = ui::one_line(&format!("{} / {}", sheet.file_name, sheet.sheet));
+                div().max_w(px(read)).flex().items_center().px(px(8.)).gap(px(4.)).rounded(px(6.)).bg(Theme::bg_sunken()).text_size(text_px(12.)).text_color(Theme::text_secondary())
+                    .child(div().min_w_0().truncate().child(label))
+                    .child(ui::icon_action(("replot-unpair", at * 10000 + index), "x", Theme::text_tertiary(), t("取消配对")).on_click(self.on(Self::replot_act(Act::Unpair(at, index)), cx)))
+            }).collect();
+            div().id(("replot-pair", at)).flex().flex_col().gap(px(6.)).py(px(8.)).border_b_1().border_color(Theme::line())
+                .child(div().text_size(text_px(13.5)).line_height(text_px(21.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(format!("{} · p.{}", pair.label, page)))
+                .child(div().flex().flex_wrap().gap(px(6.)).children(chips))
+        }).collect();
+        let unpaired: Vec<_> = rp.run.unpaired.iter().enumerate().map(|(index, sheet)| {
+            let choices = lib.picturing.iter().flat_map(|lk| &lk.run.figures).filter(|_| rp.chooser == Some(index)).map(|f| {
+                ui::secondary_button(("replot-place", f.id), format!("{} · p.{} · #{}", f.label, f.page, f.id)).h(text_px(26.)).on_click(self.on(Self::replot_act(Act::Assign(index, f.id)), cx))
+            }).collect::<Vec<_>>();
+            div().flex().flex_col().gap(px(6.)).text_size(text_px(12.5)).text_color(Theme::text_secondary())
+                .child(div().flex().items_center().gap(px(8.)).child(div().flex_1().min_w_0().child(format!("{} / {}", sheet.file_name, sheet.sheet)))
+                    .child(ui::secondary_button(("replot-choose", index), t("选择对应的图")).h(text_px(26.)).on_click(self.on(Self::replot_act(Act::Choose(index)), cx))))
+                .child(div().flex().flex_wrap().gap(px(6.)).children(choices))
+        }).collect();
         let says = div().flex().flex_col().gap(px(6.)).px(px(14.)).py(px(12.)).rounded(px(10.)).bg(Theme::bg_sunken()).text_size(text_px(12.5)).line_height(text_px(20.)).text_color(Theme::text_secondary())
             .child(t("对每张图，模型会读原始数据、按图注说的检验重算统计量、照原图的样子重画，再和图注、数据表自带的统计结果、原图逐项对照。"))
-            .child(div().text_color(Theme::warning()).child(t("开始后，模型写的 Python 或 R 代码会在这台电脑上直接运行，不再逐次询问。代码以你的身份运行，没有沙箱。")))
-            .child(t("用的 Python 和 R 在 设置 › 自定义 › 插件 › Python 与 R 里设；缺的包会自动安装。一张图通常要几分钟。"))
+            .child(div().text_color(Theme::warning()).child(t("开始后会把图、图注、相关数据和运行结果发给所选模型。Python 或 R 在隔离目录运行，不联网，不再逐次询问。")))
+            .child(t(if cfg!(target_os = "macos") { "请先在设置 › 自定义 › 插件 › Python 与 R 配置解释器并备好所需包。运行中不安装包。" } else { "请用 WISP_STUDY_REPLOT_IMAGE 指定已安装 Python、R 和所需包的本地 Docker 镜像。" }))
             .child(div().text_color(Theme::text_tertiary()).child(t(wisp_core::audit::DISCLAIMER)));
         let page = div().flex().flex_col().flex_1().min_h_0().child(div().id("replot-pairs").flex_1().min_h_0().overflow_y_scroll().px(px(20.)).py(px(18.)).flex().items_start().justify_center()
             .child(div().flex_none().w(px(read)).flex().flex_col().gap(px(12.))
@@ -385,10 +456,14 @@ impl Workspace {
         let waiting = all - done - failed;
         if waiting > 0 || failed > 0 {
             let state = tf!("查完 {} / {} 张，{} 张没查完", "{} of {} done, {} not", done, all, waiting + failed);
-            return Foot::words(state, ui::primary_button("replot-go", if waiting > 0 { t("继续") } else { t("重试没查完的") }).h(text_px(30.)).on_click(self.on(Self::replot_act(Act::Go), cx)).into_any_element());
+            let act = div().flex().flex_wrap().gap(px(8.))
+                .child(ui::secondary_button("replot-repair", t("重新配对")).h(text_px(30.)).on_click(self.on(Self::replot_act(Act::Pair), cx)))
+                .child(ui::primary_button("replot-go", if waiting > 0 { t("继续") } else { t("重试没查完的") }).h(text_px(30.)).on_click(self.on(Self::replot_act(Act::Go), cx)));
+            return Foot::words(state, act.into_any_element());
         }
         let seconds: u64 = rp.run.results.iter().map(|result| result.seconds).sum();
-        let state = tf!("{} 张图都查完了，用了 {} 分钟", "All {} figures checked in {} minutes", all, seconds.div_ceil(60));
+        let gaps = rp.run.pairs.iter().zip(&rp.run.results).filter(|(p, r)| !r.gaps(p).is_empty()).count();
+        let state = tf!("{} 张图 · {} 张有遗漏 · {} 个表未配对 · {} 分钟", "{} figures · {} incomplete · {} unpaired sheets · {} min", all, gaps, rp.run.unpaired.len(), seconds.div_ceil(60));
         Foot::words(state, ui::secondary_button("replot-anew", t("重新配对")).h(text_px(30.)).tooltip(ui::tip(t("按现在的文件重新配对，再查一遍；这次的记录还留着"))).on_click(self.on(Self::replot_act(Act::Pair), cx)).into_any_element())
     }
 
@@ -427,11 +502,27 @@ impl Workspace {
         let (Some(pair), Some(result)) = (rp.run.pairs.get(at), rp.run.results.get(at)) else { return div().id("replot-figure-page") };
         let read = (width - 40.).clamp(160., 900.);
         let work = lib.store.check_folder(&rp.run.id).join(&result.folder);
-        let has_folder = !result.folder.is_empty();
+        let has_folder = !result.folder.is_empty() && result.state == State::Done;
+        let gaps = if result.state == State::Done { result.gaps(pair) } else { vec![] };
+        let evidence = &result.evidence;
+        let review = if result.intact() { evidence.review.clone() } else { String::new() };
         let head = div().flex().flex_col().gap(px(4.))
             .child(div().text_size(text_px(16.)).line_height(text_px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(pair.label.clone()))
             .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(pair.sheets.iter().map(|sheet| format!("{} / {}", sheet.file_name, sheet.sheet)).collect::<Vec<_>>().join("，")))
-            .when(!result.answer.summary.is_empty(), |d| d.child(self.selectable(format!("replot-summary-{at}"), result.answer.summary.clone(), cx).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary())));
+            .when(!gaps.is_empty(), |d| d.child(div().text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::warning()).child(tf!("待核实 · {}", "Unverified · {}", gaps.join(" / ")))))
+            .when(!review.is_empty(), |d| d.child(self.selectable(format!("replot-review-{at}"), tf!("独立复核 · {}", "Independent review · {}", review), cx).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text())))
+            .when(result.intact() && !result.answer.summary.is_empty(), |d| d.child(self.selectable(format!("replot-summary-{at}"), result.answer.summary.clone(), cx).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary())));
+        let details = has_folder.then(|| {
+            let mut section = div().flex().flex_col().gap(px(6.));
+            let open = rp.traces.contains(&(at, usize::MAX));
+            section = section.child(fold_line(("replot-evidence", at), tf!("图注与关联线索 · 第 {} 页", "Legend and related leads · p.{}", evidence.page), open)
+                .on_click(self.on(Self::replot_act(Act::Trace(at, usize::MAX)), cx)));
+            if open {
+                let words = [&evidence.legend, &evidence.statistics, &evidence.context].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join("\n\n");
+                section = section.child(self.selectable(format!("replot-source-{at}"), words, cx).text_size(text_px(12.5)).line_height(text_px(20.)).text_color(Theme::text_secondary()));
+            }
+            section.child(div().flex().child(ui::secondary_button("replot-report", t("复制完整证据（含代码和已划去项）")).h(text_px(27.)).on_click(self.on(Self::replot_act(Act::Report), cx))))
+        });
         let figure = has_folder.then(|| div().flex().justify_center().p(px(8.)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(gpui::white())
             .child(img(crate::loaded::file(work.join(FIGURE))).max_w(px(read - 18.)).max_h(px(340.)).object_fit(ObjectFit::Contain)));
         let body: Vec<AnyElement> = match result.state {
@@ -448,7 +539,7 @@ impl Workspace {
                 .when(open, |d| d.children(runs.iter().enumerate().map(|(n, ran)| self.replot_ran(at, n, ran, cx))))
         });
         div().id("replot-figure-page").flex_1().min_w_0().min_h_0().overflow_y_scroll().track_scroll(&rp.scroll).px(px(20.)).py(px(16.)).flex().items_start().justify_center()
-            .child(div().flex_none().w(px(read)).flex().flex_col().gap(px(14.)).child(head).children(figure).children(body).children(runs))
+            .child(div().flex_none().w(px(read)).flex().flex_col().gap(px(14.)).child(head).children(details).children(figure).children(body).children(runs))
     }
 
     /// A panel's card: its picture drawn again beside its checks, those that do not agree first, those that do under a fold.
@@ -467,12 +558,19 @@ impl Workspace {
             .children(shown.iter().map(|&c| self.replot_check((figure, at, c), cx)))
             .when(!agreed.is_empty(), |d| d.child(div().pt(px(4.)).child(fold_line(("replot-agreed", figure * 1000 + at), tf!("一致 {} 项", "{} agree", agreed.len()), open).on_click(self.on(Self::replot_act(Act::Agreed(figure, at)), cx)))))
             .when(open, |d| d.children(agreed.iter().map(|&c| self.replot_check((figure, at, c), cx))));
+        let expanded = rp.traces.contains(&(figure, at));
+        let trace = (!panel.trace.is_empty() || !panel.source.selection.is_empty()).then(|| {
+            let note = format!("{}\n{}", panel.source.selection, panel.trace.join("\n"));
+            div().flex().flex_col().gap(px(6.)).child(fold_line(("replot-trace", figure * 1000 + at), t("数据范围与候选检验").to_string(), expanded)
+                .on_click(self.on(Self::replot_act(Act::Trace(figure, at)), cx)))
+                .when(expanded, |d| d.child(self.selectable(format!("replot-math-{figure}-{at}"), note, cx).text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text_secondary())))
+        });
         let body = if side { div().flex().items_start().gap(px(14.)).children(picture).child(checks) } else { div().flex().flex_col().gap(px(10.)).children(picture).child(checks) };
         div().flex().flex_col().gap(px(10.)).p(px(12.)).rounded(px(10.)).border_1().border_color(Theme::line())
             .child(div().flex().items_baseline().gap(px(8.))
                 .child(div().text_size(text_px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text()).child(format!("panel {}", panel.panel)))
                 .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(panel.sheet.clone())))
-            .child(body)
+            .child(body).children(trace)
     }
 
     /// One check: its verdict and what it is about, what the paper says and what the data gives, the note; struck out or handed on.
