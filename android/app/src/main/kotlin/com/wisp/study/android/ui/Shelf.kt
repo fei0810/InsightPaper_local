@@ -48,6 +48,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -111,6 +112,9 @@ fun ShelfScreen(s: Screen) {
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Bar(stringResource(R.string.libraries)) {
+            IconButton(onClick = { state.reading.show = true }, modifier = Modifier.testTag("reading-list")) {
+                Icon(Icons.Outlined.Inbox, contentDescription = stringResource(R.string.reading_list))
+            }
             IconButton(onClick = { s.open(Route.Settings) }, modifier = Modifier.testTag("settings")) {
                 Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.settings))
             }

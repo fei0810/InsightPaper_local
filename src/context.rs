@@ -208,7 +208,10 @@ impl Workspace {
             MenuKind::Paper(id) => {
                 let Some(p) = lib.paper(id) else { return (items, breaks) };
                 let pdf = lib.pdf_file(id);
-                if pdf.is_some() { items.push(item(t("打开 PDF"), Cmd::OpenPaper(id.clone(), Tab::Pdf))) }
+                if let Some(file) = pdf {
+                    items.push(item(t("打开 PDF"), Cmd::OpenPaper(id.clone(), Tab::Pdf)));
+                    items.extend(self.phone_file_items(&file.id));
+                }
                 // Its PDF in a window of its own, the library's window left free (#194).
                 if pdf.is_some() { items.push(item(t("在新窗口中阅读"), Cmd::PaperWindow(id.clone()))) }
                 items.push(item(t("查看信息"), Cmd::OpenPaper(id.clone(), Tab::Info)));
@@ -337,7 +340,7 @@ impl Workspace {
                 items.push(item(t("复制文件名"), Cmd::CopyText(file.title.clone())));
                 if file.kind == "fulltext" { items.push(item(t("重新读取文字"), Cmd::RereadFile(id.clone()))) }
                 if file.format == "pdf" && !lib.shrinking.contains(id) && !lib.shrunk.contains(id) && !lib.no_smaller.contains(id) { items.push(item(t("压缩 PDF"), Cmd::CompressFile(id.clone()))) }
-                if file.format == "pdf" { items.push(item(t("导出带标注的 PDF…"), Cmd::ExportMarkedPdf(id.clone()))) }
+                if file.format == "pdf" { items.extend(self.phone_file_items(id)); items.push(item(t("导出带标注的 PDF…"), Cmd::ExportMarkedPdf(id.clone()))) }
                 breaks.push(items.len());
                 items.push(item(t("移除附件"), Cmd::RemoveFile(id.clone())));
             }

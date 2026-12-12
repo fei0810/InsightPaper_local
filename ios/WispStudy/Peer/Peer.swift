@@ -141,6 +141,7 @@ struct Hello: Sendable, Equatable {
     var relay: URL?
     /// What the computer takes with a question beside its words; nil from a computer of an earlier build.
     var takes: Takes?
+    var reading: Bool
 
     init(_ ok: JSON) {
         name = ok["name"].text
@@ -150,6 +151,7 @@ struct Hello: Sendable, Equatable {
         near = NearSaid(ok)
         relay = ok["relay"].string.flatMap(URL.init(string:)).flatMap { RelayAddress.usable($0) ? $0 : nil }
         takes = Takes(ok["takes"])
+        reading = ok["reading"].bool == true
     }
 }
 

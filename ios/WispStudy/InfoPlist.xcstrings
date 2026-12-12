@@ -10,13 +10,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The camera is used only to read the pairing QR code shown on the computer; nothing it sees is kept or sent."
+            "value": "Scan a pairing QR code or a handwritten signature. Only the ink you confirm is saved. The photo is never sent."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "相机只用来读电脑上显示的配对二维码，画面不保存、不发送。"
+            "value": "相机用于扫描配对二维码或纸上的手写签名。只保存你确认的笔迹，原照片不发送。"
           }
         }
       }

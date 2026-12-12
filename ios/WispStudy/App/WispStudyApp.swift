@@ -30,6 +30,8 @@ struct WispStudyApp: App {
             if phase == .active {
                 Task { await model.notices.lookAllowed() }
                 // What the share extension wrote meanwhile, sent if the computer is there.
+                model.reading.takeShared()
+                model.checkReading()
                 model.outbox.reload()
                 model.deliverOutbox()
             }
@@ -90,6 +92,7 @@ final class AppModel {
     var active = true { didSet { outbox.active = active } }
     /// 待发箱: what waits for the computer, this pairing's (or the demo's).
     let outbox = Outbox()
+    let reading = ReadingList()
     /// Something to add that came from outside the add sheet (a file opened in the app, the clipboard's link), for the
     /// shell to open the sheet with.
     var incoming: Incoming?
@@ -186,7 +189,7 @@ final class AppModel {
                 guard let self, self.peer === peer else { return }
                 self.presence = presence
                 if presence == .unpaired { self.ended() }
-                if presence == .here { self.deliverOutbox() }
+                if presence == .here { self.deliverOutbox(); self.checkReading() }
             }
         }
         reach = nil
@@ -215,6 +218,10 @@ final class AppModel {
         greetingTask = nil
     }
 
+    func checkReading() {
+        if hello?.reading == true, active, presence == .here { (peer as? RelayPeer)?.checkReading() }
+    }
+
     private func greet(_ peer: any Peer) async {
         let fresh = await Load.of { try await peer.hello() }
         guard self.peer === peer else { return }
@@ -222,6 +229,7 @@ final class AppModel {
         case .loaded(let hello):
             greeting = .loaded(hello)
             keepShareState(hello)
+            checkReading()
             if mode == .paired, var pairing, !hello.name.isEmpty, pairing.name != hello.name {
                 pairing.name = hello.name
                 self.pairing = pairing
@@ -277,7 +285,10 @@ final class AppModel {
     /// outside the app's own answers. A file (「用其他应用打开」 a PDF or a file of references) opens the add sheet with it.
     func open(_ url: URL) {
         if url.isFileURL {
-            incoming = Incoming(file: url)
+            if mode != .paired && url.pathExtension.lowercased() == "pdf" {
+                if reading.add(url) { ReadingList.releaseInboxCopy(url) }
+                reading.show = true
+            } else { incoming = Incoming(file: url) }
             return
         }
         switch PairingLink.parse(url.absoluteString) {

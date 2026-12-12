@@ -4,6 +4,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var reading = model.reading
         Group {
             if let peer = model.peer, model.mode != .welcome {
                 ShellView(peer: peer)
@@ -12,6 +13,7 @@ struct RootView: View {
                 WelcomeView()
             }
         }
+        .sheet(isPresented: $reading.show) { ReadingView(reading: reading) }
         .alert("和这台电脑配对？", isPresented: offered, presenting: model.offeredLink) { link in
             Button("配对") { model.pair(link); model.offeredLink = nil }
             Button("取消", role: .cancel) { model.offeredLink = nil }
@@ -45,6 +47,11 @@ struct ShellView: View {
         }
         .environment(\.peer, peer)
         .environment(router)
+        .task {
+            if let relay = peer as? RelayPeer {
+                for await _ in relay.readingHints { await model.reading.receive(relay) }
+            }
+        }
         // 接力: a notice tapped opens where it leads, over whatever was open; the conversation on screen is known so
         // that a notice about it is not shown.
         .onAppear { openNotice() }

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The only permissions are the network, the camera (for the pairing code), the microphone (for a question spoken
+<!-- The only permissions are the network, the camera (pairing and handwritten signatures), the microphone (for a question spoken
      while the ask button is held: the system's speech recognition makes words of it, nothing is kept),
      notifications (what the computer finished, told by itself through the relay), playing a podcast on with the
      screen off (a foreground service of type mediaPlayback, and the wake lock that keeps its sound coming), and

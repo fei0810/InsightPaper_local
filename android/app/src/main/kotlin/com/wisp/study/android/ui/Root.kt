@@ -59,10 +59,17 @@ fun Root(state: AppState) {
             Welcome(state)
         }
     }
-    // Shared from another app while no computer is paired (or in the demo): it needs one first.
+    if (state.reading.show) ReadingDialog(state)
+    // Files can stay on this phone even without a paired computer.
     if (state.shared != null && (state.mode != AppState.Mode.PAIRED || state.peer == null)) {
         val dismiss = { state.shared?.let { com.wisp.study.android.Incoming.letGo(it.files) }; state.shared = null }
-        AlertDialog(
+        val files = state.shared?.files.orEmpty()
+        if (files.isNotEmpty() && files.all { it.name.endsWith(".pdf", true) }) {
+            LaunchedEffect(files) {
+                if (state.reading.take(files)) dismiss()
+                state.reading.show = true
+            }
+        } else AlertDialog(
             onDismissRequest = dismiss,
             title = { Text(stringResource(R.string.add_needs_pairing_title)) },
             text = { Text(stringResource(R.string.add_needs_pairing)) },

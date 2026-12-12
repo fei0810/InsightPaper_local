@@ -164,7 +164,7 @@ account empty.
 > screen.
 >
 > Pairing with a computer (扫码配对 / Scan to Pair) needs the desktop app, which shows a QR code under Settings ›
-> Phone › Pair a New Phone. The camera is used only to read that code. Once paired, the app may ask for local network
+> Phone › Pair a New Phone. The camera can also scan handwritten signatures. Once paired, the app may ask for local network
 > access: on the same Wi-Fi as the computer it reaches the computer directly.
 
 **简体中文**
@@ -173,7 +173,7 @@ account empty.
 >
 > 不需要账号，也不需要登录。没有电脑也能看到每个画面：在首页点「看看演示 / Try the Demo」。演示里有一个示例文献库和一篇示例文章，还有一个会回答几个问题（画面上以按钮列出）的助手，回答里有工具步骤、表格、公式，以及点开后翻到 PDF 对应页的引用。演示不需要网络。顶部横幅里的「离开 / Leave」回到首页。
 >
-> 和电脑配对（扫码配对 / Scan to Pair）需要桌面应用，二维码在桌面应用的「设置 › 手机 › 配对新手机」里。相机只用来读这个二维码。配对后应用可能会请求访问本地网络：和电脑在同一个 Wi-Fi 时，它直接连到电脑。
+> 和电脑配对（扫码配对 / Scan to Pair）需要桌面应用，二维码在桌面应用的「设置 › 手机 › 配对新手机」里。相机还可以扫描手写签名。配对后应用可能会请求访问本地网络：和电脑在同一个 Wi-Fi 时，它直接连到电脑。
 
 ## What was checked before this page was written
 

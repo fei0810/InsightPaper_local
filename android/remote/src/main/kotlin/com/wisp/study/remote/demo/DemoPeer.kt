@@ -4,6 +4,7 @@ import com.wisp.study.remote.Added
 import com.wisp.study.remote.AskEvent
 import com.wisp.study.remote.Asking
 import com.wisp.study.remote.CallAnswer
+import com.wisp.study.remote.Choice
 import com.wisp.study.remote.FilePart
 import com.wisp.study.remote.Hello
 import com.wisp.study.remote.Peer

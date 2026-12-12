@@ -216,6 +216,14 @@ fun AddPaperSheet(state: AppState, peer: Peer, library: String?, shared: Shared?
                 Adding.Phase.Typing -> {
                     if (library == null) Chooser(state, libraries, adding.library) { adding.library = it }
                     for (file in adding.files) FileChip(file) { adding.files.remove(file); Incoming.letGo(listOf(file)) }
+                    if (adding.files.isNotEmpty() && adding.files.all { it.name.endsWith(".pdf", true) }) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                if (state.reading.take(adding.files.toList())) { leave(); state.reading.show = true }
+                                else state.reading.problem?.let { adding.notes = adding.notes + it }
+                            }
+                        }) { Text(stringResource(R.string.keep_on_phone)) }
+                    }
                     for (note in adding.notes) Text(note, style = MaterialTheme.typography.bodyMedium, color = wisp.warn, modifier = Modifier.testTag("add-file-note"))
                     OutlinedTextField(
                         value = adding.text, onValueChange = { adding.text = it },

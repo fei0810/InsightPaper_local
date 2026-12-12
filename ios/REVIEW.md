@@ -17,7 +17,7 @@ What to put in App Store Connect's review notes, and what a reviewer needs to kn
 > **离开 / Leave** in the banner at the top returns to the first screen.
 >
 > Pairing with a computer (扫码配对 / Scan to Pair) needs the desktop app, which shows a QR code under
-> Settings › Phone › Pair a New Phone. The camera is used only to read that code. Once paired, the app may ask for
+> Settings › Phone › Pair a New Phone. The camera can also scan handwritten signatures. Once paired, the app may ask for
 > local network access: on the same Wi-Fi as the computer it reaches the computer directly, without the relay.
 
 ## What the app does and does not do
@@ -33,7 +33,7 @@ What to put in App Store Connect's review notes, and what a reviewer needs to kn
   transit; standard algorithms through the system's framework, so `ITSAppUsesNonExemptEncryption` is `NO` in
   `project.yml` (App Store Connect then asks no export question for each build). Whether the app's distribution in a given country also needs an export filing is the owner's to
   confirm (App Store Connect's export compliance questions).
-- Camera: `NSCameraUsageDescription` says it reads the pairing code; frames are not kept or sent.
+- Camera: `NSCameraUsageDescription` covers pairing and optional signature scans. The app keeps only confirmed ink and sends it to the paired computer on request. The system share sheet can share a PDF with another device or app.
 - Microphone and speech recognition: `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` say
   that holding the ask button turns what is said into the question's words, with the system's speech recognition (on the
   device when the device supports it; otherwise the system sends the sound to Apple's recognition, as its own prompt

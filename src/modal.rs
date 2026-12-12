@@ -82,6 +82,7 @@ pub struct IdRun {
 }
 
 pub enum Modal {
+    Sign,
     /// 引用样式 of the manuscript being written (cite_styles.rs): the list, and the key of the style it is on;
     /// none is to follow the one the settings keep.
     CiteStyle { browser: crate::cite_styles::StyleBrowser, chosen: String },
@@ -545,7 +546,7 @@ impl Workspace {
         let Some(modal) = self.modal.as_mut() else { return };
         match modal {
             // Enter does not close 配对新手机: that would withdraw the pairing being scanned.
-            Modal::ExportNote(_) | Modal::Pair | Modal::RelayHow => {}
+            Modal::Sign | Modal::ExportNote(_) | Modal::Pair | Modal::RelayHow => {}
             // Enter goes back to nothing by itself: what is done from here is chosen.
             Modal::Screening(_) => self.run(Cmd::CloseModal, window, cx),
             Modal::CiteStyle { .. } => self.submit_cite_style(cx),

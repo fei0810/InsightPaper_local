@@ -98,6 +98,37 @@ final class RelayPeerTests: XCTestCase {
         return try XCTUnwrap(RelayPeer(pairing: pairing, session: FakeRelayProtocol.session(), deviceId: String(repeating: "a", count: 32), deviceName: "Test", watchNetwork: false))
     }
 
+    @MainActor
+    func testReadingPersistsBeforeAcknowledgingAndSendsOnlyInk() async throws {
+        let peer = try peer()
+        let file = "wisp_" + String(repeating: "a", count: 48)
+        let previous = relay.desk
+        relay.desk = { frame in
+            let id = frame.head["id"]
+            switch frame.head["do"].text {
+            case "reading": return [Frame(head: ["v":1, "re":id, "ok":["items":[["id":.string(file),"title":"Paper.pdf"]]]])]
+            case "readingFile":
+                return previous(Frame(head: ["id":id, "do":"file", "from":frame.head["from"]]))
+            case "signature":
+                XCTAssertEqual(frame.body, Data([255,0]))
+                XCTAssertEqual(frame.head["width"].int, 2)
+                return [Frame(head: ["v":1, "re":id, "ok":[:]])]
+            default: return [Frame(head: ["v":1, "re":id, "ok":[:]])]
+            }
+        }
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let list = ReadingList(folder: folder)
+        await list.receive(peer)
+        await list.receive(peer)
+        XCTAssertNil(list.problem)
+        XCTAssertEqual(list.items.count, 1)
+        let item = try XCTUnwrap(list.items.first)
+        XCTAssertEqual(try Data(contentsOf: item.url), Self.file)
+        XCTAssertEqual(relay.heads.map { $0["do"].text }, ["reading","readingFile","received","reading","received"])
+        try await peer.sendSignature(Ink(width: 2, height: 1, mask: Data([255,0])))
+    }
+
     func testHelloOpensTheRoomAndIsAnswered() async throws {
         let peer = try peer()
         let hello = try await peer.hello()

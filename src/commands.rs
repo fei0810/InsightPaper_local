@@ -290,6 +290,7 @@ pub enum Cmd {
     Mcp(crate::mcp_server::Do),
     /// 设置 › 手机 (`remote.rs`).
     Phone(crate::remote::Do),
+    PhoneFile(crate::phone_files::Do),
     RemoveCommand(usize),
     // Collect
     AddById,
@@ -1802,6 +1803,7 @@ impl Workspace {
             Cmd::EditFileNote(id) => self.file_note_dialog(id, window, cx),
             Cmd::RereadFile(id) => self.reread_file(id, cx),
             Cmd::CompressFile(id) => self.compress_file(id, cx),
+            Cmd::PhoneFile(what) => self.phone_file(what, window, cx),
             Cmd::ExportMarkedPdf(id) => self.export_marked_pdf(id, None, cx),
             Cmd::ReadPages(id) => self.write_run_start(true, Some(id), cx),
             Cmd::SetTab(tab) => {

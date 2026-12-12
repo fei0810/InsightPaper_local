@@ -262,6 +262,27 @@ final class OutboxStore: @unchecked Sendable {
 
     // MARK: the state the extension reads
 
+    /// A PDF explicitly kept on the phone by the share sheet. No pairing or outbox item is involved.
+    static var readingInbox: URL { root.deletingLastPathComponent().appending(path: "ReadingInbox", directoryHint: .isDirectory) }
+
+    static func keepForReading(_ url: URL, name: String, folder: URL = readingInbox) throws {
+        let manager = FileManager.default
+        let key = UUID().uuidString
+        var target = folder.appending(path: key, directoryHint: .isDirectory)
+        try manager.createDirectory(at: target, withIntermediateDirectories: true)
+        do {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try target.setResourceValues(values)
+            let temp = target.appending(path: "copy.part")
+            try manager.copyItem(at: url, to: temp)
+            try manager.moveItem(at: temp, to: target.appending(path: safeName(name)))
+        } catch {
+            try? manager.removeItem(at: target)
+            throw error
+        }
+    }
+
     static func shareFile(root: URL) -> URL { root.appendingPathComponent("share.json") }
 
     static func readShare(root: URL = OutboxStore.root) -> ShareState? {

@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "仅加入本机待读": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep in reading list only"
+          }
+        }
+      }
+    },
     "文件太大了：最多 200 MB。": {
       "localizations": {
         "en": {

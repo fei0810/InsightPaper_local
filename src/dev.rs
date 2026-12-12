@@ -2514,6 +2514,7 @@ impl Workspace {
                         "on" | "off" => ((what == "on") != self.settings.phone_on).then_some(Cmd::Phone(Do::Toggle)),
                         "near" => ((value == "on") != self.settings.phone_near).then_some(Cmd::Phone(Do::Near)),
                         "how" => Some(Cmd::Phone(Do::RelayHow)),
+                        "sign" => self.lib.as_ref().and_then(|lib| lib.files.iter().find(|f| f.format == "pdf")).map(|file| Cmd::PhoneFile(crate::phone_files::Do::Sign(Some(file.id.clone())))),
                         "relay" => {
                             self.dev_phone_relay(value, cx);
                             None

@@ -768,3 +768,51 @@ fn a_phone_paired_on_the_local_network_alone_learns_the_far_relay_from_hello() {
     drop(far);
     std::fs::remove_dir_all(root).ok();
 }
+
+#[test]
+fn reading_and_ink_use_the_paired_link() {
+    let relay = Far::started(true);
+    let (root, _, _, pdf) = library(600_000);
+    let link = Link::new(&relay.url(), "Desk").unwrap();
+    let (desk, hear) = Desk::start(Config { root: root.clone(), name: "Desk".into(), app: "1".into(), around: Arc::new(|work| work()) });
+    let paired = Phone::waiting(&link);
+    desk.pair(&paired).unwrap();
+    let told = window(hear, root.clone());
+    let mut phone = PhoneSide::new(&link).unwrap();
+    phone.open().unwrap();
+    let hello = phone.hello(&Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "ios".into() }).unwrap();
+    assert_eq!(hello["reading"], true);
+    assert!(waited_for(&told, "hello D-phone true"));
+    let wait = Duration::from_secs(10);
+    wisp_core::delivery::stage(&root, &link.keys().room, &root.join("roots.pdf"), "roots.pdf").unwrap();
+    desk.reading(&paired.secret);
+    phone.note("reading", wait).unwrap();
+    let id = phone.send(json!({"do":"reading"})).unwrap();
+    let items = phone.answer(&id, wait).unwrap().head["ok"]["items"].clone();
+    assert_eq!(items[0]["title"], "roots.pdf");
+    let file = &items[0]["id"];
+    let id = phone.send(json!({"do":"readingFile","file":file,"from":1300})).unwrap();
+    let mut data = pdf[..1300].to_vec();
+    loop {
+        let frame = phone.next(&id, wait).unwrap();
+        assert_eq!(frame.head["part"]["from"], data.len());
+        assert_eq!(frame.head["part"]["sha256"].as_str().unwrap().len(), 64);
+        data.extend(frame.body);
+        if frame.head["part"]["last"] == true { break }
+    }
+    assert_eq!(data, pdf);
+    for _ in 0..2 {
+        let id = phone.send(json!({"do":"received","file":file})).unwrap();
+        assert_eq!(phone.answer(&id, wait).unwrap().head["ok"], json!({}));
+    }
+    let id = phone.send(json!({"do":"reading"})).unwrap();
+    assert_eq!(phone.answer(&id, wait).unwrap().head["ok"]["items"], json!([]));
+
+    let id = phone.send_with(json!({"do":"signature","width":2,"height":1}), vec![255, 0]).unwrap();
+    assert_eq!(phone.answer(&id, wait).unwrap().head["ok"], json!({}));
+    let id = phone.send_with(json!({"do":"signature","width":50000,"height":1}), vec![255]).unwrap();
+    assert!(phone.answer(&id, wait).unwrap().head.get("error").is_some());
+    assert_eq!(wisp_core::annotpdf::Signature::load(&root).unwrap().pixels(), [0,0,0,255,0,0,0,0]);
+    desk.leave(&paired.secret);
+    let _ = std::fs::remove_dir_all(root);
+}

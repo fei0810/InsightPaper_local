@@ -221,8 +221,8 @@
     <string name="keeping_wifi_lost">The Wi‑Fi went; the rest is saved next time.</string>
     <string name="offline_cache">Seen last</string>
     <string name="privacy">Privacy</string>
-    <string name="privacy_body">Wisp Study collects nothing: no account, no analytics, no third-party services, and no Google services. What passes between the phone and the computer is encrypted on its way through the relay; the relay cannot read it and does not keep it on disk.</string>
-    <string name="privacy_camera">The camera is used only to read the pairing QR code; nothing it sees is kept or sent.</string>
+    <string name="privacy_body">Wisp Study collects nothing: no account, no analytics, no third-party services, and no Google services. What passes between the phone and the computer is encrypted on its way through the relay; the relay cannot read it.</string>
+    <string name="privacy_camera">The camera scans pairing codes and signatures. Ink stays on the phone unless you choose Send to computer. The photo is never sent.</string>
     <string name="about">About</string>
     <string name="version">Version</string>
     <string name="about_body">The phone shows the libraries of Wisp Study on the computer; papers, full texts, the assistant and the model keys all stay on the computer.</string>

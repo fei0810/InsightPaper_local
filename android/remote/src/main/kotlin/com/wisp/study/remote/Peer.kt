@@ -137,9 +137,10 @@ data class Hello(
     val name: String, val app: String, val contract: Int, val libraries: JsonElement,
     /** What the computer takes with a question beside its words; null from a computer of an earlier build. */
     val takes: Takes? = null,
+    val reading: Boolean = false,
 ) {
     companion object {
-        fun of(ok: JsonElement) = Hello(ok.at("name").text, ok.at("app").text, ok.at("contract").int ?: 0, ok.at("libraries"), Takes.of(ok.at("takes")))
+        fun of(ok: JsonElement) = Hello(ok.at("name").text, ok.at("app").text, ok.at("contract").int ?: 0, ok.at("libraries"), Takes.of(ok.at("takes")), ok.at("reading").bool == true)
     }
 }
 

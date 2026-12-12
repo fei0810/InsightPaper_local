@@ -543,10 +543,24 @@ impl std::fmt::Debug for Picture {
     }
 }
 
+/// Do not print the signature in a request's debug output.
+#[derive(Clone, Default, PartialEq)]
+pub struct InkMask(Vec<u8>);
+
+impl std::fmt::Debug for InkMask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "InkMask({} bytes)", self.0.len())
+    }
+}
+
 /// A request read from its head.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     Hello { id: String, device: Device },
+    Reading { id: String },
+    ReadingFile { id: String, file: String, from: u64 },
+    Received { id: String, file: String },
+    Signature { id: String, width: u64, height: u64, mask: InkMask },
     Call { id: String, tool: String, args: Value },
     File { id: String, library: String, paper: String, file: String, from: u64 },
     Ask(Ask),
@@ -588,7 +602,7 @@ pub struct Put {
 impl Request {
     pub fn id(&self) -> &str {
         match self {
-            Request::Hello { id, .. } | Request::Call { id, .. } | Request::File { id, .. } | Request::Stop { id, .. } | Request::Add { id, .. } | Request::Podcast { id, .. } | Request::Screen { id, .. } | Request::Unscreen { id, .. } => id,
+            Request::Reading { id } | Request::ReadingFile { id, .. } | Request::Received { id, .. } | Request::Signature { id, .. } | Request::Hello { id, .. } | Request::Call { id, .. } | Request::File { id, .. } | Request::Stop { id, .. } | Request::Add { id, .. } | Request::Podcast { id, .. } | Request::Screen { id, .. } | Request::Unscreen { id, .. } => id,
             Request::Ask(ask) => &ask.id,
             Request::Put(put) => &put.id,
         }
@@ -609,6 +623,10 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
     Ok(match head["do"].as_str().unwrap_or_default() {
         "hello" => Request::Hello { id, device: serde_json::from_value(head["device"].clone()).unwrap_or_default() },
         "call" => Request::Call { id, tool: words("tool"), args: if head["args"].is_object() { head["args"].clone() } else { json!({}) } },
+        "reading" => Request::Reading { id },
+        "readingFile" => Request::ReadingFile { id, file: words("file"), from: head["from"].as_u64().unwrap_or(0) },
+        "received" => Request::Received { id, file: words("file") },
+        "signature" => Request::Signature { id, width: head["width"].as_u64().unwrap_or(0), height: head["height"].as_u64().unwrap_or(0), mask: InkMask::default() },
         "file" => Request::File { library: words("library"), paper: words("paper"), file: words("file"), from: head["from"].as_u64().unwrap_or(0), id },
         "ask" => {
             let quotes = quotes(head).map_err(|sentence| Some(error(&id, REFUSED, &sentence)))?;
@@ -652,6 +670,7 @@ pub fn request_of(frame: &Frame) -> Result<Request, Option<Frame>> {
     let mut request = request(&frame.head)?;
     match &mut request {
         Request::Ask(ask) => ask.pictures = pictures(&frame.head, &frame.body).map_err(|sentence| Some(error(&ask.id, REFUSED, &sentence)))?,
+        Request::Signature { mask, .. } => mask.0.clone_from(&frame.body),
         Request::Put(put) => put.body = frame.body.clone(),
         _ => {}
     }
@@ -746,6 +765,8 @@ impl Seen {
 
 /// What a request is answered with on this computer.
 pub struct Desk<'a> {
+    /// Derived from the pairing keys, never from the request.
+    pub room: &'a str,
     /// The data folder.
     pub root: &'a Path,
     /// The computer's name, as `hello` gives it.
@@ -791,8 +812,34 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
                 return None;
             }
             let libraries = tools::call(desk.root, "list_libraries", &json!({}), desk.fetch, desk.download).map(|listed| listed["libraries"].clone()).unwrap_or_else(|_| json!([]));
-            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near_for(device), "relay": desk.far, "takes": takes()})));
+            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near_for(device), "relay": desk.far, "takes": takes(), "reading": true})));
             Some(device.clone())
+        }
+        Request::Reading { .. } | Request::ReadingFile { .. } | Request::Received { .. } | Request::Signature { .. } if desk.device.is_empty() => {
+            send(error(request.id(), REFUSED, "请先完成配对。"));
+            None
+        }
+        Request::Reading { id } => {
+            match crate::delivery::waiting(desk.root, desk.room) {
+                Ok(items) => whole_or_parts(id, ok(id, json!({"items": items})), send),
+                Err(e) => { send(error(id, FAILED, &e.to_string())); }
+            }
+            None
+        }
+        Request::ReadingFile { id, file, from } => {
+            match crate::delivery::path(desk.root, desk.room, file) {
+                Ok(path) => if let Err((code, sentence)) = send_file(&path, "PDF", id, *from, send) { send(error(id, code, &sentence)); },
+                Err(e) => { send(error(id, NOT_FOUND, &e.to_string())); }
+            }
+            None
+        }
+        Request::Received { id, file } => {
+            send(written(id, crate::delivery::received(desk.root, desk.room, file)));
+            None
+        }
+        Request::Signature { id, width, height, mask } => {
+            send(written(id, crate::annotpdf::Signature::new(*width, *height, &mask.0).and_then(|ink| ink.save(desk.root))));
+            None
         }
         Request::Call { id, tool, args } => {
             if !ALLOWED.contains(&tool.as_str()) {
@@ -1219,8 +1266,19 @@ fn file_parts(root: &Path, id: &str, library: &str, paper: &str, file: &str, fro
     let store = Store::open(&info.dir).map_err(|e| (FAILED, format!("{e:#}")))?;
     let found = store.paper_files(paper).map_err(|e| (FAILED, format!("{e:#}")))?.into_iter().find(|f| f.id == file).ok_or((NOT_FOUND, "这篇文献没有这个文件：它可能已经被移除了。".to_string()))?;
     let path = store.file_path(&found);
-    let unreadable = |e: std::io::Error| (NOT_FOUND, format!("文件「{}」读不出来：{e}", found.title));
-    let mut reading = std::fs::File::open(&path).map_err(unreadable)?;
+    send_file(&path, &found.title, id, from, send)
+}
+
+fn written(id: &str, result: anyhow::Result<()>) -> Frame {
+    match result {
+        Ok(()) => ok(id, json!({})),
+        Err(e) => error(id, FAILED, &e.to_string()),
+    }
+}
+
+fn send_file(path: &Path, title: &str, id: &str, from: u64, send: &mut dyn FnMut(Frame) -> bool) -> Result<(), (&'static str, String)> {
+    let unreadable = |e: std::io::Error| (NOT_FOUND, format!("文件「{title}」读不出来：{e}"));
+    let mut reading = std::fs::File::open(path).map_err(unreadable)?;
     let mut hasher = Sha256::new();
     let total = std::io::copy(&mut reading, &mut hasher).map_err(unreadable)?;
     let sha256 = crate::serve::hex(&hasher.finalize());
@@ -1543,7 +1601,7 @@ mod tests {
         let no_fetch = |_: &str| -> Result<String, String> { Err("offline".into()) };
         let no_download = |_: &str| -> Result<Vec<u8>, String> { Err("offline".into()) };
         let root = std::path::PathBuf::from("unused");
-        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: Some("http://desk.local:4880"), near_address: Some("http://192.168.1.20:4880"), far: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
+        let desk = Desk { room: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", root: &root, name: "desk", app: "0", device: "", near: Some("http://desk.local:4880"), near_address: Some("http://192.168.1.20:4880"), far: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
         let device = |platform: &str| Device { id: "D".into(), platform: platform.into(), ..Default::default() };
         assert_eq!(desk.near_for(&device("android")), Some("http://192.168.1.20:4880"));
         // An iPhone looks the name up, which stays when the address changes; a phone that did not say is taken as one.
@@ -1698,7 +1756,7 @@ mod tests {
         drop(store);
         let no_fetch = |_: &str| -> Result<String, String> { Err("offline".into()) };
         let no_download = |_: &str| -> Result<Vec<u8>, String> { Err("offline".into()) };
-        let desk = Desk { root: &root, name: "desk", app: "0", device: "", near: None, near_address: None, far: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
+        let desk = Desk { room: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", root: &root, name: "desk", app: "0", device: "", near: None, near_address: None, far: None, fetch: &no_fetch, download: &no_download, reach: tools::Reach::default() };
         let ask = |paper: &str| {
             let mut frames = vec![];
             answer(&Request::Call { id: "r1".into(), tool: "read_layout".into(), args: json!({"library": info.id, "paperId": paper}) }, &desk, &mut |frame| { frames.push(frame); true });
@@ -1756,7 +1814,7 @@ mod tests {
     fn a_phone_screens_the_queue_and_takes_a_decision_back() {
         let (root, library, download) = desk_with(vec![]);
         let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
-        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let desk = Desk { room: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
         let info = tools::find_library(&root, &library).unwrap();
         let ids: Vec<String> = {
             let mut store = Store::open(&info.dir).unwrap();
@@ -1828,7 +1886,7 @@ mod tests {
     fn a_phone_sends_a_file_in_parts_and_it_is_taken_in_once() {
         let (root, library, download) = desk_with(vec![]);
         let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
-        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let desk = Desk { room: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
         let ris = "TY  - JOUR\nTI  - Roots bend toward water\nAU  - Zhang, Wei\nPY  - 2021\nDO  - 10.1000/roots\nER  - \n\nTY  - JOUR\nTI  - Leaves in shade\nAU  - Li, Na\nPY  - 2020\nER  - \n";
         let bytes = ris.as_bytes();
         let sha: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
@@ -1861,7 +1919,7 @@ mod tests {
             <div id="js_content"><p>写给刚开始做实验的人。</p><p>第二段。</p></div><script></script></body></html>"#;
         let (root, library, download) = desk_with(vec![("https://mp.weixin.qq.com/s/abc", page), ("https://blog.example.org/check", "<html><body>环境异常 完成验证后即可继续访问</body></html>")]);
         let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
-        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let desk = Desk { room: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
         let read = webpage::article(page, "https://mp.weixin.qq.com/s/abc");
         let row = add(&desk, &library, "https://mp.weixin.qq.com/s/abc", Some(&read), false, "").unwrap();
         assert_eq!((row["outcome"].as_str(), row["kind"].as_str(), row["title"].as_str()), (Some("added"), Some("article"), Some("读博第三年的一点体会")));
@@ -1888,7 +1946,7 @@ mod tests {
     fn an_article_kept_whole_beside_the_papers_it_names_and_tagged() {
         let (root, library, download) = desk_with(vec![]);
         let fetch = |_: &str| -> Result<String, String> { Err("连不上".into()) };
-        let desk = Desk { root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
+        let desk = Desk { room: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", root: &root, name: "Mac", app: "1", device: "", near: None, near_address: None, far: None, fetch: &fetch, download: &download, reach: Reach::default() };
         let read = webpage::Article { title: "一篇讲根系的综述解读".into(), site: "植物学报".into(), date: "2024-12-10".into(), year: Some(2024), text: "原文 https://doi.org/10.1000/roots ，值得一读。".into(), ..Default::default() };
         let url = "https://mp.weixin.qq.com/s/roots";
         // Without `whole`, the papers it names are what is added; the article is not kept.
