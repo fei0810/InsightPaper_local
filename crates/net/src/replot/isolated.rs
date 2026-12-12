@@ -11,13 +11,13 @@ impl Scratch {
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
         let path = std::env::temp_dir().join(format!("wisp-{:032x}", u128::from_ne_bytes(bytes)));
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+            fs::DirBuilder::new().mode(0o700).create(&path).map_err(|e| e.to_string())?;
         }
-        builder.create(&path).map_err(|e| e.to_string())?;
+        #[cfg(not(unix))]
+        fs::create_dir(&path).map_err(|e| e.to_string())?;
         path.canonicalize().map(Self).map_err(|e| e.to_string())
     }
 }
