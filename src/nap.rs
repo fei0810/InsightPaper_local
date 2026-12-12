@@ -35,7 +35,7 @@ impl Library {
     /// being taken in, which end with the library being left.
     fn under_way(&self, on_show: bool) -> bool {
         self.talks().any(|(_, chat)| chat.busy && chat.pending.is_none())
-            || self.picturing.as_ref().is_some_and(|lk| lk.working())
+            || self.picturing.as_ref().is_some_and(|lk| lk.working()) || self.replotting.as_ref().is_some_and(|rp| rp.working())
             || (on_show && (self.import.as_ref().is_some_and(|run| run.running()) || self.zotero.as_ref().is_some_and(|run| run.running)))
             || self.works().iter().any(|work| work.running)
     }

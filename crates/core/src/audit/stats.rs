@@ -865,12 +865,12 @@ fn general(value: f64, digits: usize) -> String {
 
 // ---- the arithmetic
 
-fn average(values: &[f64]) -> f64 {
+pub(super) fn average(values: &[f64]) -> f64 {
     values.iter().sum::<f64>() / values.len() as f64
 }
 
 /// The variance of a sample (n − 1 under the sum).
-fn variance(values: &[f64]) -> f64 {
+pub(super) fn variance(values: &[f64]) -> f64 {
     let mean = average(values);
     values.iter().map(|value| (value - mean).powi(2)).sum::<f64>() / (values.len() as f64 - 1.0)
 }
@@ -883,19 +883,19 @@ fn rounded(values: &[f64], digits: Option<i32>) -> Vec<f64> {
 }
 
 /// Student's t of two samples taken to have one variance.
-fn t_pooled(x: &[f64], y: &[f64]) -> f64 {
+pub(super) fn t_pooled(x: &[f64], y: &[f64]) -> f64 {
     let (n, m) = (x.len() as f64, y.len() as f64);
     let pooled = ((n - 1.0) * variance(x) + (m - 1.0) * variance(y)) / (n + m - 2.0);
     (average(x) - average(y)) / (pooled * (1.0 / n + 1.0 / m)).sqrt()
 }
 
 /// Welch's t of two samples, each with a variance of its own.
-fn t_welch(x: &[f64], y: &[f64]) -> f64 {
+pub(super) fn t_welch(x: &[f64], y: &[f64]) -> f64 {
     (average(x) - average(y)) / (variance(x) / x.len() as f64 + variance(y) / y.len() as f64).sqrt()
 }
 
 /// The t of the differences between two samples paired value by value.
-fn t_paired(x: &[f64], y: &[f64]) -> f64 {
+pub(super) fn t_paired(x: &[f64], y: &[f64]) -> f64 {
     let apart: Vec<f64> = x.iter().zip(y).map(|(a, b)| a - b).collect();
     average(&apart) / (variance(&apart) / apart.len() as f64).sqrt()
 }
@@ -948,14 +948,14 @@ fn huddled(width: f64, k: usize) -> f64 {
 /// The density of s is s^(df − 1) e^(−df s² / 2) up to a constant; with s = e^u that is e^(df (u − e^2u / 2)) du,
 /// a curve that falls away on both sides, so equal steps in u sum it to 1e-9 (the trapezoid rule again). The
 /// places and their weights are kept: they are the same for every q.
-struct StudentRange {
+pub(super) struct StudentRange {
     k: usize,
     /// s and its weight, the weights summing to 1.
     nodes: Vec<(f64, f64)>,
 }
 
 impl StudentRange {
-    fn new(k: usize, df: f64) -> StudentRange {
+    pub(super) fn new(k: usize, df: f64) -> StudentRange {
         let mut nodes: Vec<(f64, f64)> = vec![];
         // Under one degree of freedom there is no estimate to speak of: every chance asked is no number.
         let sound = df >= 1.0 && df.is_finite() && k >= 2;
@@ -984,7 +984,7 @@ impl StudentRange {
     }
 
     /// The chance of a range past `q`; no number stays no number.
-    fn sf(&self, q: f64) -> f64 {
+    pub(super) fn sf(&self, q: f64) -> f64 {
         let under = self.cdf(q);
         if under.is_nan() { under } else { (1.0 - under).max(0.0) }
     }

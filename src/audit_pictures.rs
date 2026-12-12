@@ -2347,7 +2347,12 @@ impl Workspace {
         let detail = if lead.is_own() { t("你对照着看过后记下的，不是比对认定的。").to_string() } else if lead.kind == "alike" { t("同一张底图换了着色或标注（一张细胞图上逐个基因着色）时会这样；框出的是其中最像的一对。").to_string() } else { lead.detail.clone() };
         let detail = says.then(|| self.selectable(format!("picture-lead-detail-{id}"), detail, cx).text_size(text_px(12.5)).line_height(text_px(20.)).text_color(Theme::text_secondary()));
         let basis = numbers.map(|numbers| div().flex().flex_col().gap(px(3.)).child(div().flex().child(fold_line(("picture-lead-basis", id), t("依据").into(), lk.basis).on_click(self.on(act(Act::Basis), cx)))).when(lk.basis, |d| d.child(quiet(numbers).pl(px(15.)))));
-        card.children(pictures).children(more).children(detail).children(basis).pb(px(if beside { 9. } else { 12. })).into_any_element()
+        let registered = (lk.basis && wisp_core::audit::replot::leaf(&lead.registered)).then(|| {
+            div().flex().flex_col().gap(px(4.)).child(quiet(t(&lead.cue).to_string()))
+                .child(img(crate::loaded::file(folder.join(&lead.registered))).max_w(px(read)).max_h(px(260.)).object_fit(ObjectFit::Contain))
+                .child(quiet(t("左边为对齐叠加，右边为逐通道绝对差。灰色在匹配区外，边缘可能有配准误差。").into()))
+        });
+        card.children(pictures).children(more).children(detail).children(basis).children(registered).pb(px(if beside { 9. } else { 12. })).into_any_element()
     }
 }
 

@@ -86,7 +86,14 @@ pub fn drawing(run: &Run, args: &Value, env: &[(String, String)], call: &str) ->
 fn started(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Result<String, String> {
     let line = run.command_line();
     let mut command = shell(&line);
-    command.current_dir(&run.dir).envs(env.iter().map(|(name, value)| (name, value))).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.current_dir(&run.dir).envs(env.iter().map(|(name, value)| (name, value)));
+    supervise(command, &line, args.to_string(), run.timeout, call, &|| false)
+}
+
+/// A direct interpreter and a regular plugin share cancellation, bounded pipe readers and process group cleanup.
+pub(crate) fn supervise(mut command: std::process::Command, line: &str, input: String, timeout: u64, call: &str, stop: &dyn Fn() -> bool) -> Result<String, String> {
+    if stop() { return Err("已停止。".into()) }
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -98,14 +105,13 @@ fn started(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Res
         return Err(format!("无法启动插件的命令「{line}」。"));
     };
     // Written beside the reading: a program that prints before it reads does not hold both up.
-    let input = args.to_string();
     std::thread::spawn(move || {
         let _ = stdin.write_all(input.as_bytes());
     });
     let ((printed, printing), (errors, erring)) = (keep(stdout), keep(stderr));
     let flag = Arc::new(AtomicBool::new(false));
     if let Ok(mut running) = RUNNING.lock() { running.push((call.to_string(), flag.clone())) }
-    let deadline = Instant::now() + Duration::from_secs(run.timeout);
+    let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut output = Output::default();
     loop {
         match child.try_wait() {
@@ -116,7 +122,7 @@ fn started(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Res
             Ok(None) => {}
             Err(_) => break,
         }
-        (output.stopped, output.timed_out) = (flag.load(Ordering::Relaxed), Instant::now() >= deadline);
+        (output.stopped, output.timed_out) = (stop() || flag.load(Ordering::Relaxed), Instant::now() >= deadline);
         if output.stopped || output.timed_out { break }
         std::thread::sleep(LOOK);
     }
@@ -131,7 +137,7 @@ fn started(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Res
     while !(printing.is_finished() && erring.is_finished()) && ended.elapsed() < LINGER { std::thread::sleep(LOOK) }
     let text = |kept: &Arc<Mutex<Vec<u8>>>| kept.lock().map(|kept| String::from_utf8_lossy(&kept).replace("\r\n", "\n")).unwrap_or_default();
     (output.stdout, output.stderr) = (text(&printed), text(&errors));
-    plugin::outcome(&output, run.timeout)
+    plugin::outcome(&output, timeout)
 }
 
 /// What an interpreter says it is (`python3 --version`, `Rscript --version`): its first line, or why it could not be

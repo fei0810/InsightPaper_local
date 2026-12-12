@@ -7,8 +7,8 @@
 //! It reads the PDF's figures and text, pairs the sheets of the table files with the figures by their names, and
 //! prints each pair with the legend and the statistics paragraph found for it (`--pairs` stops there). Then every
 //! model checks every pair (or those of `--figures`): what it found is printed (the checks that differ in full, the
-//! others counted), with the runs, the time and the tokens; into `DIR/<model>/<figure>/` go the table files, the
-//! pictures it drew, `answer.json` and `ran.json`. The plugin is written into `DIR/plugins`.
+//! others counted), with the runs, the time and the tokens; into `DIR/<model>/<figure>/` go the original and
+//! redrawn pictures, `answer.json`, `evidence.json` and `ran.json`.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -55,13 +55,11 @@ fn main() {
     let title = text.lines().map(str::trim).find(|line| line.len() > 20).unwrap_or("").to_string();
     let statistics = replot::statistics(&text);
     let mut sheets = vec![];
-    let mut rows_of: Vec<((String, String), Vec<Vec<String>>)> = vec![];
     for file in &tables {
         let file_name = file.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
         match wisp_core::audit::sheet::read_grids(file) {
             Ok(grids) => for grid in grids {
                 sheets.push(Sheet { file: file.display().to_string(), file_name: file_name.clone(), sheet: grid.name.clone(), panels: String::new() });
-                rows_of.push(((file_name.clone(), grid.name), grid.rows));
             },
             Err(error) => eprintln!("!!! {file_name}：{error}"),
         }
@@ -76,7 +74,6 @@ fn main() {
     for sheet in &unpaired { println!("没配上：{} / {}", sheet.file_name, sheet.sheet) }
     if only_pairs || models.is_empty() { return }
     let runtime = wisp_core::plugin::Runtime { python, rscript, ..Default::default() };
-    let plugins = out.join("plugins");
     let chosen: Vec<&replot::Pair> = pairs.iter().filter(|pair| figures.is_empty() || figures.contains(&replot::key(&pair.label))).collect();
     for model in &models {
         let profile = Profile { protocol: Protocol::OpenAI, base_url: base.clone(), api_key: key.clone(), model: model.clone(), proxy: "direct".into(), ..Default::default() };
@@ -84,12 +81,11 @@ fn main() {
         println!("\n######## {model}");
         for pair in &chosen {
             let Some((_, picture)) = pictures.iter().find(|(id, _)| *id == pair.figure) else { continue };
-            let shown: Vec<(&Sheet, &[Vec<String>])> = pair.sheets.iter().filter_map(|sheet| rows_of.iter().find(|((file, name), _)| *file == sheet.file_name && *name == sheet.sheet).map(|(_, rows)| (sheet, rows.as_slice()))).collect();
-            let prompt = replot::prompt(&title, pair, replot::legend(&text, &pair.label).as_deref(), &statistics, &shown, "中文");
+            let evidence = replot::Evidence { legend: replot::legend(&text, &pair.label).unwrap_or_default(), statistics: statistics.clone(), ..Default::default() };
             let mut names: Vec<(PathBuf, String)> = vec![];
             for sheet in &pair.sheets { if !names.iter().any(|(_, name)| *name == sheet.file_name) { names.push((PathBuf::from(&sheet.file), sheet.file_name.clone())) } }
             let work = out.join(model.replace('/', "_")).join(replot::key(&pair.label));
-            let job = run::Job { profile: &profile, plugins: &plugins, runtime: &runtime, work: &work, picture, files: names, prompt };
+            let job = run::Job { profile: &profile, runtime: &runtime, work: &work, picture, files: names, pair, title: &title, language: "中文", evidence, related: vec![] };
             let started = Instant::now();
             println!("\n== {}", pair.label);
             let done = run::check(&job, &|| false, &mut |ran| println!("   · {} {} {} 行{}{}", ran.tool, ran.language, ran.code.lines().count(), if ran.failed { " 失败" } else { "" }, if ran.pictures.is_empty() { String::new() } else { format!(" 画了 {}", ran.pictures.join("、")) }));
@@ -110,6 +106,7 @@ fn main() {
                             println!("      {} {} · {}：论文「{}」 数据「{}」 {}", check.verdict.label(), check.about.label(), check.item, check.paper, check.data, check.note);
                         }
                     }
+                    let _ = std::fs::write(work.join("evidence.json"), serde_json::to_string_pretty(&done.evidence).unwrap_or_default());
                     let _ = std::fs::write(work.join("answer.json"), serde_json::to_string_pretty(&done.answer).unwrap_or_default());
                     let _ = std::fs::write(work.join("ran.json"), serde_json::to_string_pretty(&done.ran).unwrap_or_default());
                 }

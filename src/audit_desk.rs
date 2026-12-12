@@ -382,7 +382,10 @@ impl Workspace {
 
     /// Whether the figures' module is at work, and the tables'.
     fn audit_busy(&self) -> (bool, bool) {
-        self.lib.as_ref().map_or((false, false), |lib| (lib.picturing.as_ref().is_some_and(|lk| lk.working()), lib.auditing.as_ref().is_some_and(|ck| ck.busy())))
+        self.lib.as_ref().map_or((false, false), |lib| {
+            let replot = lib.replotting.as_ref().is_some_and(|rp| rp.working());
+            (replot || lib.picturing.as_ref().is_some_and(|lk| lk.working()), replot || lib.auditing.as_ref().is_some_and(|ck| ck.busy()))
+        })
     }
 
     /// A chip's ×: the file goes from both modules, once the person agreed to what goes with it.

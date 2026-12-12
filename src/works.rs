@@ -184,7 +184,7 @@ impl Library {
     /// that table is only here, and a round that ended off screen would go with the library before anyone saw it. So is a
     /// file that is being read for its figures, which is no run anyone waits for and ends by itself.
     pub(crate) fn at_work(&self) -> bool {
-        self.answering() || self.works().iter().any(|work| work.running) || self.completing.as_ref().is_some_and(|run| run.pending()) || self.picturing.as_ref().is_some_and(|lk| lk.working())
+        self.answering() || self.works().iter().any(|work| work.running) || self.completing.as_ref().is_some_and(|run| run.pending()) || self.picturing.as_ref().is_some_and(|lk| lk.working()) || self.replotting.as_ref().is_some_and(|rp| rp.working())
     }
 }
 

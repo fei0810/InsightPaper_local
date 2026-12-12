@@ -162,6 +162,9 @@ pub struct Lead {
     pub also: Vec<usize>,
     /// The picture that shows it, in the check's folder.
     pub evidence: String,
+    /// The registered blend and absolute RGB differences. The cue is a question, never a verdict.
+    pub registered: String,
+    pub cue: String,
     /// The person struck it out, and had it open once.
     pub cut: bool,
     pub seen: bool,
@@ -1457,7 +1460,7 @@ impl Picturing {
     pub fn lead_in_words(&self, lead: &Lead) -> String {
         let place = if lead.first == lead.second { self.panel_name(lead.first) } else if lead.kind == "alike" { format!("{} 等 {} 个子图", self.panel_name(lead.first), lead.also.len() + 2) } else { format!("{} 与 {}", self.panel_name(lead.first), self.panel_name(lead.second)) };
         let agree = lead.found.as_ref().map_or(String::new(), |found| if found.strip { format!("（整条对齐后相关 {:.3}）", found.pixel) } else { format!("（{} 对特征点一致，像素相关 {:.2}，噪点相关 {:.2}）", found.inliers, found.pixel, found.noise) });
-        format!("- I{} 〔{}〕{place}：{}{agree}", lead.id, kind_label(&lead.kind), lead.detail)
+        format!("- I{} 〔{}〕{place}：{}{agree}{}", lead.id, kind_label(&lead.kind), lead.detail, lead.cue)
     }
 
     /// The whole record as text, the leads the person struck out left off.
