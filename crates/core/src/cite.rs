@@ -725,14 +725,22 @@ fn reference_dated(paper: &Paper, year: &str) -> String {
     } else if paper.publication_status == "preprint" {
         out.push_str(" Preprint.");
     }
-    if !paper.doi.is_empty() {
-        out.push_str(&format!(" https://doi.org/{}", paper.doi));
-    } else if paper.url.starts_with("http") {
-        out.push_str(&format!(" {}", paper.url));
-    } else if !paper.pmid.is_empty() {
-        out.push_str(&format!(" PMID: {}", paper.pmid));
-    }
+    let found = found_at(paper);
+    if !found.is_empty() { out.push_str(&format!(" {found}")) }
     out
+}
+
+/// Where an entry says the paper is to be found, at its end: its DOI as an address, else its page, else its PMID.
+pub(crate) fn found_at(paper: &Paper) -> String {
+    if !paper.doi.is_empty() {
+        format!("https://doi.org/{}", paper.doi)
+    } else if paper.url.starts_with("http") {
+        paper.url.clone()
+    } else if !paper.pmid.is_empty() {
+        format!("PMID: {}", paper.pmid)
+    } else {
+        String::new()
+    }
 }
 
 // ---- what a citation says besides its key
@@ -1160,7 +1168,7 @@ fn year_of(paper: &Paper) -> String {
 
 /// `Zhang, Tian-Qi`, `Tian-Qi Zhang` or `Zhang TQ` → `Zhang, T.-Q.`; a name in one piece stays as it is.
 /// The names are read together (`model::author_names`): how a list is written tells which word is the family name.
-fn authors_shown(authors: &str) -> Vec<String> {
+pub(crate) fn authors_shown(authors: &str) -> Vec<String> {
     crate::model::author_names(authors)
         .into_iter()
         .map(|(family, given)| {
@@ -1176,7 +1184,7 @@ fn authors_shown(authors: &str) -> Vec<String> {
 }
 
 /// The family names of `A; B; C`, the way `Paper::citation` reads them.
-fn families(authors: &str) -> Vec<String> {
+pub(crate) fn families(authors: &str) -> Vec<String> {
     crate::model::author_names(authors).into_iter().map(|(family, _)| family).collect()
 }
 

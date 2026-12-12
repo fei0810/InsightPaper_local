@@ -9,6 +9,9 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+mod short;
+pub use short::short;
+
 /// The editions in `journals.tsv`, as a reader names them.
 pub const EDITIONS: &str = "JCR 2025 · 中科院分区表升级版 2025 · 新锐期刊分区表 2026 · 国际期刊预警名单 2025";
 pub const JCR_YEAR: i32 = 2025;

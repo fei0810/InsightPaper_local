@@ -31,6 +31,14 @@ pub enum Nav {
     MarkRight,
 }
 
+/// The papers as lines to hand to somebody, one a paper (`wisp_core::citeline`): all the record says, or who, where
+/// and when.
+fn cite_items(papers: &[&wisp_core::model::Paper]) -> [MenuItem; 2] {
+    use wisp_core::citeline::{brief, full};
+    let lines = |line: fn(&wisp_core::model::Paper) -> String| papers.iter().map(|paper| line(paper)).collect::<Vec<_>>().join("\n");
+    [(t("复制完整引用"), lines(full)), (t("复制简短引用"), lines(brief))].map(|(label, text)| MenuItem { label: label.into(), checked: false, note: None, cmd: Cmd::CopyText(text) })
+}
+
 impl Workspace {
     /// What a right click on something does: the menu of `kind`, where the pointer is.
     pub fn on_context(&self, kind: MenuKind, cx: &mut Context<Self>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
@@ -237,6 +245,7 @@ impl Workspace {
                 breaks.push(items.len());
                 items.push(item(t("复制题目"), Cmd::CopyText(p.title.clone())));
                 if !p.doi.is_empty() { items.push(item(t("复制 DOI"), Cmd::CopyText(p.doi.clone()))) }
+                items.extend(cite_items(&[p]));
                 items.push(item(t("复制 BibTeX"), Cmd::CopyText(wisp_core::export::bibtex(&[p]))));
                 if !p.link().is_empty() { items.push(item(t("打开网页"), Cmd::OpenLink(id.clone()))) }
                 if let Some(file) = pdf { items.push(item(reveal_label(), Cmd::RevealFile(file.id.clone()))) }
@@ -251,6 +260,7 @@ impl Workspace {
                 }
                 items.push(MenuItem { label: t("移到回收站").into(), checked: false, note: Some(crate::shortcuts::pretty("secondary-backspace").into()), cmd: Cmd::TrashPaper(id.clone()) });
             }
+            MenuKind::PaperCite(id) => items.extend(lib.paper(id).into_iter().flat_map(|p| cite_items(&[p]))),
             // The 信息 tab's ⋯ (detail.rs): the paper's filing and removing, by the names and notes of the menu above.
             MenuKind::PaperMore(id) => {
                 if lib.paper(id).is_none() { return (items, breaks) }
@@ -297,6 +307,7 @@ impl Workspace {
 
                 breaks.push(items.len());
                 items.push(item(t("复制题目"), Cmd::CopyText(papers.iter().map(|p| p.title.as_str()).collect::<Vec<_>>().join("\n"))));
+                items.extend(cite_items(&papers));
                 items.push(item(t("复制 BibTeX"), Cmd::CopyText(wisp_core::export::bibtex(&papers))));
 
                 breaks.push(items.len());
