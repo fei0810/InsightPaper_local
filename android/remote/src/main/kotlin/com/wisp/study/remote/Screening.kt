@@ -293,7 +293,8 @@ class Screening(
      * twice is passed over by its id.
      */
     private suspend fun more() {
-        if (exhausted || fetching || now.loading || now.error != null) return
+        // A previous coroutine may already have refilled the queue before this one runs.
+        if (exhausted || fetching || now.loading || now.error != null || now.queue.size >= LOW) return
         if (!skips && (batch != null || waiting.isNotEmpty())) return
         fetching = true
         var fresh = 0
