@@ -32,6 +32,9 @@
     <string name="show_left_pane">显示左边一栏</string>
     <string name="show_right_pane">显示右边一栏</string>
     <string name="swap_panes">左右交换</string>
+    <string name="hide_layer">收起这一层</string>
+    <string name="show_lower_layer">显示下面一层</string>
+    <string name="show_upper_layer">显示上面一层</string>
     <string name="presence_here">在线</string>
     <string name="presence_connecting">连接中</string>
     <string name="presence_away">不在</string>
@@ -149,6 +152,7 @@
     <string name="zone_top">%d 区 Top</string>
     <string name="page_n">第 %d 页</string>
     <string name="page_of">第 %1$d / %2$d 页</string>
+    <string name="page_span">第 %1$d–%2$d / %3$d 页</string>
     <string name="no_conversations">还没有对话</string>
     <string name="no_conversations_library">在这个文献库里问过的问题会出现在这里。</string>
     <string name="no_conversations_paper">关于这篇文献问过的问题会出现在这里。</string>
@@ -191,6 +195,7 @@
     <string name="tint_dark">夜间</string>
     <string name="pdf_columns">按栏阅读</string>
     <string name="pdf_pages">整页阅读</string>
+    <string name="pdf_spread">并排下一页</string>
     <string name="reference_n">参考文献 %d</string>
     <string name="reference_unread">参考文献表里没有认出这一条。</string>
     <string name="figure">图</string>

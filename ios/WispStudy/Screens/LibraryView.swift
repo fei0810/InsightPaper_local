@@ -56,7 +56,7 @@ struct LibraryView: View {
                     } else {
                         Section {
                             ForEach(papers, id: \.self) { paper in
-                                RouteLink(Route.paper(library: library, paper: paper["id"].text, title: paper["title"].text)) {
+                                RouteLink(Route.paper(library: library, paper: paper["id"].text, title: paper["title"].text), pdf: ["stored", "textless"].contains(paper["fulltext"].text)) {
                                     PaperRow(paper: paper)
                                 }
                                 .paperActions(library: library, paper: paper)

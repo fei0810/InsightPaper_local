@@ -131,10 +131,12 @@ fun ScreeningScreen(s: Screen, route: Route.Screening) {
                 Header(state)
                 val paper = state.current
                 if (paper != null) {
-                    androidx.compose.runtime.key(paper.at("id").text) {
-                        Card(paper, Modifier.weight(1f), decide) { s.open(Route.Paper(route.library, paper.at("id").text, paper.at("title").text)) }
-                    }
-                    Buttons(paper, decide)
+                    // Half open on a table, the paper is read in the half that stands and the decisions lie under the hand.
+                    Parted(upper = { part ->
+                        androidx.compose.runtime.key(paper.at("id").text) {
+                            Card(paper, part, decide) { s.open(Route.Paper(route.library, paper.at("id").text, paper.at("title").text)) }
+                        }
+                    }) { Buttons(paper, decide) }
                 } else if (state.ended) {
                     Finished(state) { scope.launch { screening.show("") } }
                 } else {

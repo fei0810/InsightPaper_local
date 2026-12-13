@@ -179,7 +179,8 @@ fun PodcastScreen(s: Screen, route: Route.Podcast) {
                     if (!whole) list.animateScrollToItem(heard + 1)
                 }
             }
-            Box(Modifier.weight(1f)) {
+            // Half open on a table, the script is read in the half that stands and the player lies under the hand.
+            Parted(upper = { part -> Box(part) {
                 LazyColumn(Modifier.fillMaxSize().testTag("script"), state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
                     item(key = "head") {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -205,9 +206,10 @@ fun PodcastScreen(s: Screen, route: Route.Podcast) {
                     onClick = { following.value = true },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).background(wisp.sheet, RoundedCornerShape(50)),
                 ) { Text(stringResource(R.string.podcast_follow)) }
+            } }) {
+                HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
+                Controls(listening, podcast, mine, s.peer.cacheScope) { listening.play(podcast, s.peer) }
             }
-            HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
-            Controls(listening, podcast, mine, s.peer.cacheScope) { listening.play(podcast, s.peer) }
         }
     }
 }

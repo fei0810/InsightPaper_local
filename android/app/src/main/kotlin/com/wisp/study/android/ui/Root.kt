@@ -1,5 +1,6 @@
 package com.wisp.study.android.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -12,6 +13,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,11 +36,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -42,6 +54,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
 import com.wisp.study.android.AppState
 import com.wisp.study.android.R
 import com.wisp.study.remote.Peer
@@ -130,23 +144,35 @@ fun Shell(state: AppState, peer: Peer) {
     Column(Modifier.fillMaxSize()) {
         if (peer.isDemo) DemoBanner { state.leaveDemo() }
         OfflineBanner(state, peer)
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val folds = folds()
+        // Where the panes stand in the window, in which the folds are said.
+        var origin by remember { mutableStateOf(Offset.Zero) }
+        CompositionLocalProvider(LocalFolds provides folds) {
+        BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }) {
             // One pane to a screen of a tri-fold: folded (a phone, about 340 dp) one; half open (about 680 dp, nearly
             // square) two; all open (about 1060 dp) three, a third each, so the panes meet at the hinges. A phone on its
             // side, which is low, stays one. Low is the window's height, not what the keyboard leaves of it
             // (safeDrawing pads this box by the keyboard): typing a question in all open would make it one.
             val low = LocalConfiguration.current.screenHeightDp < 480
+            // Half open on a table, the fold across the window: the panes are layers that meet at it, however wide
+            // the window is (design.md 132).
+            // Whether it does is the window's to say, not what the keyboard leaves of this box (safeDrawing pads it
+            // by the keyboard, which lies on the lower half): typing must not undo the layers.
+            val layerAt = folds.under(origin.y, with(LocalDensity.current) { 120.dp.toPx() })
             val panes = when {
+                layerAt != null -> Panes.THREE
                 low || maxWidth < 600.dp -> Panes.ONE
                 maxWidth < 900.dp -> Panes.TWO
                 else -> Panes.THREE
             }
             nav.panes = panes
+            nav.layered = layerAt != null
             if (panes == Panes.ONE) {
                 Pane(state, peer, nav, nav.top, Modifier.fillMaxSize())
             } else {
-                PaneRow(state, peer, nav, panes, constraints.maxWidth.toFloat())
+                PaneRow(state, peer, nav, panes, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), origin.x, folds, layerAt)
             }
+        }
         }
     }
 }
@@ -154,18 +180,35 @@ fun Shell(state: AppState, peer: Peer) {
 /** A pane right of the list: its entry, its share of the width, and whether its back closes it ([LocalCloses]). */
 private class Placed(val entry: Entry, val weight: Float, val closes: Boolean, val sight: Boolean = false)
 
+/** The folds of the screen as the window has them now (`androidx.window`); none where the phone tells of none. */
+@Composable
+private fun folds(): Folds {
+    val activity = LocalContext.current as? Activity
+    val folds by produceState(Folds(), activity) {
+        if (activity == null) return@produceState
+        WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity).collect { info ->
+            value = Folds(info.displayFeatures.filterIsInstance<FoldingFeature>().map {
+                Crease(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom, it.state == FoldingFeature.State.HALF_OPENED)
+            })
+        }
+    }
+    return folds
+}
+
 /**
  * The panes of a large screen: the list, unless the person put it away while something is open; what it opened; and
  * on the third screen a PDF or figure beside that, the two in the order the person dragged them to ([Nav.swapped]).
  * Every pane is keyed by its entry in one row, so a pane that moves (swapped, the list put away, a PDF coming beside
- * it) is the same screen moved, not a new one.
+ * it) is the same screen moved, not a new one. Where the window tells of its hinges ([Folds]) the panes meet at them;
+ * half open on a table ([layerAt], from the top of the panes) they are layers ([PaneLayers]).
  */
 @Composable
-private fun PaneRow(state: AppState, peer: Peer, nav: Nav, panes: Panes, width: Float) {
+private fun PaneRow(state: AppState, peer: Peer, nav: Nav, panes: Panes, width: Float, height: Float, left: Float, folds: Folds, layerAt: Float?) {
     val opened = nav.opened
-    val listShown = opened == null || !nav.listHidden
+    val listShown = nav.listShown
     val underHidden = nav.beside && nav.underHidden
     val sightHidden = nav.beside && nav.sightHidden
+    val swapped = nav.swapped && layerAt == null
     // What is open has two thirds of an all-open tri-fold, or all of the window with the list away; beside a
     // conversation a PDF has a third, or the two thirds the list gave up; with one of the two away the other has both's.
     val right = when {
@@ -177,9 +220,13 @@ private fun PaneRow(state: AppState, peer: Peer, nav: Nav, panes: Panes, width: 
                 Placed(under, if (alone) 2f else 1f, closes = nav.stack.size - 2 == nav.split).takeIf { !underHidden },
                 Placed(opened, if (listShown && !alone) 1f else 2f, closes = true, sight = true).takeIf { !sightHidden },
             )
-            if (nav.swapped) pair.reversed() else pair
+            if (swapped) pair.reversed() else pair
         }
         else -> listOf(Placed(opened, if (listShown && panes == Panes.THREE) 2f else 1f, closes = nav.stack.size - 1 == nav.split))
+    }
+    if (layerAt != null) {
+        PaneLayers(state, peer, nav, layerAt, height, right, listShown)
+        return
     }
     // A pane being dragged by its bar towards the other: it follows the finger over the other, and past half a third
     // the two change places.
@@ -190,12 +237,19 @@ private fun PaneRow(state: AppState, peer: Peer, nav: Nav, panes: Panes, width: 
     // Every lambda here is made whatever the branch: one made only in an `if` inside the keyed loop had Compose's
     // remembered lambdas read back in the wrong slots when the panes changed (a ClassCastException on the first drag).
     val swap: () -> Unit = { nav.swapped = !nav.swapped }
+    // The panes meet at the hinges where the window says where they are: each as wide as the screens it spans.
+    val unopened = if (panes == Panes.THREE) 2f else 1f
+    val weights = (if (listShown) listOf(1f) else emptyList()) + (if (opened == null) listOf(unopened) else right.map { it.weight })
+    val shares = folds.shares(weights, left, width)
+    val density = LocalDensity.current
     Row(Modifier.fillMaxSize()) {
+        fun RowScope.share(at: Int, weight: Float): Modifier = shares?.getOrNull(at)?.let { Modifier.width(with(density) { it.toDp() }) } ?: Modifier.weight(weight)
+        val first = if (listShown) 1 else 0
         if (listShown) {
-            key(nav.list) { Pane(state, peer, nav, nav.list, Modifier.weight(1f).fillMaxHeight(), bar = PaneBar(signs(nav, 0).filter { !it.hidden && opened != null }, emptyList(), Modifier, null)) }
+            key(nav.list) { Pane(state, peer, nav, nav.list, share(0, 1f).fillMaxHeight(), bar = PaneBar(signs(nav, 0).filter { !it.hidden && opened != null }, emptyList(), Modifier, null)) }
             VerticalDivider(color = wisp.line, thickness = 0.5.dp)
         }
-        if (opened == null) Unopened(Modifier.weight(if (panes == Panes.THREE) 2f else 1f).fillMaxHeight())
+        if (opened == null) Unopened(share(first, unopened).fillMaxHeight())
         right.forEachIndexed { i, placed ->
             if (i > 0) VerticalDivider(color = wisp.line, thickness = 0.5.dp)
             key(placed.entry) {
@@ -218,8 +272,38 @@ private fun PaneRow(state: AppState, peer: Peer, nav: Nav, panes: Panes, width: 
                     shadowElevation = if (held) 12f else 0f
                 }
                 val bar = paneBar(nav, i == 0, placed.sight, drag, swap.takeIf { two })
-                Pane(state, peer, nav, entry, moving.weight(placed.weight).fillMaxHeight(), closes = placed.closes, bar = bar)
+                Pane(state, peer, nav, entry, moving.then(share(first + i, placed.weight)).fillMaxHeight(), closes = placed.closes, bar = bar)
             }
+        }
+    }
+}
+
+/**
+ * The panes of a phone half open on a table, one half standing and one lying: the same panes, drawn one over the other
+ * with the later on top, so that what is looked at stands in the half that stands and what is touched lies in the half
+ * that lies (a list under what it opened, a conversation and its keyboard under its PDF). Two meet at the fold, [at]
+ * pixels down the [height] they have; one alone has the whole window, and with nothing open that is the list, as on a
+ * phone. While the keyboard lies over the lower half the two share what is left above it, half each, so that what is
+ * typed in is still seen. Nothing is dragged here: which is above is not the person's to change.
+ */
+@Composable
+private fun PaneLayers(state: AppState, peer: Peer, nav: Nav, at: Float, height: Float, right: List<Placed>, listShown: Boolean) {
+    val two = right.size + (if (listShown) 1 else 0) == 2
+    val density = LocalDensity.current
+    val room = with(density) { 120.dp.toPx() }
+    val upper = with(density) { (if (height - at >= room) at else height / 2).toDp() }
+    Column(Modifier.fillMaxSize()) {
+        // The later on top: the PDF over what opened it.
+        right.asReversed().forEachIndexed { i, placed ->
+            key(placed.entry) {
+                val bar = paneBar(nav, placed === right.first(), placed.sight, Modifier, null)
+                val size = if (i == 0 && two) Modifier.height(upper) else Modifier.weight(1f)
+                Pane(state, peer, nav, placed.entry, size.fillMaxWidth(), closes = placed.closes, bar = bar)
+            }
+            if (i < right.size - 1 || listShown) HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
+        }
+        if (listShown) key(nav.list) {
+            Pane(state, peer, nav, nav.list, Modifier.weight(1f).fillMaxWidth(), bar = PaneBar(signs(nav, 0).filter { !it.hidden && nav.opened != null }, emptyList(), Modifier, null))
         }
     }
 }
@@ -230,22 +314,28 @@ private fun PaneRow(state: AppState, peer: Peer, nav: Nav, panes: Panes, width: 
  * of its lambdas (see [PaneRow]).
  */
 private fun paneBar(nav: Nav, first: Boolean, sight: Boolean, drag: Modifier, swap: (() -> Unit)?): PaneBar {
-    val list = if (first && nav.listHidden) signs(nav, 0) else emptyList()
+    val list = if (first && !nav.listShown) signs(nav, 0) else emptyList()
     if (!nav.beside) return PaneBar(list, emptyList(), drag, swap)
-    val own = if (sight != nav.swapped) 2 else 1
+    val swapped = nav.swapped && !nav.layered
+    val own = if (sight != swapped) 2 else 1
     if (!nav.underHidden && !nav.sightHidden) return PaneBar(list + signs(nav, own), emptyList(), drag, swap)
     val other = signs(nav, 3 - own)
     return if (own == 2) PaneBar(list + other, emptyList(), drag, swap) else PaneBar(list, other, drag, swap)
 }
 
-/** The sign of the column [at] (0 the list): what it says and does. */
+/** The sign of the column [at] (0 the list): what it says and does. In layers the list is the lowest. */
 private fun signs(nav: Nav, at: Int): List<PaneSign> {
     val columns = if (nav.beside) 3 else 2
-    if (at == 0) return listOf(PaneSign(columns, 0, nav.listHidden, if (nav.listHidden) R.string.show_list else R.string.hide_list, "toggle-list", nav::toggleList))
-    val sight = (at == 2) != nav.swapped
+    val layered = nav.layered
+    if (at == 0) return listOf(PaneSign(columns, 0, !nav.listShown, if (!nav.listShown) R.string.show_list else R.string.hide_list, "toggle-list", nav::toggleList, layered))
+    val sight = (at == 2) != (nav.swapped && !layered)
     val hidden = if (sight) nav.sightHidden else nav.underHidden
-    val label = if (!hidden) R.string.hide_pane else if (at == 1) R.string.show_left_pane else R.string.show_right_pane
-    return listOf(PaneSign(columns, at, hidden, label, if (sight) "toggle-sight" else "toggle-under", if (sight) nav::toggleSight else nav::toggleUnder))
+    val label = when {
+        !hidden -> if (layered) R.string.hide_layer else R.string.hide_pane
+        layered -> if (at == 1) R.string.show_lower_layer else R.string.show_upper_layer
+        else -> if (at == 1) R.string.show_left_pane else R.string.show_right_pane
+    }
+    return listOf(PaneSign(columns, at, hidden, label, if (sight) "toggle-sight" else "toggle-under", if (sight) nav::toggleSight else nav::toggleUnder, layered))
 }
 
 /** One pane of the shell: the screen of [entry], faded in when another takes its place. */
