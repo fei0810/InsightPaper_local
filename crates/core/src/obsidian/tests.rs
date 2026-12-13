@@ -32,6 +32,9 @@ impl Fixture {
     fn clean(self) { drop(self.store); fs::remove_dir_all(self.root).unwrap() }
 }
 
+/// The end of a link to a file of the vault: the system's path, its separators encoded (`/`, on Windows `\`).
+fn linked(parts: &[&str]) -> String { parts.join(if cfg!(windows) { "%5C" } else { "%2F" }) }
+
 #[test]
 fn preview_is_read_only_and_writes_keep_ids_user_fields_and_thoughts() {
     let mut f = Fixture::new();
@@ -40,7 +43,7 @@ fn preview_is_read_only_and_writes_keep_ids_user_fields_and_thoughts() {
     assert!(!f.path().parent().unwrap().exists());
     assert!(f.store.obsidian_links().unwrap().is_empty());
     assert!(doc.contains("year: 2025") && doc.contains("[[Topics/trial|trial]]") && doc.contains("wisp-study://open?"));
-    assert!(f.run(job.clone()).unwrap().url.contains("My%20Vault%2FLiterature%2FZhang2025.md"));
+    assert!(f.run(job.clone()).unwrap().url.ends_with(&linked(&["My%20Vault", "Literature", "Zhang2025.md"])));
     assert_eq!(f.text(), doc);
     let text = doc.replace("tags: [\"trial\"]", "tags:\n  - trial\n  - personal\nrating: 5") + "\n[[My link]]\n";
     fs::write(f.path(), &text).unwrap();
@@ -230,7 +233,7 @@ fn vault_scopes_permissions_and_write_races_are_independent() {
     f.config.folder = "Grouped/Reading".into();
     assert_eq!(f.run(Job::Sync).unwrap().written, 0);
     assert!(!f.path().exists());
-    f.run(f.one()).unwrap();
+    assert!(f.run(f.one()).unwrap().url.ends_with(&linked(&["My%20Vault", "Grouped", "Reading", "Zhang2025.md"])));
     assert_ne!(config.scope(), f.config.scope());
     assert_eq!(f.store.obsidian_links().unwrap().len(), 2);
     let mut other = f.info.clone();

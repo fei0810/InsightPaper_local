@@ -79,8 +79,14 @@ impl Config {
 
     pub fn url(&self, stem: &str) -> Result<String> {
         vault::component(stem)?;
-        for part in self.folder.split('/') { vault::component(part)? }
-        let path = self.vault.join(&self.folder).join(format!("{stem}.md"));
+        let mut path = self.vault.clone();
+        // Part by part, so that the system's own separator stands between them all: on Windows a folder of several parts
+        // joined whole keeps its slashes among the backslashes.
+        for part in self.folder.split('/') {
+            vault::component(part)?;
+            path.push(part);
+        }
+        path.push(format!("{stem}.md"));
         Ok(format!("obsidian://open?path={}", crate::lookup::encode(&path.to_string_lossy()).replace('/', "%2F")))
     }
 }
