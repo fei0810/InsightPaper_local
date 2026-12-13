@@ -275,7 +275,14 @@ fn priority(kind: &str, target: &str, detail: &str, stretches: &[usize]) -> Prio
         "fixed_relation" | "formula_search" | "reordered" => Priority::Exploratory,
         "copied_across_sheets" | "copied_values" if !stretches.is_empty() => Priority::Ordered,
         "copied_across_sheets" if detail.contains("按同样的顺序原样出现") => Priority::Ordered,
-        "copied_across_sheets" => Priority::Exploratory,
+        // The same readings in two tables, whole or but for the digits before their tails, are no search:
+        // nothing was reordered, chosen or fitted to find them, and a reading of many digits does not turn
+        // up twice by chance. They are scored and read beside the paper, which says whether two figures
+        // may show the same samples. A ratio fitted between two tables stays a search.
+        "copied_across_sheets" => match screen::likeness(kind, target, detail).map(|(name, _)| name) {
+            Some("数值相同" | "尾数相同") => Priority::Direct,
+            _ => Priority::Exploratory,
+        },
         "copied_values" if target == "散布的重复值" || detail.contains("两行有 ") => Priority::Exploratory,
         "copied_values" => match screen::likeness(kind, target, detail).map(|(name, _)| name) {
             Some("整十差值" | "差值对应" | "比例对应") => Priority::Exploratory,
@@ -742,6 +749,14 @@ impl Auditing {
             let (ordinary, other): (Vec<_>, Vec<_>) = std::mem::take(&mut self.leads).into_iter().partition(|l| l.priority() != Priority::Exploratory);
             self.leads = ordinary;
             self.exploration.leads.extend(other);
+        }
+        // A record of the build that held every match between two tables to be a search: those that are
+        // none come back, with their numbers and what was struck out of them. No model read them then, and
+        // none is asked now: they stand unread until the tables are screened again.
+        if self.exploration.leads.iter().any(|l| l.priority() != Priority::Exploratory) {
+            let (search, back): (Vec<_>, Vec<_>) = std::mem::take(&mut self.exploration.leads).into_iter().partition(|l| l.priority() == Priority::Exploratory);
+            self.exploration.leads = search;
+            self.leads.extend(back);
         }
         self.leads.sort_by_key(Lead::priority);
     }
@@ -1341,6 +1356,24 @@ mod tests {
         assert_eq!(again, run);
         assert!(again.exploration.leads[0].cut && !again.record().contains("S3"));
         assert_eq!(again.score(), 90.);
+    }
+
+    #[test]
+    fn the_same_readings_in_two_tables_are_no_search() {
+        let across = |id: usize, score: f64, detail: &str| Lead { detail: detail.into(), ..lead(id, "copied_across_sheets", "S1", score) };
+        let shared = across(1, 60., "5 个高精度数值在两张表里完全相同，例如：Yield 第 4 行 8.79770609319 ↔ Yield 第 5 行 8.79770609319。");
+        let edited = across(2, 80., "3 对数值末尾 6 位以上相同、只差一个短小数（复制后改了数字），例如：A 第 6 行 29.464244186 ↔ B 第 5 行 24.444244186。");
+        let scaled = across(3, 85., "2 对行在两张表之间逐格成同一倍数：第 3 行 ↔ 第 4 行。");
+        assert_eq!([&shared, &edited, &scaled].map(|lead| lead.priority()), [Priority::Direct, Priority::Direct, Priority::Exploratory]);
+        // A record the build before kept: all three among the searches, one of them struck out.
+        let mut kept = Auditing { leads: vec![lead(4, "stats_recompute", "S2", 40.)], ..Default::default() };
+        kept.exploration.leads = vec![Lead { cut: true, ..shared }, edited, scaled];
+        let run = kept.resumed();
+        assert_eq!((run.leads.iter().map(|lead| lead.id).collect::<Vec<_>>(), run.exploration.leads.iter().map(|lead| lead.id).collect::<Vec<_>>()), (vec![4, 1, 2], vec![3]));
+        // They count again, are asked about, and what was struck out stays so.
+        assert_eq!((run.score(), run.counts()), (80., (2, 0, 1)));
+        assert_eq!(run.parts(), vec![vec![2, 1, 4]]);
+        assert_eq!(run.clone().resumed(), run);
     }
 
     #[test]

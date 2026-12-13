@@ -533,11 +533,13 @@ mod tests {
             Lead { id: 1, kind: "stats_internal".into(), score: 95., ..Default::default() },
             Lead { id: 2, kind: "fixed_relation".into(), score: 99., target: "fit".into(), ..Default::default() },
             Lead { id: 3, kind: "copied_across_sheets".into(), score: 45., stretches: vec![10], ..Default::default() },
-            Lead { id: 4, kind: "copied_across_sheets".into(), detail: "高精度数值在两张表里完全相同".into(), ..Default::default() },
+            Lead { id: 4, kind: "copied_across_sheets".into(), detail: "2 对行在两张表之间逐格成同一倍数".into(), ..Default::default() },
+            // The same readings in two tables are no search: they stay with the review.
+            Lead { id: 5, kind: "copied_across_sheets".into(), detail: "高精度数值在两张表里完全相同".into(), ..Default::default() },
         ];
         let mut ck = Checking::new(Auditing { leads, ..Default::default() }, None);
-        assert_eq!((ck.current, ck.order()), (Some(3), vec![3, 1]));
-        assert_eq!((ck.run.score(), ck.run.unseen()), (95., 2));
+        assert_eq!((ck.current, ck.order()), (Some(3), vec![3, 1, 5]));
+        assert_eq!((ck.run.score(), ck.run.unseen(), Group::of(&ck.run.leads[2])), (95., 3, Group::Shared));
         assert!(!ck.record().contains("fit"));
         ck.group = Some(Group::Ordered);
         ck.show(Shown::Explore);
@@ -549,7 +551,7 @@ mod tests {
         ck.show(Shown::Tables);
         ck.show(Shown::Leads);
         assert_eq!((ck.group, ck.current), (Some(Group::Ordered), Some(3)));
-        assert_eq!(ck.run.counts(), (2, 0, 0));
+        assert_eq!(ck.run.counts(), (3, 0, 0));
         ck.show(Shown::Explore);
         assert_eq!(ck.current, Some(4));
         ck.strike(2, false);
