@@ -42,15 +42,20 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -181,7 +186,7 @@ val LocalCloses = compositionLocalOf { false }
  * A column's sign: the window in its [columns], the one meant ([at], from the left) filled. In the column's own bar it
  * puts the column away; put away ([hidden]), it stands in the bar next to it and brings it back.
  */
-class PaneSign(val columns: Int, val at: Int, val hidden: Boolean, @StringRes val label: Int, val tag: String, val toggle: () -> Unit)
+class PaneSign(val columns: Int, val at: Int, val hidden: Boolean, @StringRes val label: Int, val tag: String, val toggle: () -> Unit, val layered: Boolean = false)
 
 /**
  * What the bar of a pane of a large screen does besides its screen's own: the signs before the title and after the
@@ -197,15 +202,50 @@ private fun SignButton(sign: PaneSign) {
     IconButton(onClick = sign.toggle, modifier = Modifier.testTag(sign.tag).semantics { contentDescription = label }) {
         Canvas(Modifier.size(width = 22.dp, height = 16.dp)) {
             val line = 1.6.dp.toPx()
-            val cell = (size.width - line) / sign.columns
             drawRoundRect(ink, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(2.5.dp.toPx()), style = Stroke(line))
-            for (i in 1 until sign.columns) drawLine(ink, Offset(line / 2 + cell * i, line), Offset(line / 2 + cell * i, size.height - line), 1.dp.toPx())
-            drawRect(ink, Offset(line / 2 + cell * sign.at, line / 2), Size(cell, size.height - line))
+            if (sign.layered) {
+                // The window in its layers, the first (the list) lowest.
+                val cell = (size.height - line) / sign.columns
+                val row = sign.columns - 1 - sign.at
+                for (i in 1 until sign.columns) drawLine(ink, Offset(line, line / 2 + cell * i), Offset(size.width - line, line / 2 + cell * i), 1.dp.toPx())
+                drawRect(ink, Offset(line / 2, line / 2 + cell * row), Size(size.width - line, cell))
+            } else {
+                val cell = (size.width - line) / sign.columns
+                for (i in 1 until sign.columns) drawLine(ink, Offset(line / 2 + cell * i, line), Offset(line / 2 + cell * i, size.height - line), 1.dp.toPx())
+                drawRect(ink, Offset(line / 2 + cell * sign.at, line / 2), Size(cell, size.height - line))
+            }
         }
     }
 }
 
 val LocalPaneBar = compositionLocalOf<PaneBar?> { null }
+
+/** The folds of the screen as the window has them ([Folds]); none on one glass. */
+val LocalFolds = compositionLocalOf { Folds() }
+
+/**
+ * The two parts of a screen that has something to look at and something to touch (a podcast's script and its player,
+ * a paper to screen and its three decisions), in a column: [upper] with the room the column has left and [lower] under
+ * it; and, where the fold of a phone half open on a table crosses them ([Folds.crosses]), [upper] down to the fold and
+ * [lower] in the middle of the half that lies under the hand (design.md 132).
+ */
+@Composable
+fun ColumnScope.Parted(upper: @Composable (Modifier) -> Unit, lower: @Composable () -> Unit) {
+    val folds = LocalFolds.current
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val margin = with(LocalDensity.current) { 96.dp.toPx() }
+    val at = folds.crosses(bounds.top, bounds.bottom, margin)
+    Column(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { bounds = it.boundsInWindow() }) {
+        if (at == null) {
+            upper(Modifier.weight(1f))
+            lower()
+        } else {
+            upper(Modifier.height(with(LocalDensity.current) { at.toDp() }))
+            HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
+            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center) { lower() }
+        }
+    }
+}
 
 /**
  * The bar on top of a screen: back on the left (one step; none where it would close a pane: [LocalCloses]), on a large

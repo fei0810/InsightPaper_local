@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -96,6 +97,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as Bounds
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -106,6 +108,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -178,7 +181,13 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
     val noPdf = stringResource(R.string.no_pdf)
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("reading", Context.MODE_PRIVATE) }
-    LaunchedEffect(Unit) { if (!reader.tintRead) { reader.tint = PageTint.of(prefs.getString("tint", null)); reader.tintRead = true } }
+    LaunchedEffect(Unit) {
+        if (!reader.tintRead) {
+            reader.tint = PageTint.of(prefs.getString("tint", null))
+            reader.spread = prefs.getInt("spread", Spread.BY_SCREEN)
+            reader.tintRead = true
+        }
+    }
     LaunchedEffect(retry.value) {
         if (fetch.value is Fetch.Ready) return@LaunchedEffect
         fetch.value = Fetch.Starting
@@ -217,7 +226,9 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
                     }
                     ReaderMenu(reader, share = {
                         (fetch.value as? Fetch.Ready)?.let { sharePdf(s.state, context, it.file, target.title) }
-                    }) { tint -> reader.tint = tint; prefs.edit().putString("tint", tint.key).apply() }
+                    }, spread = { on -> reader.spread = if (on) Spread.ON else Spread.OFF; prefs.edit().putInt("spread", reader.spread).apply() }) { tint ->
+                        reader.tint = tint; prefs.edit().putString("tint", tint.key).apply()
+                    }
                 }
             }
         }
@@ -267,6 +278,16 @@ class PdfReader {
     var back by mutableStateOf<Pair<Int, Offset>?>(null)
     /** A citation's number or a figure's name tapped: its card. */
     var tapped by mutableStateOf<LayoutTap?>(null)
+    /** 并排下一页 as the person chose it ([Spread.BY_SCREEN], [Spread.OFF], [Spread.ON]), kept in the preferences. */
+    var spread by mutableIntStateOf(Spread.BY_SCREEN)
+    /** The pages have room to stand side by side: the menu offers it. */
+    var roomy by mutableStateOf(false)
+    /** The window has a fold the pages keep clear of: side by side is on by itself. */
+    var folds by mutableStateOf(false)
+    /** How many pages stand side by side now. */
+    var across by mutableIntStateOf(1)
+    /** The place kept while the pages are set anew ([Standing]). */
+    val standing = Standing()
     /** The page (from 0) being read, where 按栏阅读 from the menu begins. */
     var top = 0
     /** The piece column-follow is at, kept for going back to the pages from the menu. */
@@ -301,7 +322,7 @@ data class Follow(val index: Int, val offset: Int)
 
 /** The reader's menu: the pages' tint, and column-follow when the paper has columns. */
 @Composable
-private fun ReaderMenu(reader: PdfReader, share: () -> Unit, choose: (PageTint) -> Unit) {
+private fun ReaderMenu(reader: PdfReader, share: () -> Unit, spread: (Boolean) -> Unit, choose: (PageTint) -> Unit) {
     DropdownMenu(expanded = reader.menuShown, onDismissRequest = { reader.menuShown = false }) {
         DropdownMenuItem(text = { Text(stringResource(R.string.share_pdf)) }, onClick = { reader.menuShown = false; share() })
         Text(stringResource(R.string.pdf_tint), style = MaterialTheme.typography.labelMedium, color = wisp.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -311,6 +332,17 @@ private fun ReaderMenu(reader: PdfReader, share: () -> Unit, choose: (PageTint) 
             onClick = { choose(tint); reader.menuShown = false },
             modifier = Modifier.testTag("tint-${tint.key}"),
         )
+        // 并排下一页, where the pages have the room: the page and the next beside it.
+        if (reader.roomy) {
+            val on = Spread.on(reader.spread, reader.folds)
+            HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.pdf_spread)) },
+                leadingIcon = { androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null) },
+                onClick = { reader.menuShown = false; reader.leave(); spread(!on) },
+                modifier = Modifier.testTag("pdf-spread"),
+            )
+        }
         if (reader.layout?.follows == true) {
             HorizontalDivider(color = wisp.line, thickness = 0.5.dp)
             DropdownMenuItem(
@@ -539,7 +571,8 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
     }
     LaunchedEffect(quote) {
         val found = quote as? Quote.Found ?: return@LaunchedEffect
-        if (found.page != list.firstVisibleItemIndex) list.scrollToItem(found.page)
+        val row = found.page / reader.across
+        if (row != list.firstVisibleItemIndex) list.scrollToItem(row)
     }
     // The page shown is the one across the middle of the view: at the end of a document the last page cannot reach the top.
     val visible by remember {
@@ -549,10 +582,11 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
             (info.visibleItemsInfo.firstOrNull { it.offset <= middle && it.offset + it.size > middle } ?: info.visibleItemsInfo.firstOrNull())?.index?.plus(1)
         }
     }
-    LaunchedEffect(visible, document) {
+    LaunchedEffect(visible, document, reader.across) {
         count.value = document.count
-        val page = visible
-        if (page == null) { if (current.value == 0) current.value = list.firstVisibleItemIndex + 1; return@LaunchedEffect }
+        // Of pages side by side, the row across the middle and its left page.
+        val page = visible?.let { ((it - 1) * reader.across + 1).coerceIn(1, maxOf(document.count, 1)) }
+        if (page == null) { if (current.value == 0) current.value = (list.firstVisibleItemIndex * reader.across + 1).coerceIn(1, maxOf(document.count, 1)); return@LaunchedEffect }
         // While the columns are followed, the page read is theirs (`ColumnPages`).
         if (reader.following != null) return@LaunchedEffect
         current.value = page
@@ -647,7 +681,8 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
     /** How far a finger reaches beside a citation's number, in dp. */
     val fingerDp = 14f
     Column(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(reader.tint.ground()).testTag("pdf").pointerInput(Unit) {
+        var bounds by remember { mutableStateOf(Bounds.Zero) }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { bounds = it.boundsInWindow() }.background(reader.tint.ground()).testTag("pdf").pointerInput(Unit) {
             // Seen before the pages take it, and left to them: a tap on a citation there is still the citation's.
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -656,28 +691,29 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
             }
         }) {
             val width = constraints.maxWidth
-            KeepPlace(s.keep("width") { Held(0) }, width, list)
+            // 并排下一页 (design.md 132): one page to each screen the pane spans, so that none is drawn across a hinge.
+            val folds = LocalFolds.current
+            val panes = if (s.nav.layered) 1 else when (s.nav.panes) { Panes.ONE -> 1; Panes.TWO -> 2; Panes.THREE -> 3 }
+            val screens = if (bounds.width <= 0f) 1 else folds.spanned(bounds.left, bounds.right, view.rootView.width.toFloat(), panes)
+            // Half open on a table the pages have a layer wide and low: one across unless the person asks for more.
+            val folded = folds.known && !s.nav.layered
+            val across = Spread.across(width / density, screens, reader.spread, folded)
+            SideEffect { reader.roomy = width / density >= Spread.ROOM; reader.folds = folded; reader.across = across }
+            /** How wide a page is drawn, in pixels: the pages of a row share the width, a gap between them. */
+            val cell = (width - 2 * inset - (across - 1) * inset) / across
+            KeepStand(s.keep("stand") { Held(0f to 1) }, cell, across, list, reader.standing, document.count) { document.sizes[it].width }
             /** Pixels of the screen to a point of page [index]. */
-            fun scale(index: Int) = (width - 2 * inset) / document.sizes[index].width
+            fun scale(index: Int) = cell / document.sizes[index].width
+            /** The row page [index] stands in. */
+            fun row(index: Int) = index / across
             // The match shown stands a quarter of the way down the view.
             LaunchedEffect(reader.shown) {
                 val match = reader.finds.index?.let { reader.matches.getOrNull(it) } ?: return@LaunchedEffect
                 val top = match.marks.minOfOrNull { it.top } ?: 0f
-                list.scrollToItem(match.page, (top * scale(match.page) - constraints.maxHeight / 4).toInt().coerceAtLeast(0))
+                list.scrollToItem(row(match.page), (top * scale(match.page) - constraints.maxHeight / 4).toInt().coerceAtLeast(0))
             }
-            LazyColumn(
-                Modifier.fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, gesture, _ ->
-                            zoom = (zoom * gesture).coerceIn(1f, 4f)
-                            val reach = width * (zoom - 1) / 2
-                            shift = if (zoom == 1f) Offset.Zero else Offset((shift.x + pan.x).coerceIn(-reach, reach), 0f)
-                        }
-                    }
-                    .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = shift.x },
-                state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(document.count) { index ->
+            /** A page of the document, with its marks and what a finger does on it. */
+            val page: @Composable (Int, Modifier) -> Unit = { index, modifier ->
                     val size = document.sizes[index]
                     val marks = buildList {
                         (quote as? Quote.Found)?.takeIf { it.page == index }?.marks?.forEach { add(Mark(it, QuoteColor)) }
@@ -687,7 +723,7 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                         reader.selection?.takeIf { it.page == index }?.marks?.forEach { add(Mark(it, wisp.accent.copy(alpha = 0.3f))) }
                     }
                     PageImage(
-                        document, index, size, width, marks, reader.tint, reader.layout?.naturals(index).orEmpty(),
+                        document, index, size, cell.toInt(), modifier, marks, reader.tint, reader.layout?.naturals(index).orEmpty(),
                         tap = { at ->
                             if (reader.selection != null) { menu.hide(); reader.selection = null }
                             else reader.layout?.tap(index, at.x, at.y, fingerDp * density / (scale(index) * zoom))?.let { reader.tapped = it }
@@ -712,12 +748,34 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                         laidOut = laidOut,
                         facing = asking.facingOn(index),
                     )
+            }
+            LazyColumn(
+                Modifier.fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, gesture, _ ->
+                            zoom = (zoom * gesture).coerceIn(1f, 4f)
+                            val reach = width * (zoom - 1) / 2
+                            shift = if (zoom == 1f) Offset.Zero else Offset((shift.x + pan.x).coerceIn(-reach, reach), 0f)
+                        }
+                    }
+                    .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = shift.x },
+                state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items((document.count + across - 1) / across) { row ->
+                    // The page and the next beside it; the last row's empty places keep the pages their width.
+                    if (across == 1) page(row, Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+                    else Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                        for (k in 0 until across) {
+                            val index = row * across + k
+                            if (index < document.count) page(index, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
             }
             // Back from column-follow: the page and the point it was at, a third of the way down.
             LaunchedEffect(reader.back) {
                 val (page, at) = reader.back ?: return@LaunchedEffect
-                list.scrollToItem(page, (at.y * scale(page) - constraints.maxHeight / 3).toInt().coerceAtLeast(0))
+                list.scrollToItem(row(page), (at.y * scale(page) - constraints.maxHeight / 3).toInt().coerceAtLeast(0))
                 reader.back = null
             }
             val layout = reader.layout
@@ -732,7 +790,7 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                     reader.tapped = null
                     val (page, box) = tapped.figure.pieces.firstOrNull() ?: return@FigureCard
                     if (reader.following != null) layout?.pieceOf(tapped.figure)?.let { reader.following = Follow(it, 0) }
-                    else scope.launch { list.scrollToItem(page, (box.top * scale(page) - inset * 2).toInt().coerceAtLeast(0)) }
+                    else scope.launch { list.scrollToItem(row(page), (box.top * scale(page) - inset * 2).toInt().coerceAtLeast(0)) }
                 }
                 null -> {}
             }
@@ -743,7 +801,7 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                     val page = entry.page.coerceIn(0, document.count - 1)
                     // A heading's top is counted up from the page's foot; a line of margin is left above it.
                     val offset = entry.top?.let { ((document.sizes[page].height - it) * scale(page) - inset * 2).toInt().coerceAtLeast(0) } ?: 0
-                    list.scrollToItem(page, offset)
+                    list.scrollToItem(row(page), offset)
                 }
             }
             if (asking.boxing) BoxOverlay(asking) { box, layer ->
@@ -760,8 +818,11 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
             Said(asking)
             Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
                 AnimatedVisibility(numbered > 0 && count.value > 0, enter = fadeIn(), exit = fadeOut()) {
+                    // Of pages side by side, the ones of the row read: 「第 3–4 / 4 页」.
+                    val last = minOf(current.value + reader.across - 1, count.value)
                     Text(
-                        stringResource(R.string.page_of, current.value, count.value), style = MaterialTheme.typography.labelLarge, color = Color.White,
+                        if (reader.following == null && last > current.value) stringResource(R.string.page_span, current.value, last, count.value)
+                        else stringResource(R.string.page_of, current.value, count.value), style = MaterialTheme.typography.labelLarge, color = Color.White,
                         // Dark on any tint of the page: the sheet's white has no edge on paper.
                         modifier = Modifier.padding(16.dp).background(Color(0xCC2B2B2B), RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 7.dp).testTag("pdf-page"),
                     )
@@ -792,12 +853,35 @@ private fun KeepPlace(was: Held<Int>, width: Int, list: LazyListState) {
     }
 }
 
+/**
+ * The line being read kept at the top when the pages are set anew: fitted to another width, or more or fewer of them
+ * side by side ([Standing]). [was] is how wide a page was drawn and how many stood in a row; [widthOf] a page's width
+ * in points. The list is made for one page to a row, so the first time more stand in one its row is found here.
+ */
+@Composable
+private fun KeepStand(was: Held<Pair<Float, Int>>, cell: Float, across: Int, list: LazyListState, standing: Standing, count: Int, widthOf: (Int) -> Float) {
+    SideEffect {
+        val (cellBefore, acrossBefore) = was.value
+        if (cellBefore == cell && acrossBefore == across) return@SideEffect
+        was.value = cell to across
+        if (count <= 0) return@SideEffect
+        val left = (list.firstVisibleItemIndex * acrossBefore).coerceIn(0, count - 1)
+        if (cellBefore <= 0f) {
+            if (across > 1) list.requestScrollToItem(left / across, 0)
+            return@SideEffect
+        }
+        val now = Stand(left, list.firstVisibleItemScrollOffset * widthOf(left) / cellBefore)
+        val to = if (acrossBefore == across) now else standing.turn(now, across)
+        list.requestScrollToItem(to.page / across, (to.down * cell / widthOf(to.page)).toInt())
+    }
+}
+
 /** What a long press on a page does: the word under the finger, then the text up to where it goes, then done. */
 private class Selecting(val start: (Offset) -> Unit, val move: (Offset) -> Unit, val end: () -> Unit)
 
 @Composable
 private fun PageImage(
-    document: Document, index: Int, size: Size, width: Int, marks: List<Mark>, tint: PageTint, naturals: List<PageBox>,
+    document: Document, index: Int, size: Size, width: Int, modifier: Modifier, marks: List<Mark>, tint: PageTint, naturals: List<PageBox>,
     tap: (Offset) -> Unit, double: (Offset) -> Unit, select: Selecting?, laidOut: HashMap<Int, LayoutCoordinates>,
     facing: List<PdfTranslation.Paragraph> = emptyList(),
 ) {
@@ -807,7 +891,7 @@ private fun PageImage(
         value = document.draw(index, (width * 1.5f).toInt().coerceIn(600, 2400))
     }
     DisposableEffect(index) { onDispose { laidOut.remove(index) } }
-    var box = Modifier.fillMaxWidth().padding(horizontal = 8.dp).aspectRatio(size.width / size.height).background(if (tint == PageTint.DARK) Color(0xFF1E1E1E) else Color.White)
+    var box = modifier.aspectRatio(size.width / size.height).background(if (tint == PageTint.DARK) Color(0xFF1E1E1E) else Color.White)
         .semantics { contentDescription = label }
         .onGloballyPositioned { laidOut[index] = it }
         .pointerInput(index) {
