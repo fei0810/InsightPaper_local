@@ -40,6 +40,12 @@ sealed class Route {
 
     /** What stands beside the screen that opened it on a third screen. */
     val sight: Boolean get() = this is Pdf || this is Figure
+
+    /**
+     * A screen that parts itself at a fold across it, what is looked at above and what is touched below (`Parted`): on a
+     * phone half open on a table it has both halves, the list out of the way.
+     */
+    val halves: Boolean get() = this is Podcast || this is Screening
 }
 
 /** A PDF to open: a file of a paper, at a page, with a quotation to find on it. */
@@ -76,6 +82,16 @@ class Nav {
     var panes = Panes.ONE
 
     /**
+     * Set by the shell: the phone is half open on a table, its fold across the window (`Folds.line`). The panes are
+     * drawn as layers, the later on top, and the window has room for two of them: with a PDF over what opened it the
+     * list gives its room up, and has it again when one of the two is put away.
+     */
+    var layered by mutableStateOf(false)
+
+    /** The screen the list was asked for beside, by its sign, while that screen had both halves ([Route.halves]). */
+    private var listCalledFor by mutableStateOf<Entry?>(null)
+
+    /**
      * The list on the left put away by the person, so what it opened (a PDF most of all) has the width. It comes back
      * by the same button, and by itself once nothing is open on the right.
      */
@@ -110,6 +126,18 @@ class Nav {
         panes == Panes.ONE -> listOf(top)
         beside -> listOfNotNull(list, stack[stack.size - 2].takeIf { !underHidden }, top.takeIf { !sightHidden })
         else -> listOfNotNull(list, opened)
+    }
+
+    /**
+     * The list is drawn: always with nothing open; else unless the person put it away, or, in layers, there is no
+     * room for it (a PDF and what opened it have the two halves, or a screen that parts itself at the fold has both).
+     */
+    val listShown: Boolean get() {
+        val opened = opened ?: return true
+        if (listHidden) return false
+        if (!layered) return true
+        if (beside) return underHidden || sightHidden
+        return !opened.route.halves || listCalledFor === opened
     }
 
     /** The stack ends in a PDF or figure and the screen that opened it, whether or not the window has room for both. */
@@ -186,8 +214,19 @@ class Nav {
         if (opened?.route !is Route.Pdf && opened?.route !is Route.Paper) reading = false
     }
 
-    /** The list put away, or brought back; only while something is open beside it. */
-    fun toggleList() { listHidden = !listHidden && opened != null }
+    /**
+     * The list put away, or brought back; only while something is open beside it. In layers a list brought back where
+     * two layers stand takes the place of the one on top, the PDF, which is put away; and beside a screen that had
+     * both halves it stays until another screen is opened.
+     */
+    fun toggleList() {
+        val opened = opened
+        if (opened == null) { listHidden = false; return }
+        if (listShown) { listHidden = true; listCalledFor = null; return }
+        listHidden = false
+        listCalledFor = opened
+        if (layered && beside && !underHidden && !sightHidden) sightHidden = true
+    }
 
     /** What opened the PDF put away, or brought back. One of the two always stays. */
     fun toggleUnder() { underHidden = !underHidden; if (underHidden) sightHidden = false }

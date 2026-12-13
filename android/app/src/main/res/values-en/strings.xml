@@ -31,6 +31,9 @@
     <string name="show_left_pane">Show the column on the left</string>
     <string name="show_right_pane">Show the column on the right</string>
     <string name="swap_panes">Swap sides</string>
+    <string name="hide_layer">Hide this layer</string>
+    <string name="show_lower_layer">Show the layer below</string>
+    <string name="show_upper_layer">Show the layer above</string>
     <string name="presence_here">Online</string>
     <string name="presence_connecting">Connecting</string>
     <string name="presence_away">Away</string>
@@ -148,6 +151,7 @@
     <string name="zone_top">Zone %d Top</string>
     <string name="page_n">Page %d</string>
     <string name="page_of">Page %1$d of %2$d</string>
+    <string name="page_span">Pages %1$d–%2$d of %3$d</string>
     <string name="no_conversations">No conversations yet</string>
     <string name="no_conversations_library">Questions asked in this library will appear here.</string>
     <string name="no_conversations_paper">Questions asked about this paper will appear here.</string>
@@ -190,6 +194,7 @@
     <string name="tint_dark">Night</string>
     <string name="pdf_columns">Read by column</string>
     <string name="pdf_pages">Whole pages</string>
+    <string name="pdf_spread">Next page beside</string>
     <string name="reference_n">Reference %d</string>
     <string name="reference_unread">This entry was not found in the reference list.</string>
     <string name="figure">Figure</string>
