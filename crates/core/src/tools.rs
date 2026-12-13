@@ -6,6 +6,7 @@
 //! Mutating tools are marked for the read-only MCP mode and the window's
 //! confirmation flow. Reading a stored PDF may also fill its text cache.
 
+mod cited;
 mod facing;
 mod local;
 mod look;
@@ -53,7 +54,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 43] = ["copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
+const WRITING: [&str; 44] = ["import_cited_works", "copy_papers", "link_citations", "create_citing_library", "check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -63,7 +64,7 @@ const WRITING: [&str; 43] = ["copy_papers", "link_citations", "create_citing_lib
 /// lose most of its words is asked about (`compose::Replacing::drops`). So are the two that write a version of a
 /// manuscript (`facing::WRITES`). `comment_manuscript` is not among them: a comment changes no
 /// word of the manuscript, it waits for the person like a screening suggestion.
-const CONFIRMING: [&str; 33] = ["copy_papers", "link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const CONFIRMING: [&str; 34] = ["import_cited_works", "copy_papers", "link_citations", "create_citing_library", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
@@ -550,6 +551,39 @@ pub fn catalog() -> Vec<ToolDef> {
                 "limit": {"type": "integer", "description": "最多列多少条，默认 50，最多 200；填 0 只给数量。"},
             }),
             &["paperId"],
+        ),
+        scoped(
+            "read_citations",
+            "读取论文里的引用",
+            "从一篇文献的 PDF 里取出它正文的每一处引用，用来逐条核查引用是否合理。sentences 是带引用的句子总数，checkable 是其中至少有一篇被引文献在文献库里有全文或摘要的句子数。citations 一次给一批可核对的句子，按正文顺序：n 是第几处，page 是页码，sentence 是原句（上标的编号写在方括号里），cites 是它引用的每一篇：cite 是编号，has 说明能拿什么来核对（fullText 全文，abstract 只有摘要，record 只有题录，notInLibrary 不在文献库，notRead 参考文献表里没有认出这一条），candidates 是有全文的被引文献里词语上最贴近这句话的原文（in 是所在部分，page 是页码，没有页码的出自摘要；fair 为 false 的只是有个别词相同），只是候选，是否支持这句话要读了再判断。abstracts 是这一批里只有摘要的文献各自的摘要全文，它们没有别的文字可查。next 是下一批的起点，填进 from；没有 next 就是取完了。第一批还带 unchecked：没有文字可以核对的文献按原因分列，n 是引用它们的是第几处；neverCited 是列在表里而正文没有引用的编号。只读，不联网。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID：要核查的是这篇文献引用别人的地方。"},
+                "from": {"type": "integer", "description": "从第几处引用取起，默认 1；接着取时填上一批的 next。"},
+                "limit": {"type": "integer", "description": "一批最多几句，默认 10，最多 20。引用的文献多时一批会更少。"},
+                "numbers": {"type": "array", "items": {"type": "integer"}, "description": "只取引用了这几条参考文献的句子：参考文献的编号，列表没有编号时是第几条。"},
+            }),
+            &["paperId"],
+        ),
+        scoped(
+            "read_manuscript_citations",
+            "读取稿件里的引用",
+            "从写作页的一份稿件里取出每一处文献库的引用（[@Key]），用来逐条核查引用是否合理。结果同 read_citations，只是位置写作 section（节名），cite 是稿件里的写法（@Key）；unchecked 里的 typed 是手打的引用（[12]、(Zhang et al., 2024)）有几处，它们没有对应到文献，不在核查之内。只读，不联网。",
+            json!({
+                "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
+                "from": {"type": "integer", "description": "从第几处引用取起，默认 1；接着取时填上一批的 next。"},
+                "limit": {"type": "integer", "description": "一批最多几句，默认 10，最多 20。引用的文献多时一批会更少。"},
+            }),
+            &[],
+        ),
+        scoped(
+            "import_cited_works",
+            "收进被引的文献",
+            "把一篇文献的参考文献表里的几条收进文献库，并为它们查找开放获取的全文，这样就能核对引用它们的句子。每一条按原文到 Crossref 查找，只采用题目相符的记录；文献库里已有的不重复添加，只补全文。works 逐条给出结果：outcome（added 收进了，held 已有，in_trash 在回收站，not_found 没有相符的记录，failed 没查成）、paperId、pdf（saved 存下了全文，had 原来就有，none 没有找到开放的全文）。会把条目的文字发给 Crossref，把 DOI 发给 OpenAlex、Europe PMC 和出版商。一次最多 30 条。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID：参考文献表所在的那篇文献。"},
+                "numbers": {"type": "array", "items": {"type": "integer"}, "description": "要收进哪几条：参考文献的编号，列表没有编号时是第几条。"},
+            }),
+            &["paperId", "numbers"],
         ),
         scoped(
             "list_citing",
@@ -1196,9 +1230,10 @@ pub struct Group {
     pub tools: &'static [&'static str],
 }
 
-pub const GROUPS: [Group; 8] = [
+pub const GROUPS: [Group; 9] = [
     Group { key: "writing", title: "写作", about: "改写作页的稿件：逐处修改、写出一节、调整大纲，改它的译稿，在稿件上留批注，合写稿件的往返与共享", tools: &["comment_manuscript", "edit_section", "write_section", "set_outline", "read_translation", "edit_translation", "write_translation", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"] },
     Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
+    Group { key: "citecheck", title: "核查引用", about: "逐条核查一篇文献或写作页的一份稿件里的引用是否合理：取出每一处引用和被引文献里最贴近的原文，把还不在文献库的被引文献收进来", tools: &["read_citations", "read_manuscript_citations", "import_cited_works"] },
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
     Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "link_citations", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "检索授权的 Obsidian 笔记，把文献笔记和问答保存到 Obsidian、Notion 或本地", tools: &["search_obsidian", "list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "save_note_to_obsidian", "resolve_note_save"] },
@@ -1412,8 +1447,9 @@ pub fn describe_call(name: &str, args: &Value) -> String {
             ("text", Value::String(text)) if name == "write_translation" => numbers.push((key, format!("译文 {}", crate::manuscript::length_said(text)))),
             (_, Value::String(text)) if !text.trim().is_empty() => words.push((key, text.split_whitespace().collect::<Vec<_>>().join(" "))),
             ("limit", Value::Number(n)) if matches!(name, "list_references" | "list_citing") && n.as_u64() == Some(0) => numbers.push((key, "数量".into())),
+            ("from", Value::Number(n)) if matches!(name, "read_citations" | "read_manuscript_citations") => numbers.push((key, format!("第 {n} 处起"))),
             (_, Value::Number(n)) => numbers.push((key, format!("{key} {n}"))),
-            ("numbers", Value::Array(items)) if name == "list_references" => numbers.push((key, format!("[{}]", items.iter().map(Value::to_string).collect::<Vec<_>>().join(", ")))),
+            ("numbers", Value::Array(items)) if matches!(name, "list_references" | "read_citations" | "import_cited_works") => numbers.push((key, format!("[{}]", items.iter().map(Value::to_string).collect::<Vec<_>>().join(", ")))),
             ("changes", Value::Array(items)) => numbers.push((key, format!("{} 篇", items.len()))),
             ("papers", Value::Array(items)) if name == "copy_papers" => numbers.push((key, format!("{} 篇", items.len()))),
             // What is looked for on the shelf, each way of saying it, and where when that was said.
@@ -1438,7 +1474,11 @@ pub fn describe_result(result: &Result<Value, String>) -> String {
     match result {
         Err(error) => error.clone(),
         Ok(value) => {
-            if let Some(total) = value["matched"].as_u64().or(value["total"].as_u64()) {
+            if let (Some(sentences), Some(checkable)) = (value["sentences"].as_u64(), value["checkable"].as_u64()) {
+                format!("{sentences} 处引用，{checkable} 处可以核对")
+            } else if let (Some(added), Some(texts)) = (value["added"].as_u64(), value["withFullText"].as_u64()) {
+                format!("新收进 {added} 篇，{texts} 篇有全文")
+            } else if let Some(total) = value["matched"].as_u64().or(value["total"].as_u64()) {
                 format!("{total} 条结果")
             } else if let (Some(engine), Some(results)) = (value["engine"].as_str(), value["results"].as_array()) {
                 format!("{engine}：{} 个网页", results.len())
@@ -1780,6 +1820,9 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "import_zotero" => local::import_zotero(store, args),
         "list_zotero_libraries" => local::zotero_libraries(args),
         "list_references" => web::list_references(store, args, fetch),
+        "read_citations" => cited::read_citations(store, args),
+        "read_manuscript_citations" => cited::read_manuscript_citations(store, args),
+        "import_cited_works" => cited::import_cited_works(store, args, fetch, download),
         "list_citing" => web::list_citing(store, args, fetch),
         "find_pdf" => find_pdf(store, args, fetch, download),
         "compress_pdf" => compress_pdf(store, args),
@@ -3255,6 +3298,7 @@ pub fn preview_call(store: &Store, name: &str, args: &Value) -> Result<Vec<Strin
         "resolve_note_save" => Ok(vec![format!("仅在已手动核对 Notion 后确认：{}。", if args["saved"] == true { "笔记已成功写入" } else { "完全没有写入（不是部分写入）" }), format!("记录：{}；页面：{}", args["id"].as_str().unwrap_or(""), args["page"].as_str().unwrap_or(""))]),
         "edit_section" | "write_section" | "set_outline" => crate::compose::preview(store, name, args).map_err(|e| format!("{e:#}")),
         "edit_translation" | "write_translation" => crate::facing::preview(store, name, args).map_err(|e| format!("{e:#}")),
+        "import_cited_works" => cited::preview(store, args).map_err(|e| format!("{e:#}")),
         "import_manuscript" => local::preview_manuscript(store, args).map_err(|e| format!("{e:#}")),
         "copy_papers" => {
             let info = std::fs::read_to_string(store.root().join(libraries::INFO_FILE)).ok().and_then(|s| serde_json::from_str::<LibraryInfo>(&s).ok()).map(|info| LibraryInfo { dir: store.root().to_path_buf(), ..info }).ok_or("这个文献库的信息读不出来。")?;
@@ -5435,7 +5479,7 @@ pub(crate) mod tests {
             assert!(tool.writes || !tool.confirm, "{}", tool.name);
         }
         let confirming = library_catalog().iter().filter(|tool| tool.confirm).map(|tool| tool.name).collect::<Vec<_>>();
-        assert_eq!(confirming.len(), 27);
+        assert_eq!(confirming.len(), 28);
         assert!(confirming.contains(&"save_note_to_obsidian") && !confirming.contains(&"search_obsidian"));
         // The tools that write a manuscript, or a version of one, are asked about outside the conversation that writes it.
         assert!(MANUSCRIPT.iter().chain(&crate::facing::WRITES).all(|name| catalog().iter().any(|tool| tool.name == *name && tool.writes && tool.confirm)));

@@ -1632,7 +1632,7 @@ impl Workspace {
             let tool = catalog.iter().find(|t| t.name == call.name);
             // The model may name a paper by its label; one read in another library brings that library along.
             let versed = wisp_core::facing::WRITES.contains(&call.name.as_str());
-            let composes = tools::MANUSCRIPT.contains(&call.name.as_str()) || ["read_manuscript", COMMENT, wisp_core::compose::LINK].contains(&call.name.as_str()) || wisp_core::facing::TOOLS.contains(&call.name.as_str());
+            let composes = tools::MANUSCRIPT.contains(&call.name.as_str()) || ["read_manuscript", "read_manuscript_citations", COMMENT, wisp_core::compose::LINK].contains(&call.name.as_str()) || wisp_core::facing::TOOLS.contains(&call.name.as_str());
             // The person reads a section by its name, not by the id the model calls it by.
             let named = call.args.as_ref().ok().filter(|_| composes).and_then(|args| {
                 let manuscript = wisp_core::compose::find_manuscript(store, args["manuscript"].as_str().map(str::trim).filter(|named| !named.is_empty()).or(about.as_deref()).unwrap_or("")).ok()?;

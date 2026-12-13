@@ -53,6 +53,7 @@ const PHRASES: &[(&str, &str)] = &[
     ("第 {n} 页起", "from page {0}"),
     ("第 {n} 行起", "from row {0}"),
     ("第 {n} 段起", "from paragraph {0}"),
+    ("第 {n} 处起", "from citation {0}"),
     ("最多 {n} 行", "{0} {0|row|rows} at most"),
     ("全文 {n} 字", "{0} {0|character|characters} in all"),
     ("全文 {n} 词", "{0} {0|word|words} in all"),
@@ -69,6 +70,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("译文 {n} 词", "{0} {0|word|words} of translation"),
     // What came back (`tools::describe_result`).
     ("{n} 条结果", "{0} {0|result|results}"),
+    ("{n} 处引用，{n} 处可以核对", "{0} {0|citation|citations}, {1} can be checked"),
+    ("新收进 {n} 篇，{n} 篇有全文", "Added {0} {0|paper|papers}, {1} with full text"),
     ("读了「{}」的 {n} 问，共 {n} 问", "Read {1} of the {2} questions of “{0}”"),
     ("读了「{}」，共 {n} 问", "Read “{0}”: {1} {1|question|questions}"),
     ("{}：{n} 个网页", "{0}: {1} {1|web page|web pages}"),
@@ -105,6 +108,7 @@ const PHRASES: &[(&str, &str)] = &[
     ("找到 {n} 处", "Found {0} {0|match|matches}"),
     ("{n} 句", "{0} {0|sentence|sentences}"),
     // What a call would change, for the card that asks (`tools::preview_call`).
+    ("把参考文献第 {} 条（共 {n} 篇）收进文献库，已有的不重复添加，没有全文的查找开放获取的 PDF。会把条目的文字发给 Crossref，把 DOI 发给 OpenAlex、Europe PMC 和出版商。", "Add {1} {1|work|works} of its reference list ({0}) to the library, none twice, and look for open-access PDFs of those without a full text. The entries’ words go to Crossref, their DOIs to OpenAlex, Europe PMC and the publishers."),
     ("《{}》：把 {n} 处手打的引用换成文献库的引用（{n} 篇文献，{n} 节），每节改动前的文字留作版本。", "“{0}”: {1} typed {1|citation becomes a citation|citations become citations} of the library ({2} {2|paper|papers}, {3} {3|section|sections}); each section’s text from before is kept as a version."),
     ("{n} 处对不上的保持原样。", "{0} that {0|does|do} not match {0|stays|stay} as typed."),
     ("{}（最多取最新的 {n} 条）", "{0} (the latest {1} at most)"),
@@ -451,6 +455,8 @@ mod tests {
         assert_eq!((english_of("找到 8 处，显示了 5 处").as_deref(), english_of("找到 1 处").as_deref(), english_of("没有找到匹配的行").as_deref()), (Some("Found 8 matches, showed 5"), Some("Found 1 match"), Some("No matching lines found")));
         assert_eq!(english_call(&describe_call("search_fulltext", &json!({"query": "10x  Genomics", "limit": 5}))), "Search full text: 10x Genomics · limit 5");
         assert_eq!(english_call(&describe_call("library_status", &json!({}))), "Library overview");
+        assert_eq!(english_call(&describe_call("read_citations", &json!({"paperId": "P-1", "from": 11}))), "Read a paper’s citations: P-1 · from citation 11");
+        assert_eq!(english_call(&describe_call("import_cited_works", &json!({"paperId": "P-1", "numbers": [2, 3]}))), "Add cited works: P-1 · [2, 3]");
         assert_eq!(english_call(&describe_call("write_section", &json!({"section": "Methods", "text": "Roots adapt to soil."}))), "Write manuscript: Methods · 4 words in all");
         assert_eq!(english_call(&describe_call("write_section", &json!({"section": "Methods", "text": "根尖"}))), "Write manuscript: Methods · 2 characters in all");
         assert_eq!(english_call(&describe_call("edit_section", &json!({"section": "Methods", "edits": [{"old": "a", "new": "b"}]}))), "Edit manuscript: Methods · 1 edit");
@@ -469,7 +475,7 @@ mod tests {
         // Every shape of `describe_result`, with names that are not Chinese: no Chinese is left.
         let section = json!({"name": "Methods"});
         let results = [
-            json!({"total": 3}), json!({"total": 1}), json!({"engine": "DeepSeek", "results": [1]}), json!({"changed": 2, "unchanged": 1}), json!({"changed": 1, "unchanged": 0}),
+            json!({"sentences": 6, "checkable": 4}), json!({"added": 2, "withFullText": 1}), json!({"total": 3}), json!({"total": 1}), json!({"engine": "DeepSeek", "results": [1]}), json!({"changed": 2, "unchanged": 1}), json!({"changed": 1, "unchanged": 0}),
             json!({"commented": 2, "missed": [], "section": section}), json!({"commented": 2, "missed": ["x"], "section": section}),
             json!({"edited": 0, "missed": [], "section": section}), json!({"edited": 1, "missed": [], "section": section}), json!({"edited": 0, "missed": ["x"], "section": section}), json!({"edited": 1, "missed": ["x"], "section": section}), json!({"edited": 1, "missed": [], "copied": [1, 2], "section": section}),
             json!({"file": "Roots.docx", "manuscript": {"title": "Roots", "sections": [1, 2]}}), json!({"file": "Roots.docx", "already": true, "manuscript": {"title": "Roots", "sections": [1]}}),
@@ -494,6 +500,7 @@ mod tests {
     fn what_a_call_would_change_is_read_in_english() {
         assert_eq!(english_of("root[Title]（最多取最新的 600 条）").as_deref(), Some("root[Title] (the latest 600 at most)"));
         assert_eq!(english_of("《Crossref》").as_deref(), Some("“Crossref”"));
+        assert!(english_of("把参考文献第 2、3 条（共 2 篇）收进文献库，已有的不重复添加，没有全文的查找开放获取的 PDF。会把条目的文字发给 Crossref，把 DOI 发给 OpenAlex、Europe PMC 和出版商。").is_some_and(|said| said.starts_with("Add 2 works of its reference list (2、3) to the library")));
         assert_eq!(english_of("《Roots》的「Methods」：改 2 处").as_deref(), Some("“Methods” of “Roots”: 2 edits"));
         assert_eq!(english_of("《Roots》的「Methods」：整节 7409 字换成新写的 15 字").as_deref(), Some("“Methods” of “Roots”: the whole section, 7409 characters, replaced by 15 newly written"));
         assert_eq!(english_of("已把「Methods」整节换成新写的：7409 字 → 15 字").as_deref(), Some("Replaced the whole of “Methods”: 7409 → 15 characters"));
