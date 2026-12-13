@@ -6,6 +6,7 @@
 //! (`src/mindmap.rs`) and the library keeps it (`Store::mind_map`).
 
 use crate::ai::{self, HttpRequest, Profile};
+use crate::excerpt::{PassageMatch, matching_passage};
 use crate::model::Paper;
 use serde::{Deserialize, Serialize};
 
@@ -159,6 +160,31 @@ impl MindMap {
 
     pub fn parent(&self, id: u64) -> Option<u64> {
         self.root.holder(id).map(|(parent, _)| parent.id)
+    }
+
+    /// Look through folded branches too. A node's label may have been shortened or rewritten.
+    pub fn passage(&self, anchor: &Anchor) -> Option<(u64, PassageMatch)> {
+        let mut pending = vec![&self.root];
+        let nodes = std::iter::from_fn(|| {
+            let node = pending.pop()?;
+            pending.extend(node.children.iter().rev());
+            Some(node)
+        });
+        matching_passage(&anchor.quote, nodes.filter_map(|node| {
+            let held = node.anchor.as_ref()?;
+            (held.file == anchor.file && held.page == anchor.page).then_some((node.id, held.quote.as_str()))
+        }))
+    }
+
+    /// Open just the ancestors of a node, only when the reader asks to see it.
+    pub fn unfold_to(&mut self, id: u64) -> bool {
+        fn visit(node: &mut Node, id: u64) -> bool {
+            if node.id == id { return true }
+            if !node.children.iter_mut().any(|child| visit(child, id)) { return false }
+            node.folded = false;
+            true
+        }
+        visit(&mut self.root, id)
     }
 
     /// How many nodes, the root among them.
@@ -488,6 +514,27 @@ mod tests {
         let a1 = map.add_child(a, "测序", Some(Anchor { file: "r1".into(), page: 3, quote: "we sequenced".into() })).unwrap();
         let a2 = map.add_after(a1, "聚类").unwrap();
         (map, [a, b, a1, a2])
+    }
+
+    #[test]
+    fn finding_a_passage_leaves_folds_and_nodes_alone_until_requested() {
+        let (mut map, [a, b, a1, _]) = sample();
+        let quote = "This passage is longer than the sixty characters of the label kept on a node.";
+        let anchor = Anchor { file: "r1".into(), page: 4, quote: quote.into() };
+        let id = map.add_child(a1, "renamed", Some(anchor.clone())).unwrap();
+        map.add_child(b, quote, None).unwrap();
+        for branch in [a, a1, b] { assert!(map.fold(branch)) }
+        let before = map.clone();
+        assert_eq!(map.passage(&anchor), Some((id, PassageMatch::Exact)));
+        assert_eq!(map.passage(&Anchor { quote: quote[5..].into(), ..anchor.clone() }), Some((id, PassageMatch::Similar)));
+        assert!(map.passage(&Anchor { page: 5, ..anchor.clone() }).is_none());
+        assert!(map.passage(&Anchor { file: "supplement".into(), ..anchor }).is_none());
+        assert!(!map.unfold_to(999));
+        assert_eq!(map, before);
+        assert!(map.unfold_to(id));
+        assert!(map.shown().contains(&id));
+        assert!(map.node(b).unwrap().folded);
+        assert_eq!(map.count(), before.count());
     }
 
     #[test]

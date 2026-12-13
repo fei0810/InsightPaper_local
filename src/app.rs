@@ -193,16 +193,39 @@ impl Tab {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Done,
+    Error,
+    /// A repeated selection. Its actions belong to the PDF viewer that offered them.
+    Passage(EntityId),
+    Shelve,
+}
+
 pub struct Toast {
     pub message: SharedString,
-    pub error: bool,
+    pub kind: ToastKind,
     pub at: Instant,
     /// What was just done can be taken back: the word on the button and what it runs.
     pub action: Option<(SharedString, Cmd)>,
     /// A second thing to do next, after the first.
     pub also: Option<(SharedString, Cmd)>,
-    /// Nothing was done: it asks whether something is to be.
-    pub asks: bool,
+}
+
+impl Toast {
+    pub fn mark(&self) -> (&'static str, Hsla) {
+        use theme::Theme;
+        match self.kind {
+            ToastKind::Done => ("check", Theme::success()),
+            ToastKind::Error => ("x", Theme::danger()),
+            ToastKind::Passage(_) => ("info", Theme::accent()),
+            ToastKind::Shelve => ("library", Theme::accent()),
+        }
+    }
+
+    pub fn seconds(&self) -> u64 {
+        if self.action.is_some() { 10 } else if self.kind == ToastKind::Error { 7 } else { 3 }
+    }
 }
 
 /// A row of the list of papers: a paper on show (its place in `Library::papers`) or, under a paper unfolded, one
@@ -1069,7 +1092,7 @@ impl Workspace {
         let settings_path = settings_file();
         let mut toast = None;
         let mut settings = Settings::load(&settings_path).unwrap_or_else(|err| {
-            toast = Some(Toast { message: tf!("{err:#}；本次使用默认设置。", "{err:#}; using default settings for this session.").into(), error: true, at: Instant::now(), action: None, also: None, asks: false });
+            toast = Some(Toast { message: tf!("{err:#}；本次使用默认设置。", "{err:#}; using default settings for this session.").into(), kind: ToastKind::Error, at: Instant::now(), action: None, also: None });
             Settings::default()
         });
         // Who writes here, for the change records of every library (`changes`): made once, kept in the settings,
@@ -1196,37 +1219,41 @@ impl Workspace {
     }
 
     pub fn say(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.show_toast(message.into(), false, None, None, cx);
+        self.show_toast(message.into(), ToastKind::Done, None, None, cx);
     }
 
     pub fn fail(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.show_toast(message.into(), true, None, None, cx);
+        self.show_toast(message.into(), ToastKind::Error, None, None, cx);
     }
 
     /// What was done, with a button beside it (to go where it went, or to take it back): it stays up long enough to be read and reached.
     pub fn say_with(&mut self, message: impl Into<SharedString>, label: impl Into<SharedString>, cmd: Cmd, cx: &mut Context<Self>) {
-        self.show_toast(message.into(), false, Some((label.into(), cmd)), None, cx);
+        self.show_toast(message.into(), ToastKind::Done, Some((label.into(), cmd)), None, cx);
     }
 
     /// What was done, with the two things to do next as buttons beside it.
     pub fn say_with_two(&mut self, message: impl Into<SharedString>, first: (SharedString, Cmd), second: (SharedString, Cmd), cx: &mut Context<Self>) {
-        self.show_toast(message.into(), false, Some(first), Some(second), cx);
+        self.show_toast(message.into(), ToastKind::Done, Some(first), Some(second), cx);
     }
 
     pub fn say_undoable(&mut self, message: impl Into<SharedString>, undo: Cmd, cx: &mut Context<Self>) {
         self.say_with(message, t("撤销"), undo, cx);
     }
 
-    fn show_toast(&mut self, message: SharedString, error: bool, action: Option<(SharedString, Cmd)>, also: Option<(SharedString, Cmd)>, cx: &mut Context<Self>) {
+    /// Only a choice has been offered. Letting it go by does nothing.
+    pub(crate) fn remind_passage(&mut self, view: EntityId, message: impl Into<SharedString>, first: (SharedString, Cmd), second: (SharedString, Cmd), cx: &mut Context<Self>) {
+        self.show_toast(message.into(), ToastKind::Passage(view), Some(first), Some(second), cx);
+    }
+
+    pub(crate) fn show_toast(&mut self, message: SharedString, kind: ToastKind, action: Option<(SharedString, Cmd)>, also: Option<(SharedString, Cmd)>, cx: &mut Context<Self>) {
         // What failed is often said by core, in Chinese: a sentence the catalog knows is shown in the interface's language.
         let message = if crate::i18n::is_english() { crate::i18n::phrase(&message).into() } else { message };
         let at = Instant::now();
-        // Errors stay longer: they usually need reading twice. One with a way back stays until it can be reached.
-        let seconds = if action.is_some() { 10 } else if error { 7 } else { 3 };
-        let mut toast = Some(Toast { message, error, at, action, also, asks: false });
+        let mut toast = Some(Toast { message, kind, at, action, also });
         // Of what was done in a window of papers, it is said there (`speaking_in`).
         if let Some(reader) = self.speaking { reader.update(cx, |reader, _, cx| if let Some(toast) = toast.take() { reader.say(toast, cx) }).ok(); }
         let Some(toast) = toast else { return };
+        let seconds = toast.seconds();
         self.toast = Some(toast);
         cx.notify();
         cx.spawn(async move |this, cx| {
