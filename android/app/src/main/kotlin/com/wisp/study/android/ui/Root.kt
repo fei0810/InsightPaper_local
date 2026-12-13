@@ -164,15 +164,18 @@ private class Placed(val entry: Entry, val weight: Float, val closes: Boolean, v
 private fun PaneRow(state: AppState, peer: Peer, nav: Nav, panes: Panes, width: Float) {
     val opened = nav.opened
     val listShown = opened == null || !nav.listHidden
+    val underHidden = nav.beside && nav.underHidden
+    val sightHidden = nav.beside && nav.sightHidden
     // What is open has two thirds of an all-open tri-fold, or all of the window with the list away; beside a
-    // conversation a PDF has a third, or the two thirds the list gave up.
+    // conversation a PDF has a third, or the two thirds the list gave up; with one of the two away the other has both's.
     val right = when {
         opened == null -> emptyList()
         nav.beside -> {
             val under = nav.stack[nav.stack.size - 2]
-            val pair = listOf(
-                Placed(under, 1f, closes = nav.stack.size - 2 == nav.split),
-                Placed(opened, if (listShown) 1f else 2f, closes = true, sight = true),
+            val alone = underHidden || sightHidden
+            val pair = listOfNotNull(
+                Placed(under, if (alone) 2f else 1f, closes = nav.stack.size - 2 == nav.split).takeIf { !underHidden },
+                Placed(opened, if (listShown && !alone) 1f else 2f, closes = true, sight = true).takeIf { !sightHidden },
             )
             if (nav.swapped) pair.reversed() else pair
         }
@@ -187,10 +190,9 @@ private fun PaneRow(state: AppState, peer: Peer, nav: Nav, panes: Panes, width: 
     // Every lambda here is made whatever the branch: one made only in an `if` inside the keyed loop had Compose's
     // remembered lambdas read back in the wrong slots when the panes changed (a ClassCastException on the first drag).
     val swap: () -> Unit = { nav.swapped = !nav.swapped }
-    val toggle: () -> Unit = { nav.listHidden = !nav.listHidden }
     Row(Modifier.fillMaxSize()) {
         if (listShown) {
-            key(nav.list) { Pane(state, peer, nav, nav.list, Modifier.weight(1f).fillMaxHeight()) }
+            key(nav.list) { Pane(state, peer, nav, nav.list, Modifier.weight(1f).fillMaxHeight(), bar = PaneBar(signs(nav, 0).filter { !it.hidden && opened != null }, emptyList(), Modifier, null)) }
             VerticalDivider(color = wisp.line, thickness = 0.5.dp)
         }
         if (opened == null) Unopened(Modifier.weight(if (panes == Panes.THREE) 2f else 1f).fillMaxHeight())
@@ -215,11 +217,35 @@ private fun PaneRow(state: AppState, peer: Peer, nav: Nav, panes: Panes, width: 
                     translationX = if (held) dragX else 0f
                     shadowElevation = if (held) 12f else 0f
                 }
-                val bar = PaneBar(listHidden = !listShown, toggleList = toggle.takeIf { i == 0 }, drag = drag, swap = swap.takeIf { two })
+                val bar = paneBar(nav, i == 0, placed.sight, drag, swap.takeIf { two })
                 Pane(state, peer, nav, entry, moving.weight(placed.weight).fillMaxHeight(), closes = placed.closes, bar = bar)
             }
         }
     }
+}
+
+/**
+ * The signs in the bar of a pane right of the list: its own, which puts it away, while there is another beside it; and
+ * those of the panes put away next to it, on the side each comes back on. No composable, so that Compose remembers none
+ * of its lambdas (see [PaneRow]).
+ */
+private fun paneBar(nav: Nav, first: Boolean, sight: Boolean, drag: Modifier, swap: (() -> Unit)?): PaneBar {
+    val list = if (first && nav.listHidden) signs(nav, 0) else emptyList()
+    if (!nav.beside) return PaneBar(list, emptyList(), drag, swap)
+    val own = if (sight != nav.swapped) 2 else 1
+    if (!nav.underHidden && !nav.sightHidden) return PaneBar(list + signs(nav, own), emptyList(), drag, swap)
+    val other = signs(nav, 3 - own)
+    return if (own == 2) PaneBar(list + other, emptyList(), drag, swap) else PaneBar(list, other, drag, swap)
+}
+
+/** The sign of the column [at] (0 the list): what it says and does. */
+private fun signs(nav: Nav, at: Int): List<PaneSign> {
+    val columns = if (nav.beside) 3 else 2
+    if (at == 0) return listOf(PaneSign(columns, 0, nav.listHidden, if (nav.listHidden) R.string.show_list else R.string.hide_list, "toggle-list", nav::toggleList))
+    val sight = (at == 2) != nav.swapped
+    val hidden = if (sight) nav.sightHidden else nav.underHidden
+    val label = if (!hidden) R.string.hide_pane else if (at == 1) R.string.show_left_pane else R.string.show_right_pane
+    return listOf(PaneSign(columns, at, hidden, label, if (sight) "toggle-sight" else "toggle-under", if (sight) nav::toggleSight else nav::toggleUnder))
 }
 
 /** One pane of the shell: the screen of [entry], faded in when another takes its place. */
@@ -283,6 +309,6 @@ class Screen(val state: AppState, val peer: Peer, val nav: Nav, val entry: Entry
     /** True for the list on the left of a large screen. */
     val inList: Boolean get() = nav.panes != Panes.ONE && nav.stack.indexOf(entry) in 0 until nav.split
 
-    /** [route] opened from this screen ([Nav.push]). */
-    fun open(route: Route) = nav.push(route, from = entry)
+    /** [route] opened from this screen ([Nav.push]); [pdf] for a paper known to have one. */
+    fun open(route: Route, pdf: Boolean = false) = nav.push(route, from = entry, pdf = pdf)
 }

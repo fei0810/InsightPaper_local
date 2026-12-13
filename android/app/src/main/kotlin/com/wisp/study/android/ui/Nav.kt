@@ -37,6 +37,9 @@ sealed class Route {
 
     /** A conversation a PDF or a figure can stand beside. */
     val talk: Boolean get() = this is Assistant || this is Conversation
+
+    /** What stands beside the screen that opened it on a third screen. */
+    val sight: Boolean get() = this is Pdf || this is Figure
 }
 
 /** A PDF to open: a file of a paper, at a page, with a quotation to find on it. */
@@ -78,6 +81,16 @@ class Nav {
      */
     var listHidden by mutableStateOf(false)
 
+    /**
+     * Of the two beside each other ([beside]), the one put away by the person, so the other has its room: what opened the
+     * PDF, or the PDF. It stays on the stack, comes back by the same sign, and stays away while papers are opened in turn.
+     */
+    var underHidden by mutableStateOf(false)
+    var sightHidden by mutableStateOf(false)
+
+    /** A PDF was read beside the list when it last opened a paper: the next paper with one brings its own ([push]). */
+    private var reading = false
+
     /** The PDF or figure beside drawn left of what opened it, the two dragged past each other by their bars. */
     var swapped by mutableStateOf(false)
 
@@ -95,24 +108,66 @@ class Nav {
     /** The entries drawn now: the top on one pane; the list, what it opened, and what stands beside that on more. */
     val visible: List<Entry> get() = when {
         panes == Panes.ONE -> listOf(top)
-        else -> listOfNotNull(list, if (beside) stack[stack.size - 2] else null, opened)
+        beside -> listOfNotNull(list, stack[stack.size - 2].takeIf { !underHidden }, top.takeIf { !sightHidden })
+        else -> listOfNotNull(list, opened)
     }
 
+    /** The stack ends in a PDF or figure and the screen that opened it, whether or not the window has room for both. */
+    private val paired: Boolean get() = stack.size - 2 >= split && top.route.sight
+
     /** A PDF or a figure opened over a paper or a conversation, drawn beside it in the third pane ([Panes.THREE]). */
-    val beside: Boolean get() = panes == Panes.THREE && stack.size - 2 >= split && (top.route is Route.Pdf || top.route is Route.Figure)
+    val beside: Boolean get() = panes == Panes.THREE && paired
 
     /**
      * [route] opened from the screen of [from]. On one pane it goes on top. With a list beside, a list goes on the
      * left (what was open on the right stays), and what a list opens takes the place of what was open on the right.
+     *
+     * With three panes what is opened changes what the panes show, not how they stand: beside a PDF, another paper of the
+     * list brings its own PDF ([pdf]: it has one), and what the screen beside the PDF opens goes over that screen, a PDF
+     * or figure in the place of the one there.
      */
-    fun push(route: Route, from: Entry? = null) {
-        if (panes == Panes.ONE || from == null || from.route.opened || stack.indexOf(from) >= split) {
+    fun push(route: Route, from: Entry? = null, pdf: Boolean = false) {
+        if (beside && from != null && from === stack[stack.size - 2]) {
+            if (route.sight) { drop(stack.size - 1); stack.add(Entry(route)); sightHidden = false }
+            else stack.add(stack.size - 1, Entry(route))
+        } else if (panes == Panes.ONE || from == null || from.route.opened || stack.indexOf(from) >= split) {
             stack.add(Entry(route))
+            // Opened by hand, it comes beside what it was opened from: neither is folded.
+            if (route.sight) { sightHidden = false; underHidden = false }
         } else if (route.opened) {
-            drop(split)
-            stack.add(Entry(route))
+            if (panes == Panes.THREE) openBeside(route, pdf) else { drop(split); stack.add(Entry(route)) }
         } else {
             stack.add(split, Entry(route))
+        }
+    }
+
+    /** What the list opens with three panes ([push]). */
+    private fun openBeside(route: Route, pdf: Boolean) {
+        val shown = (opened?.route as? Route.Pdf)?.target
+        reading = shown != null || (reading && opened?.route is Route.Paper)
+        val three = beside && shown != null
+        when {
+            // The paper whose PDF is open: its record comes beside it, the PDF stays where it is read.
+            route is Route.Paper && shown != null && shown.library == route.library && shown.paper == route.paper -> {
+                if (stack[split].route != route || stack.size - split != 2) {
+                    while (stack.size - 1 > split) stack.removeAt(split).closers.forEach { it() }
+                    stack.add(split, Entry(route))
+                }
+                underHidden = false
+            }
+            route is Route.Paper -> {
+                drop(split)
+                stack.add(Entry(route))
+                if (reading && pdf) stack.add(Entry(Route.Pdf(PdfTarget(route.library, route.paper, "", route.title))))
+            }
+            // A mark in a list of notes: its PDF takes the PDF's place, its paper the paper's.
+            route is Route.Pdf && three -> {
+                drop(split)
+                stack.add(Entry(Route.Paper(route.target.library, route.target.paper, route.target.title)))
+                stack.add(Entry(route))
+                sightHidden = false
+            }
+            else -> { drop(split); stack.add(Entry(route)) }
         }
     }
 
@@ -127,18 +182,31 @@ class Nav {
      */
     private fun settle() {
         if (split >= stack.size) listHidden = false
+        if (!paired) { underHidden = false; sightHidden = false }
+        if (opened?.route !is Route.Pdf && opened?.route !is Route.Paper) reading = false
     }
+
+    /** The list put away, or brought back; only while something is open beside it. */
+    fun toggleList() { listHidden = !listHidden && opened != null }
+
+    /** What opened the PDF put away, or brought back. One of the two always stays. */
+    fun toggleUnder() { underHidden = !underHidden; if (underHidden) sightHidden = false }
+
+    /** The PDF or figure put away, or brought back as it was read. */
+    fun toggleSight() { sightHidden = !sightHidden; if (sightHidden) underHidden = false }
 
     /**
      * Back from the screen of [entry]: it leaves the stack with whatever was opened over it in its pane. The list's
-     * back on a large screen leaves what is open on the right as it is.
+     * back on a large screen leaves what is open on the right as it is, and so does the back of a screen a PDF stands
+     * beside, when there is another under it.
      */
     fun close(entry: Entry) {
         val at = stack.indexOf(entry)
         if (at <= 0) return
-        if (panes != Panes.ONE && at < split) {
+        if ((panes != Panes.ONE && at < split) || (beside && at == stack.size - 2 && at > split)) {
             stack.removeAt(at).closers.forEach { it() }
         } else {
+            if (stack.drop(at).any { it.route is Route.Pdf }) reading = false
             drop(at)
         }
         settle()
@@ -160,8 +228,8 @@ class Nav {
 
     fun back(): Boolean {
         if (stack.size <= 1) return false
-        stack.removeAt(stack.size - 1).closers.forEach { it() }
-        settle()
+        // A PDF put away is not what is seen: the step back is the other's.
+        close(if (beside && sightHidden) stack[stack.size - 2] else top)
         return true
     }
 
@@ -170,7 +238,7 @@ class Nav {
      * In the third pane it takes the place of the PDF or figure open there, so going back is to what opened it.
      */
     fun open(link: OpenLink) {
-        if (beside) back()
+        if (beside) { drop(stack.size - 1); settle() }
         when {
             link.figure.isNotEmpty() -> push(Route.Figure(link.library, link.figure))
             link.file.isNotEmpty() || link.page > 0 -> push(Route.Pdf(PdfTarget(link.library, link.paper, link.file, page = link.page, quote = link.quote)))
@@ -193,9 +261,9 @@ class Nav {
             else -> false
         }
         when {
-            same && panes == Panes.THREE && at == stack.size - 1 -> {}
+            same && panes == Panes.THREE && at == stack.size - 1 -> underHidden = false
             same -> { drop(at); settle() }
-            panes == Panes.THREE && at == stack.size - 1 && pdf.route.opened -> stack.add(at, Entry(talk))
+            panes == Panes.THREE && at == stack.size - 1 && pdf.route.opened -> { stack.add(at, Entry(talk)); underHidden = false }
             else -> stack.add(Entry(talk))
         }
     }
