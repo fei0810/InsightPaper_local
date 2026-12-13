@@ -541,7 +541,16 @@ impl Store {
                     }
                     put(&tx, "section_snapshots", &names, found, false, rewritten(&["body"]))?;
                 }
-                put(&tx, "manuscript_sources", &source_names, source_rows, false, |_, _| {})?;
+                put(&tx, "manuscript_sources", &source_names, source_rows, false, |name, value| {
+                    // Which of the figures its Word file has: by the addresses they have here.
+                    if name != "pictures" { return }
+                    let Value::Text(written) = value else { return };
+                    let Ok(mut drawn) = serde_json::from_str::<Vec<crate::manuscript::Drawn>>(written) else { return };
+                    for one in &mut drawn {
+                        if let Some(now) = addresses.get(&one.address) { one.address = now.clone() }
+                    }
+                    *written = serde_json::to_string(&drawn).unwrap_or_default();
+                })?;
                 let (names, found) = rows(&from.db, "manuscript_comments", "manuscript_id", &manuscript.id)?;
                 put(&tx, "manuscript_comments", &names, found, false, rewritten(&["quote", "suggestion", "replaced"]))?;
                 // A passage of a paper that did not come has nothing to stand on here.
