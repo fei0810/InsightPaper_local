@@ -4,6 +4,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonNull
@@ -286,6 +287,48 @@ class RelayPeerTest {
         assertEquals(asked, relay.heads.size)
         cache.clear()
         assertEquals(0L, cache.size())
+    }
+
+    /** A computer of 0.37.0 or earlier refuses the fifth thing asked at once: asked again, under an id it has not read. */
+    @Test
+    fun whatABusyComputerRefusedIsAskedAgain() = test {
+        val peer = peer()
+        val answers = relay.desk
+        var refuse = 2
+        relay.desk = { frame ->
+            if (refuse > 0) { refuse--; listOf(Frame(jsonOf("v" to 1, "re" to frame.head.at("id"), "error" to "电脑正忙着回答手机之前的请求，请稍后再试。", "code" to "busy"))) } else answers(frame)
+        }
+        assertEquals("again", peer.echo("again"))
+        assertEquals(3, relay.heads.map { it.at("id").text }.toSet().size)
+        refuse = 1
+        val folder = Files.createTempDirectory("pdf").toFile()
+        assertArrayEquals(FILE, PdfCache(folder).fetch("R-1", "L-1", "P-1", peer) { _, _ -> }.readBytes())
+        folder.deleteRecursively()
+        // One that stays busy is said in the end.
+        refuse = Int.MAX_VALUE
+        try { peer.echo("never"); fail() } catch (e: PeerError) { assertEquals(PeerError.Code.BUSY, e.code) }
+    }
+
+    @Test
+    fun aFileLeftBeforeItsEndIsStoppedOnTheComputer() = test {
+        val peer = peer()
+        val answers = relay.desk
+        // The computer is at the first part when the paper is left.
+        relay.desk = { frame -> answers(frame).let { if (frame.head.at("do").text == "file") it.take(1) else it } }
+        val folder = Files.createTempDirectory("pdf").toFile()
+        val begun = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val fetching = launch { PdfCache(folder).fetch("R-1", "L-1", "P-1", peer) { _, _ -> begun.complete(Unit) } }
+        begun.await()
+        fetching.cancel()
+        withTimeout(5_000) { while (relay.heads.none { it.at("do").text == "stop" }) kotlinx.coroutines.delay(20) }
+        assertEquals(relay.heads.single { it.at("do").text == "file" }.at("id").text, relay.heads.single { it.at("do").text == "stop" }.at("ask").text)
+        // What came is kept, to go on from; and a file read to its end is not stopped.
+        relay.desk = answers
+        assertArrayEquals(FILE, PdfCache(folder).fetch("R-1", "L-1", "P-1", peer) { _, _ -> }.readBytes())
+        assertEquals(PART.toLong(), relay.heads.last { it.at("do").text == "file" }.at("from").long)
+        kotlinx.coroutines.delay(200)
+        assertEquals(1, relay.heads.count { it.at("do").text == "stop" })
+        folder.deleteRecursively()
     }
 
     @Test
