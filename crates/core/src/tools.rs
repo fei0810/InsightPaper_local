@@ -748,7 +748,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "import_manuscript",
             "导入稿件",
-            "把一个在别处写好的稿件文件导入写作页，成为一份新稿件，等同于用户在写作页点「导入」：Word（.docx）、Markdown（.md）或纯文本（.txt）。原文件不改。正文按文件的标题分节（Word 文件没有用标题样式时，按看起来像标题的段落分节，结果的 guessedHeadings 列出它们，用户可以在写作页调整）；Word 文件里的批注一起带进来，表格和图片留在文件的副本里，从写作页导出 Word 时还在原处。Markdown 文件里单独成行的图片（`![图注](figures/fig1.png)`，地址相对于这个文件）一起收进图片库，在稿件里还在原处；只收 PNG、JPEG 和 WebP，网上的图片、找不到的文件和别的格式留着原来那一行，结果的 figures.left 列出它们。Word 文件里 EndNote / Zotero / Mendeley 的引用域会成为稿件的引用（[@Key]），所引的文献随文件收进文献库（结果的 citations）；手打的引用（[1]、上标编号、作者-年份）保持文件里的写法，结果的 typedCitations 数出它们；要换成稿件的引用，先用 import_docx_references 把文件参考文献表里的文献收进文献库，再用 link_citations。同一个文件已经是稿件时不会再导入一份（already 为 true）。导入后用 read_manuscript 读它、comment_manuscript 留审阅意见、edit_section 改它。",
+            "把一个在别处写好的稿件文件导入写作页，成为一份新稿件，等同于用户在写作页点「导入」：Word（.docx）、Markdown（.md）或纯文本（.txt）。原文件不改。正文按文件的标题分节（Word 文件没有用标题样式时，按看起来像标题的段落分节，结果的 guessedHeadings 列出它们，用户可以在写作页调整）；Word 文件里的批注一起带进来，正文里的图片收进图片库并在稿件里原来的位置显示，表格（连同其中的图片）留在文件的副本里，从写作页导出 Word 时都在原处。Markdown 文件里单独成行的图片（`![图注](figures/fig1.png)`，地址相对于这个文件）一起收进图片库，在稿件里还在原处；只收 PNG、JPEG 和 WebP，网上的图片、找不到的文件和别的格式留着原来那一行，结果的 figures.left 列出它们。Word 文件里 EndNote / Zotero / Mendeley 的引用域会成为稿件的引用（[@Key]），所引的文献随文件收进文献库（结果的 citations）；手打的引用（[1]、上标编号、作者-年份）保持文件里的写法，结果的 typedCitations 数出它们；要换成稿件的引用，先用 import_docx_references 把文件参考文献表里的文献收进文献库，再用 link_citations。同一个文件已经是稿件时不会再导入一份（already 为 true）。导入后用 read_manuscript 读它、comment_manuscript 留审阅意见、edit_section 改它。",
             json!({
                 "path": {"type": "string", "description": "本机稿件文件的路径：.docx、.md、.markdown 或 .txt。也可以是一个文件夹（例如别的工具写稿和出图的项目文件夹）：里面或它的下一层只有一个 .docx / .md 时导入它，有几个时会列出来，请再指明其中一个。"}
             }),

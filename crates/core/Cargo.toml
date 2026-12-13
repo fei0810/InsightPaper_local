@@ -28,7 +28,8 @@ pdf-extract = "0.9"
 hayro-interpret = "0.9"
 # Writing a PDF anew, its pictures smaller (`shrink.rs`): the lopdf pdf-extract reads with, and the JPEG codec.
 lopdf = { version = "0.36", default-features = false }
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# And the PNGs a Word file crops (`manuscript::read_word_pictures`).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # Word files are zip archives, packed with deflate (`docx.rs`); the PDF readers bring it along already.
 flate2 = "1"
 # Taking a letter apart for a text box exported into a PDF (`annotpdf.rs`), already in the tree through the PDF readers.
