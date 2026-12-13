@@ -128,12 +128,24 @@ enum Panes {
         return width < 900 && fold == .none ? .two : .wide
     }
 
-    /// How wide the list, and a PDF beside a conversation, stand in a window `width` wide; the column between them has
+    /// How wide the list, and a PDF beside what opened it, stand in a window `width` wide; the column between them has
     /// what is left. On a screen that folds (`hinge`: where its fold stands, from the left edge of that width) two
-    /// columns meet at the fold, each as wide as the phone closed; an iPad has one glass, and gives a PDF the more.
-    static func widths(of width: CGFloat, hinge: CGFloat?) -> (list: CGFloat, sight: CGFloat) {
+    /// columns meet at the fold, each as wide as the phone closed; an iPad has one glass, and gives a PDF the more:
+    /// 55% of the window, or, with the list there too (`three`), of what the list leaves.
+    static func widths(of width: CGFloat, hinge: CGFloat?, three: Bool = false) -> (list: CGFloat, sight: CGFloat) {
         if let hinge, hinge > 0, hinge < width { return (hinge, width - hinge) }
-        return (min(max(width * 0.36, 320), 400), width * 0.55)
+        let list = min(max(width * 0.36, 320), 400)
+        return (list, (three ? width - list : width) * 0.55)
+    }
+
+    /// The least width three columns stand side by side at: each then no narrower than a phone (an iPad mini or an
+    /// 11-inch on its side, not a 13-inch upright).
+    static let threeWide: CGFloat = 1100
+
+    /// How many columns the window has room for: three on one glass wide enough, else two. A screen that folds has
+    /// two halves, however wide.
+    static func room(_ panes: Panes, width: CGFloat, fold: Fold) -> Int {
+        panes == .wide && fold == .none && width >= threeWide ? 3 : 2
     }
 }
 
@@ -154,19 +166,22 @@ extension EnvironmentValues {
 /// away and back before the right pane changed. Anywhere else it is a `NavigationLink`.
 struct RouteLink<Label: View>: View {
     let route: Route
+    /// For a paper: it has a PDF, which comes with it where a PDF was being read beside the list (`Router.push`).
+    var pdf = false
     @ViewBuilder let label: () -> Label
     @Environment(\.inList) private var inList
     @Environment(Router.self) private var router
 
-    init(_ route: Route, @ViewBuilder label: @escaping () -> Label) {
+    init(_ route: Route, pdf: Bool = false, @ViewBuilder label: @escaping () -> Label) {
         self.route = route
+        self.pdf = pdf
         self.label = label
     }
 
     var body: some View {
         if inList && route.opened {
             let open = router.isOpen(route)
-            Button { router.push(route, fromList: true) } label: {
+            Button { router.push(route, fromList: true, pdf: pdf) } label: {
                 HStack(spacing: 8) {
                     label().frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.right")
@@ -341,6 +356,7 @@ final class Router {
             // Asked for beside one screen, not beside the next: a screen that parts itself at the fold opens with both halves.
             if oldValue.last != path.last { listCalled = false }
             if !paired { openedHidden = false; sightHidden = false }
+            if split < path.count, case .pdf = path[path.count - 1] {} else if split < path.count, case .paper = path[path.count - 1] {} else { reading = false }
             for (route, held) in kept where !path.contains(route) {
                 kept[route] = nil
                 held.left()
@@ -354,6 +370,10 @@ final class Router {
     var fold = Fold.none
     /// The list asked for by its sign while a screen that parts itself at the fold has both halves (`Route.halves`).
     private var listCalled = false
+    /// Set by the shell: how many columns the window has room for (`Panes.room`).
+    var room = 2
+    /// A PDF was read beside the list when it last opened a paper: the next paper with one brings its own (`push`).
+    @ObservationIgnored private var reading = false
     /// The list on the left put away by the person, so what it opened (a PDF most of all) has the width. It comes back
     /// by the same sign, and whenever nothing is open on the right.
     var listHidden = false
@@ -386,15 +406,19 @@ final class Router {
     /// Where the right pane's routes begin: the first a list opened, or the end when nothing is open.
     var split: Int { path.firstIndex(where: \.opened) ?? path.count }
 
-    /// The stack ends in a PDF or a figure and the conversation that opened it, whether or not the window has the room
-    /// to draw them side by side.
-    private var paired: Bool { path.count >= split + 2 && path[path.count - 1].sight && path[path.count - 2].talk }
+    /// The stack ends in a PDF or a figure and the screen that opened it, whether or not the window has the room to
+    /// draw them side by side. With room for two columns that screen is a conversation, the one thing read with its
+    /// PDF in view; with room for three it is whatever opened it, a paper as well, since the list stays beside them.
+    private var paired: Bool {
+        path.count >= split + 2 && path[path.count - 1].sight && (room >= 3 || path[path.count - 2].talk)
+    }
 
-    /// A PDF or a figure a conversation opened, a column of its own beside it when the window is wide.
+    /// A PDF or a figure a column of its own beside what opened it, when the window is wide.
     func beside(in panes: Panes) -> Bool { panes == .wide && paired }
 
-    /// The columns drawn, from the left. The window has room for two: with a conversation and its PDF both there the
-    /// list gives its room up, and has it again when one of them is put away, unless the person put the list away too.
+    /// The columns drawn, from the left. A window with room for two (`room`): with a conversation and its PDF both
+    /// there the list gives its room up, and has it again when one of them is put away, unless the person put the
+    /// list away too. With room for three all three stand, each until the person puts it away.
     func shown(in panes: Panes) -> [Column] {
         guard split < path.count else { return [.list] }
         guard beside(in: panes) else {
@@ -403,7 +427,7 @@ final class Router {
             return listHidden || whole ? [.opened] : [.list, .opened]
         }
         let pair: [Column] = openedHidden ? [.sight] : sightHidden ? [.opened] : [.opened, .sight]
-        return listHidden || pair.count == 2 ? pair : [.list] + pair
+        return listHidden || pair.count + 1 > room ? pair : [.list] + pair
     }
 
     /// The sign of `column` touched: the column put away, or brought back. A list brought back where two columns
@@ -416,7 +440,7 @@ final class Router {
         case .list:
             listHidden = shown.contains(.list)
             listCalled = !listHidden
-            if !listHidden, shown.count == 2 { sightHidden = true }
+            if !listHidden, shown.count + 1 > room { sightHidden = true }
         case .opened:
             guard beside(in: panes) else { return }
             openedHidden.toggle()
@@ -458,12 +482,46 @@ final class Router {
     /// `route` opened from a screen. On one pane, or from the right pane, it goes on top. From the list of a large
     /// screen a list goes on the left (what was open on the right stays), and what a list opens takes the place of
     /// what was open on the right.
-    func push(_ route: Route, fromList: Bool) {
-        guard panes != .one, fromList else { path.append(route); return }
+    ///
+    /// With room for three columns what is opened changes what the columns show, not how they stand (design.md 131):
+    /// beside a PDF, another paper of the list brings its own PDF (`pdf`: it has one).
+    func push(_ route: Route, fromList: Bool, pdf: Bool = false) {
+        guard panes != .one, fromList else {
+            // With room for three the PDF's column stays the PDF's: what a screen opens goes over the screen beside
+            // it (a question asked, a cited paper), another PDF or figure in the place of the one there.
+            if room >= 3, beside(in: panes) {
+                if route.sight { path[path.count - 1] = route } else { path.insert(route, at: path.count - 1) }
+                bring(route.sight ? .sight : .opened)
+            } else {
+                path.append(route)
+            }
+            return
+        }
         if route.opened {
-            path = Array(path[..<split]) + [route]
+            path = Array(path[..<split]) + (room >= 3 ? beside(route, pdf: pdf) : [route])
         } else {
             path.insert(route, at: split)
+        }
+    }
+
+    /// What the list opens with room for three columns, as the right side of the stack.
+    private func beside(_ route: Route, pdf: Bool) -> [Route] {
+        let shown: PDFTarget? = if split < path.count, case .pdf(let target) = path[path.count - 1] { target } else { nil }
+        let onPaper = if split < path.count, case .paper = path[path.count - 1] { true } else { false }
+        reading = shown != nil || (reading && onPaper)
+        switch route {
+        case .paper(let library, let paper, let title):
+            // The paper whose PDF is open: its record comes back beside the PDF, which stays where it is read.
+            if let shown, shown.library == library, shown.paper == paper {
+                if openedHidden { openedHidden = false }
+                return [route, .pdf(shown)]
+            }
+            return reading && pdf ? [route, .pdf(PDFTarget(library: library, paper: paper, file: "", title: title))] : [route]
+        case .pdf(let target):
+            // A mark in a list of notes, with a PDF beside: its PDF takes the PDF's place and its paper the paper's.
+            return shown != nil && paired ? [.paper(library: target.library, paper: target.paper, title: target.title), route] : [route]
+        default:
+            return [route]
         }
     }
 
@@ -486,10 +544,13 @@ final class Router {
         return Array(path[(split + 1)..<(beside(in: panes) ? path.count - 1 : path.count)])
     }
 
-    /// The right stack going back or opening something: the PDF beside goes with the change.
+    /// The right stack going back or opening something. With room for two columns the PDF beside goes with the
+    /// change. With room for three it stays beside whatever the column next to it shows now, unless that column opened
+    /// another PDF or figure, which takes its place.
     func setRest(_ rest: [Route]) {
         guard split < path.count else { return }
-        path = Array(path[...split]) + rest
+        let stays = room >= 3 && panes == .wide && paired && rest.last?.sight != true
+        path = Array(path[...split]) + rest + (stays ? [path[path.count - 1]] : [])
     }
 
     /// A citation touched in an answer: the paper's PDF at the page, or the paper when it names no page. Beside a
