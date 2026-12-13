@@ -161,6 +161,16 @@
         }
       }
     },
+    "从电脑取": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get from computer"
+          }
+        }
+      }
+    },
     "从照片提取": {
       "localizations": {
         "en": {
@@ -191,12 +201,12 @@
         }
       }
     },
-    "放弃这次扫描": {
+    "放弃": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Discard scan"
+            "value": "Discard"
           }
         }
       }

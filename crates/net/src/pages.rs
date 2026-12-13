@@ -212,8 +212,11 @@ pub(crate) mod tests {
         assert_eq!((pixels[2], pixels[3]), ([0, 0, 255], [0, 0, 255]));
     }
 
+    /// Ink whose upper half is written, put on a page of each rotation that PDF 模式 then turns: where it was put on the
+    /// page as it was shown is where it is, turned with the page, and the paper shows through the rest.
     #[test]
-    fn ink_is_visible_in_the_export_and_the_background_is_transparent() {
+    fn ink_is_where_it_was_put_and_turns_with_its_page() {
+        use wisp_core::pdfpages::{Pick, Sign, Sources};
         let ink = wisp_core::annotpdf::Signature::new(20, 10, &[vec![255; 100], vec![0; 100]].concat()).unwrap();
         for angle in [0, 90, 180, 270] {
             let source = pdf_of(&[
@@ -221,13 +224,23 @@ pub(crate) mod tests {
                 "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
                 format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 500] /CropBox [20 30 380 470] /Rotate {angle} /Resources << >> >>"),
             ]);
-            let signed = ink.signed(&source, 1, [10., 20., 110., 70.]).unwrap();
-            draw(signed, |_| true, 1, |_,_| 1., &mut |_, pic| {
-                let at = |y: usize| pic.rgba[4*(pic.width as usize * y + 40)];
-                assert!(at(30) < 20, "missing ink at rotation {angle}");
-                assert!(at(60) > 240, "opaque at rotation {angle}");
-                Ok(())
-            }).unwrap();
+            let sources = Sources::read(vec![source]).unwrap();
+            let (w, h) = sources.sizes(0)[0];
+            for (put, turn) in (0..4u8).flat_map(|put| (0..4u8).map(move |turn| (put, turn))) {
+                // 100 by 50 points, its upper left at (10, 20) of the page as it was turned when it was put there.
+                let (w, h) = if put % 2 == 1 { (h, w) } else { (w, h) };
+                let sign = Sign { ink: 0, x: 60. / w, y: 45. / h, width: 100. / w, turn: put };
+                let signed = sources.signed(&[Pick { source: 0, page: 0, turn, sign: Some(sign) }], std::slice::from_ref(&ink)).unwrap();
+                draw(signed, |_| true, 1, |_, _| 1., &mut |_, pic| {
+                    let at = |x: f32, y: f32| {
+                        let (x, y) = match (turn + 4 - put) % 4 { 0 => (x, y), 1 => (h - y, x), 2 => (w - x, h - y), _ => (y, w - x) };
+                        pic.rgba[4 * (pic.width as usize * y as usize + x as usize)]
+                    };
+                    assert!(at(40., 30.) < 20 && at(105., 40.) < 20, "missing ink at {angle}, put at {put}, turned to {turn}");
+                    assert!(at(40., 60.) > 240 && at(5., 30.) > 240 && at(115., 30.) > 240, "ink beside its place at {angle}, put at {put}, turned to {turn}");
+                    Ok(())
+                }).unwrap();
+            }
         }
     }
 

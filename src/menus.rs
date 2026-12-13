@@ -294,6 +294,7 @@ impl Workspace {
         let plain = |label: &str, cmd: Cmd| MenuItem { label: label.to_string().into(), checked: false, note: None, cmd };
         let ticked = |label: &str, checked: bool, cmd: Cmd| MenuItem { label: label.to_string().into(), checked, note: None, cmd };
         let part = |items: &Vec<MenuItem>, breaks: &mut Vec<usize>| if !items.is_empty() && breaks.last() != Some(&items.len()) { breaks.push(items.len()) };
+        // On a bar with room for everything the ⋯ is there for these alone.
         items.extend(self.phone_file_items(view.resource_id()));
         if level >= crate::detail::BAR_NO_KEEP {
             if lib.pins.len() < MAX_PINS && !lib.pins.iter().any(|pin| pin.paper == paper) { items.push(ticked(t("留在旁边"), lib.keep, Cmd::KeepPane)) }

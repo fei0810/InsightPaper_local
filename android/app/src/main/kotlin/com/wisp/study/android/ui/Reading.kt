@@ -194,6 +194,16 @@ private fun InkManager(state: AppState, placing: Boolean = false, close: () -> U
                 else permission.launch(Manifest.permission.CAMERA)
             }) { Text(stringResource(R.string.ink_scan)) }
             OutlinedButton(onClick = { pick.launch("image/*") }) { Text(stringResource(R.string.ink_photo)) }
+            if (state.hello?.signature == true && state.peer is RelayPeer) OutlinedButton(onClick = {
+                val peer = state.peer as? RelayPeer ?: return@OutlinedButton
+                sending = true
+                scope.launch {
+                    try { draft = peer.takeSignature(); message = null }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { message = e.message ?: context.getString(R.string.reading_error) }
+                    finally { sending = false }
+                }
+            }, enabled = !sending) { Text(stringResource(R.string.ink_take)) }
             (draft ?: list.ink)?.let { ink ->
                 Image(remember(ink) { ink.bitmap().asImageBitmap() }, null, Modifier.fillMaxWidth().height(150.dp).background(Color.White).padding(10.dp))
                 if (draft != null) {

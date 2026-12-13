@@ -33,7 +33,7 @@ fn main() {
         match Sources::read(vec![data.clone()]) {
             Ok(source) => {
                 let count = source.sizes(0).len();
-                let picks: Vec<Pick> = (0..count).filter(|page| *page != 1).map(|page| Pick { source: 0, page, turn: u8::from(page == 0) }).collect();
+                let picks: Vec<Pick> = (0..count).filter(|page| *page != 1).map(|page| Pick { source: 0, page, turn: u8::from(page == 0), sign: None }).collect();
                 keep(&stem, source.assemble(&picks), data.len(), from);
                 whole.push(data);
             }
@@ -42,6 +42,6 @@ fn main() {
     }
     let (from, before) = (Instant::now(), whole.iter().map(Vec::len).sum());
     let Ok(sources) = Sources::read(whole) else { return };
-    let picks: Vec<Pick> = (0..).map_while(|source| Some((source, sources.sizes(source).len())).filter(|(_, count)| *count > 0)).flat_map(|(source, count)| (0..count.min(2)).map(move |page| Pick { source, page, turn: 0 })).collect();
+    let picks: Vec<Pick> = (0..).map_while(|source| Some((source, sources.sizes(source).len())).filter(|(_, count)| *count > 0)).flat_map(|(source, count)| (0..count.min(2)).map(move |page| Pick { source, page, turn: 0, sign: None })).collect();
     keep("joined", sources.assemble(&picks), before, from);
 }

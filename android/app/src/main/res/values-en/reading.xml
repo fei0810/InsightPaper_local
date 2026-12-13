@@ -17,9 +17,10 @@
     <string name="ink">Handwritten signature</string>
     <string name="ink_scan">Scan signature</string>
     <string name="ink_photo">Use a photo</string>
+    <string name="ink_take">Get from computer</string>
     <string name="ink_hint">Sign in dark ink on white paper. Frame just the signature. Only the ink you confirm is saved.</string>
     <string name="ink_keep">Save signature</string>
-    <string name="ink_discard">Discard scan</string>
+    <string name="ink_discard">Discard</string>
     <string name="ink_remove">Delete local signature</string>
     <string name="ink_send">Send to computer</string>
     <string name="ink_replace">Send this signature and replace the one saved on the computer?</string>

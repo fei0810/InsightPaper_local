@@ -44,6 +44,8 @@ pub(crate) enum Pick {
     PdfPagesOut,
     /// A PDF written with its marks in it.
     AnnotatedPdf,
+    /// A picture of a handwritten signature.
+    Signature,
     /// The slides the assistant made.
     Slides,
     /// Files handed to the assistant.
@@ -84,6 +86,7 @@ impl Pick {
             Pick::PdfPages => "pdfPages",
             Pick::PdfPagesOut => "pdfPagesOut",
             Pick::AnnotatedPdf => "annotatedPdf",
+            Pick::Signature => "signature",
             Pick::Slides => "slides",
             Pick::ChatFile => "chatFile",
             Pick::CiteStyle => "citeStyle",
@@ -157,7 +160,7 @@ mod tests {
 
     #[test]
     fn every_pick_has_a_word_of_its_own() {
-        let all = [Pick::Zotero, Pick::References, Pick::Pdfs, Pick::PdfFolders, Pick::Attachment, Pick::LibraryFile, Pick::Export, Pick::Manuscript, Pick::Package, Pick::Picture, Pick::Figure, Pick::Note, Pick::Podcast, Pick::Translation, Pick::PdfPages, Pick::PdfPagesOut, Pick::AnnotatedPdf, Pick::Slides, Pick::ChatFile, Pick::CiteStyle, Pick::Skill, Pick::Share, Pick::DataFolder, Pick::FigureReport, Pick::Frames];
+        let all = [Pick::Zotero, Pick::References, Pick::Pdfs, Pick::PdfFolders, Pick::Attachment, Pick::LibraryFile, Pick::Export, Pick::Manuscript, Pick::Package, Pick::Picture, Pick::Figure, Pick::Note, Pick::Podcast, Pick::Translation, Pick::PdfPages, Pick::PdfPagesOut, Pick::AnnotatedPdf, Pick::Signature, Pick::Slides, Pick::ChatFile, Pick::CiteStyle, Pick::Skill, Pick::Share, Pick::DataFolder, Pick::FigureReport, Pick::Frames];
         let mut keys: Vec<&str> = all.iter().map(|pick| pick.key()).collect();
         keys.sort_unstable();
         keys.dedup();

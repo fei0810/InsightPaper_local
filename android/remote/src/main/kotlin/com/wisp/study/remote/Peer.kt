@@ -138,9 +138,11 @@ data class Hello(
     /** What the computer takes with a question beside its words; null from a computer of an earlier build. */
     val takes: Takes? = null,
     val reading: Boolean = false,
+    /** It gives the signature kept there (`takeSignature`). */
+    val signature: Boolean = false,
 ) {
     companion object {
-        fun of(ok: JsonElement) = Hello(ok.at("name").text, ok.at("app").text, ok.at("contract").int ?: 0, ok.at("libraries"), Takes.of(ok.at("takes")), ok.at("reading").bool == true)
+        fun of(ok: JsonElement) = Hello(ok.at("name").text, ok.at("app").text, ok.at("contract").int ?: 0, ok.at("libraries"), Takes.of(ok.at("takes")), ok.at("reading").bool == true, ok.at("signature").bool == true)
     }
 }
 

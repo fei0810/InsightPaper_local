@@ -18,6 +18,7 @@
 //! drawing the same glyphs, pictures and lines in the same places as its source. A protected file is refused: its
 //! protection would not survive. An error is a sentence for the person.
 
+use crate::annotpdf::{self, Signature, Stamp};
 use anyhow::{Context as _, Result, anyhow, bail};
 use hayro_interpret::InterpreterCache;
 use hayro_interpret::hayro_syntax::object::{self as hayro, MaybeRef, ObjectIdentifier};
@@ -29,11 +30,37 @@ use std::path::{Path, PathBuf};
 
 /// A page of the new file: page `page` (from 0) of the source `source`, turned `turn` quarter turns clockwise
 /// on top of how the source shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pick {
     pub source: usize,
     pub page: usize,
     pub turn: u8,
+    /// The signature put on it.
+    pub sign: Option<Sign>,
+}
+
+/// Where a signature stands on a page, whatever the page's size: its middle and its width as parts of the page, on the
+/// page as it was turned (`turn`) when it was put there. A page turned afterwards takes it along.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sign {
+    /// Which signature, of those the caller holds.
+    pub ink: usize,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub turn: u8,
+}
+
+impl Sign {
+    /// The box of ink of `ink` pixels on a page shown `w` by `h`, kept on the page.
+    pub fn rect(&self, (w, h): (f32, f32), ink: (u32, u32)) -> [f32; 4] {
+        let ratio = ink.1 as f32 / ink.0.max(1) as f32;
+        let width = (self.width * w).min(h / ratio);
+        let height = width * ratio;
+        let x = (self.x * w - width / 2.).clamp(0., (w - width).max(0.));
+        let y = (self.y * h - height / 2.).clamp(0., (h - height).max(0.));
+        [x, y, x + width, y + height]
+    }
 }
 
 /// What a source is, once read: the size of each page as it is shown, in points.
@@ -173,7 +200,21 @@ impl Sources {
         self.0.get(source).map_or(&[], |source| &source.sizes)
     }
 
-    /// One PDF of these pages, in this order.
+    /// One PDF of these pages, in this order, with the signatures put on them, which are of `inks`.
+    pub fn signed(&self, picks: &[Pick], inks: &[Signature]) -> Result<Vec<u8>> {
+        let bytes = self.assemble(picks)?;
+        let mut stamps = vec![];
+        for (page, pick) in picks.iter().enumerate() {
+            let Some(sign) = pick.sign else { continue };
+            let Some(ink) = inks.get(sign.ink) else { bail!("找不到要放的签名。") };
+            let (w, h) = self.sizes(pick.source)[pick.page];
+            let shown = if sign.turn % 2 == 1 { (h, w) } else { (w, h) };
+            stamps.push(Stamp { page, ink, rect: sign.rect(shown, ink.size()), turned: (pick.turn + 4 - sign.turn % 4) % 4 });
+        }
+        if stamps.is_empty() { Ok(bytes) } else { annotpdf::stamped(&bytes, &stamps) }
+    }
+
+    /// One PDF of these pages, in this order, without what is put on them here.
     pub fn assemble(&self, picks: &[Pick]) -> Result<Vec<u8>> {
         if picks.is_empty() { bail!("没有选中要导出的页面。") }
         if picks.iter().any(|pick| self.0.get(pick.source).is_none_or(|source| pick.page >= source.pages.len())) { bail!("要导出的页面不在文件里。") }
@@ -777,7 +818,7 @@ mod tests {
     }
 
     fn picks(of: &[(usize, usize, u8)]) -> Vec<Pick> {
-        of.iter().map(|&(source, page, turn)| Pick { source, page, turn }).collect()
+        of.iter().map(|&(source, page, turn)| Pick { source, page, turn, sign: None }).collect()
     }
 
     fn made(files: &[&Draft], of: &[(usize, usize, u8)]) -> Vec<u8> {

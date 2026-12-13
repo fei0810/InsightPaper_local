@@ -4,6 +4,26 @@ import PDFKit
 
 @MainActor
 final class ReadingListTests: XCTestCase {
+    /// A sheet on a dark table, half of it in the shade: the frame drawn on it is all that is taken, as on the computer
+    /// (`ink.rs`) and on Android (`RelayPeerTest.inkIsTakenOffASheetOnATable`).
+    func testInkIsTakenOffASheetOnATable() throws {
+        let w = 1800, h = 1300
+        var gray = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h { for x in 0..<w {
+            let sheet = (150..<1650).contains(x) && (100..<1200).contains(y)
+            let frame = (500..<1300).contains(x) && (500..<700).contains(y) && !((512..<1288).contains(x) && (512..<688).contains(y))
+            let paper = 235 - min(120, max(0, (x - 700) / 3))
+            gray[y * w + x] = UInt8(!sheet ? 60 : frame ? paper / 6 : paper)
+        } }
+        let ink = try XCTUnwrap(Ink.extract(gray, w, h))
+        XCTAssertEqual(ink.width, 620, accuracy: 12)
+        XCTAssertEqual(Double(ink.width) / Double(ink.height), 4, accuracy: 0.1)
+        for x in stride(from: ink.width / 10, to: ink.width, by: ink.width / 5) {
+            XCTAssertGreaterThan(ink.mask[ink.width * 3 + x], 200, "the line at \(x)")
+            XCTAssertEqual(ink.mask[ink.width * (ink.height / 2) + x], 0, "the paper at \(x)")
+        }
+    }
+
     func testCropAndKeepOnlyInk() throws {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -19,8 +39,8 @@ final class ReadingListTests: XCTestCase {
             renderer.fill(CGRect(x: 30, y: 60, width: 100, height: 4))
             renderer.fill(CGRect(x: 30, y: 60, width: 4, height: 30))
         }))
-        XCTAssertEqual(ink.width, 200, accuracy: 3)
-        XCTAssertEqual(ink.height, 60, accuracy: 3)
+        XCTAssertEqual(ink.width, 300, accuracy: 3)
+        XCTAssertEqual(ink.height, 90, accuracy: 3)
         XCTAssertGreaterThan(ink.mask[100 + ink.width * 4], 200)
         XCTAssertEqual(ink.mask[100 + ink.width * 40], 0)
         let list = ReadingList(folder: folder)

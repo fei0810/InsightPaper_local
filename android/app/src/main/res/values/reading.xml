@@ -17,9 +17,10 @@
     <string name="ink">手写签名</string>
     <string name="ink_scan">扫描签名</string>
     <string name="ink_photo">从照片提取</string>
+    <string name="ink_take">从电脑取</string>
     <string name="ink_hint">在白纸上用深色笔签名，取景时只保留签名。只保存确认后的笔迹。</string>
     <string name="ink_keep">保存签名</string>
-    <string name="ink_discard">放弃这次扫描</string>
+    <string name="ink_discard">放弃</string>
     <string name="ink_remove">删除本机签名</string>
     <string name="ink_send">发到电脑</string>
     <string name="ink_replace">发送笔迹并替换电脑上保存的签名？</string>

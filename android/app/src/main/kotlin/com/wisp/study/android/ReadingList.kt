@@ -115,8 +115,9 @@ class ReadingList(private val context: Context) {
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val size = info.size
-            val scale = minOf(640f/size.width, 360f/size.height)
-            decoder.setTargetSize((size.width*scale).toInt().coerceIn(1,640), (size.height*scale).toInt().coerceIn(1,360))
+            // Larger than what is kept of it: the signature is found on it first, and that piece is what is kept.
+            val scale = minOf(1f, 2600f/maxOf(size.width, size.height))
+            decoder.setTargetSize((size.width*scale).toInt().coerceAtLeast(1), (size.height*scale).toInt().coerceAtLeast(1))
         }
         val pixels = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
