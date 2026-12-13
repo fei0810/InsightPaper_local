@@ -29,6 +29,8 @@ pub struct Taken {
     /// The papers they name, and how many of those came into the library with the file.
     pub papers: usize,
     pub new: usize,
+    /// Those in the file's tables and notes, which are written anew with the manuscript's own.
+    pub beside: usize,
     /// The fields that stay as the file has them.
     pub left: usize,
     /// EndNote's fields the file has broken: typed citations now (`WordCites::broken`).
@@ -94,7 +96,7 @@ impl CiteNote {
     /// The note of a draft about to be a manuscript; `new` of the papers its fields name are not in the library yet.
     /// None for a file that cites nothing a note is about.
     pub fn of(draft: &Draft, new: usize) -> Option<CiteNote> {
-        let taken = draft.cites.as_ref().map(|cites| Taken { manager: cites.manager.clone(), cites: cites.cites.len(), papers: cites.works.len(), new, left: cites.left, broken: cites.broken });
+        let taken = draft.cites.as_ref().map(|cites| Taken { manager: cites.manager.clone(), cites: cites.cites.len(), papers: cites.works.len(), new, beside: cites.others.iter().filter(|other| other.follows()).count(), left: cites.left, broken: cites.broken });
         (taken.is_some() || draft.typed.is_some()).then_some(CiteNote { taken, typed: draft.typed, linking: Linking::Offered })
     }
 
@@ -104,7 +106,8 @@ impl CiteNote {
         if let Some(taken) = &self.taken {
             said.push_str(&tf!("文件里的 {} 处 {} 引用已经换成稿件的引用，关联到文献库的 {} 篇文献", "{} {} citations of the file are the manuscript's own now, tied to {} papers of the library", taken.cites, taken.manager, taken.papers));
             if taken.new > 0 { said.push_str(&tf!("（其中 {} 篇随文件新收进了文献库）", " ({} of them came into the library with the file)", taken.new)) }
-            if taken.left > 0 { said.push_str(&tf!("；另有 {} 处留着文件里的写法（在表格、脚注里，或带页码、前缀）", "; {} more stay as the file wrote them (in tables or notes, or with a page or a prefix)", taken.left)) }
+            if taken.beside > 0 { said.push_str(&tf!("；表格和脚注里的 {} 处留在 Word 文件里，导出时和正文一起编号、重排", "; the {} in tables and notes stay in the Word file, and an export numbers and styles them with the text's", taken.beside)) }
+            if taken.left > 0 { said.push_str(&tf!("；另有 {} 处留着文件里的写法（带页码、前缀，或在文本框里）", "; {} more stay as the file wrote them (with a page or a prefix, or in a text box)", taken.left)) }
             said.push_str(&tf!("。导出时它们按所选的引用格式重排，文件原来的参考文献表由新排出的代替。", ". An export writes them in the citation style chosen, and the list it writes stands in place of the file's own."));
             if taken.broken > 0 && self.linking == Linking::Offered { said.push_str(&tf!("另有 {} 处 EndNote 引用在文件里是坏的（记录被别的程序截断，EndNote 自己也读不出），现在是普通文字，可以按文件的参考文献表换成文献库的引用。", " {} more EndNote citations are broken in the file (their records cut by another program; EndNote cannot read them either) and are plain words now: they can be linked to the library by the file's reference list.", taken.broken)) }
         }
@@ -327,10 +330,10 @@ mod tests {
         let said = typed(TypedCites { bracketed: 12, raised: 30, named: 0, entries: 63 });
         assert!(said.contains("42 处像是手打的引用（方括号编号、上标编号）和 63 条参考文献"), "{said}");
         assert!(typed(TypedCites { entries: 63, ..Default::default() }).contains("63 条参考文献的列表，正文里没有认出引用"));
-        let taken = CiteNote { taken: Some(Taken { manager: "EndNote".into(), cites: 46, papers: 38, new: 12, left: 3, broken: 0 }), ..Default::default() }.said();
-        assert_eq!(taken, "文件里的 46 处 EndNote 引用已经换成稿件的引用，关联到文献库的 38 篇文献（其中 12 篇随文件新收进了文献库）；另有 3 处留着文件里的写法（在表格、脚注里，或带页码、前缀）。导出时它们按所选的引用格式重排，文件原来的参考文献表由新排出的代替。");
+        let taken = CiteNote { taken: Some(Taken { manager: "EndNote".into(), cites: 46, papers: 38, new: 12, beside: 2, left: 3, broken: 0 }), ..Default::default() }.said();
+        assert_eq!(taken, "文件里的 46 处 EndNote 引用已经换成稿件的引用，关联到文献库的 38 篇文献（其中 12 篇随文件新收进了文献库）；表格和脚注里的 2 处留在 Word 文件里，导出时和正文一起编号、重排；另有 3 处留着文件里的写法（带页码、前缀，或在文本框里）。导出时它们按所选的引用格式重排，文件原来的参考文献表由新排出的代替。");
         // EndNote's fields the file broke are typed citations, offered to be linked, and said done as a typed file's are, without a list section.
-        let broken = Taken { manager: "EndNote".into(), cites: 160, papers: 139, new: 139, left: 0, broken: 40 };
+        let broken = Taken { manager: "EndNote".into(), cites: 160, papers: 139, new: 139, beside: 0, left: 0, broken: 40 };
         let offered = CiteNote { taken: Some(broken.clone()), ..Default::default() }.said();
         assert!(offered.ends_with("另有 40 处 EndNote 引用在文件里是坏的（记录被别的程序截断，EndNote 自己也读不出），现在是普通文字，可以按文件的参考文献表换成文献库的引用。"), "{offered}");
         let done = CiteNote { taken: Some(broken), linking: Linking::Done(Linked { places: 61, papers: 98, added: 47, entries: 187, cited: 187, undo: vec![1], ..Default::default() }), ..Default::default() }.said();

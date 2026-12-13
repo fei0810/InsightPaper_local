@@ -22,7 +22,13 @@
 //! A work is to EndNote its number in a library. One that came here in a field of a Word file keeps what
 //! that field said of it (`Store::keep_endnote_record`): library, number and record are written back as they
 //! came, so the file returns to the person's own library as it left. Any other work gets a number of this
-//! library's own (`Store::endnote_known`), under an id made for it, and travels in the file.
+//! library's own (`Store::endnote_known`), under an id made for it, and travels in the file. So does one whose
+//! field names no library and no number (a file another program wrote has `<RecNum>0</RecNum>` in every
+//! citation): its record is kept as it came, but for the name.
+//!
+//! One work is one record in a file, wherever it is cited: EndNote lists a work twice that a table names by one
+//! record and the text by another. So the citations in tables and notes, and those that stay as the file has them,
+//! are named by the same records as the manuscript's own (`manuscript::WordOther`).
 //!
 //! `library` writes the cited works as an `.enl`, the form EndNote X8 to 21 keep one in: a SQLite database
 //! with the one table `enl_refs`, a row a record, its id the number the file's citations name it by. EndNote
@@ -43,13 +49,14 @@ use std::path::Path;
 
 pub(crate) const SCHEMA: &str = r#"
 -- What EndNote knows a paper by (`endnote`): the library it is of there and its number in it, and for a
--- work that came in a citation field of a Word file its record as that field held it; empty for a number
--- given here.
+-- work that came in a citation field of a Word file its record as that field held it. `own`: the library and
+-- the number were given here, for a work without a record or one whose field named neither.
 CREATE TABLE IF NOT EXISTS endnote_records (
     paper_id TEXT PRIMARY KEY NOT NULL,
     library TEXT NOT NULL,
     number INTEGER NOT NULL,
-    record TEXT NOT NULL DEFAULT ''
+    record TEXT NOT NULL DEFAULT '',
+    own INTEGER NOT NULL DEFAULT 0
 );
 "#;
 
@@ -109,6 +116,18 @@ pub fn record(paper: &Paper, known: &Known, label: &str, travelling: bool) -> St
     format!("<record><rec-number>{0}</rec-number><foreign-keys><key app=\"EN\" db-id=\"{1}\" timestamp=\"{stamp}\">{0}</key></foreign-keys>{2}</record>", known.number, known.library, crate::export::endnote_fields(if travelling { "" } else { label }, said))
 }
 
+/// What stands inside a `<record>`, under another name: the number and the library it is of, said first as EndNote does.
+fn renamed(record: &str, library: &str, number: i64) -> String {
+    let mut rest = record.to_string();
+    for name in ["rec-number", "foreign-keys"] {
+        while let Some(start) = rest.find(&format!("<{name}")) {
+            let Some(end) = rest[start..].find(&format!("</{name}>")).map(|end| start + end + name.len() + 3).or_else(|| rest[start..].find("/>").map(|end| start + end + 2)) else { break };
+            rest.replace_range(start..end, "");
+        }
+    }
+    format!("<rec-number>{number}</rec-number><foreign-keys><key app=\"EN\" db-id=\"{library}\" timestamp=\"{}\">{number}</key></foreign-keys>{}", crate::time::now_millis() / 1000, rest.trim_start())
+}
+
 /// `value` in lines of 76 characters of base 64, as Word writes a field's data.
 fn data_lines(value: &str) -> String {
     let coded = crate::ai::base64(value.as_bytes());
@@ -141,7 +160,12 @@ pub fn citation(works: &[(&Paper, &Known)], shown: &str) -> (String, String) {
         xml.push_str("</Cite>");
     }
     xml.push_str("</EndNote>");
-    if xml.len() <= IN_CODE { (format!("{CITE} {xml}"), String::new()) } else { (CITE.to_string(), data_lines(&xml)) }
+    carried(&xml)
+}
+
+/// A citation's XML as a field carries it: its code, and the data of its opening mark.
+pub(crate) fn carried(xml: &str) -> (String, String) {
+    if xml.len() <= IN_CODE { (format!("{CITE} {xml}"), String::new()) } else { (CITE.to_string(), data_lines(xml)) }
 }
 
 // ---- the library beside the file
@@ -245,11 +269,17 @@ pub fn library(path: &Path, records: &[(i64, String)]) -> Result<()> {
 
 impl Store {
     /// Keep what a citation field of EndNote's said a paper is: the library, the number and the record.
-    /// The first one kept for a paper stays: a paper is one record to EndNote.
+    /// The first one kept for a paper stays: a paper is one record to EndNote. One that names no library or no
+    /// number keeps its record under a number given here, until a file says what the person's own library calls it.
     pub fn keep_endnote_record(&self, paper_id: &str, known: &Known) -> Result<()> {
-        if known.library.trim().is_empty() || known.number <= 0 { return Ok(()) }
+        if known.library.trim().is_empty() || known.number <= 0 {
+            if known.record.trim().is_empty() { return Ok(()) }
+            let own = self.endnote_named(paper_id)?;
+            if own.record.is_empty() { self.db.execute("UPDATE endnote_records SET record = ?2, own = 1 WHERE paper_id = ?1", params![paper_id, renamed(&known.record, &own.library, own.number)])?; }
+            return Ok(());
+        }
         // A number given here gives way to the record of the person's own library.
-        self.db.execute("DELETE FROM endnote_records WHERE paper_id = ?1 AND record = '' AND ?2 != ''", params![paper_id, known.record])?;
+        self.db.execute("DELETE FROM endnote_records WHERE paper_id = ?1 AND (record = '' OR own = 1) AND ?2 != ''", params![paper_id, known.record])?;
         self.db.execute("INSERT OR IGNORE INTO endnote_records(paper_id, library, number, record) VALUES (?1, ?2, ?3, ?4)", params![paper_id, known.library.trim(), known.number, known.record])?;
         Ok(())
     }
@@ -258,21 +288,17 @@ impl Store {
     /// own, after every number kept, under the id EndNote is to know this library by (made the first time),
     /// and keeps it: a file exported again names its works as the one before did.
     pub fn endnote_known(&self, paper_ids: &[&str]) -> Result<HashMap<String, Known>> {
-        let mut out = HashMap::new();
-        for id in paper_ids {
-            let kept = self.db.query_row("SELECT library, number, record FROM endnote_records WHERE paper_id = ?1", [id], |r| Ok(Known { library: r.get(0)?, number: r.get(1)?, record: r.get(2)? })).optional()?;
-            let known = match kept {
-                Some(known) => known,
-                None => {
-                    let own: Option<String> = self.db.query_row("SELECT library FROM endnote_records WHERE record = '' LIMIT 1", [], |r| r.get(0)).optional()?;
-                    let known = Known { library: own.unwrap_or_else(library_id), number: self.db.query_row("SELECT COALESCE(MAX(number), 0) + 1 FROM endnote_records", [], |r| r.get(0))?, record: String::new() };
-                    self.db.execute("INSERT INTO endnote_records(paper_id, library, number, record) VALUES (?1, ?2, ?3, '')", params![id, known.library, known.number])?;
-                    known
-                }
-            };
-            out.insert(id.to_string(), known);
-        }
-        Ok(out)
+        paper_ids.iter().map(|id| Ok((id.to_string(), self.endnote_named(id)?))).collect()
+    }
+
+    /// `endnote_known` of one paper.
+    fn endnote_named(&self, paper_id: &str) -> Result<Known> {
+        let kept = self.db.query_row("SELECT library, number, record FROM endnote_records WHERE paper_id = ?1", [paper_id], |r| Ok(Known { library: r.get(0)?, number: r.get(1)?, record: r.get(2)? })).optional()?;
+        if let Some(known) = kept { return Ok(known) }
+        let own: Option<String> = self.db.query_row("SELECT library FROM endnote_records WHERE record = '' OR own = 1 LIMIT 1", [], |r| r.get(0)).optional()?;
+        let known = Known { library: own.unwrap_or_else(library_id), number: self.db.query_row("SELECT COALESCE(MAX(number), 0) + 1 FROM endnote_records", [], |r| r.get(0))?, record: String::new() };
+        self.db.execute("INSERT INTO endnote_records(paper_id, library, number, record, own) VALUES (?1, ?2, ?3, '', 1)", params![paper_id, known.library, known.number])?;
+        Ok(known)
     }
 }
 
@@ -351,5 +377,16 @@ mod tests {
         // A number given here gives way when the person's own file says what the paper is.
         store.keep_endnote_record("P2", &Known { library: "v".repeat(36), number: 8, record: "<rec-number>8</rec-number>".into() }).unwrap();
         assert_eq!(store.endnote_known(&["P2"]).unwrap()["P2"].number, 8);
+        // A field that names neither a library nor a number still says the work: its record is kept as it came, under
+        // a number given here (the one it has already), and gives way like any of those.
+        let nameless = Known { library: String::new(), number: 0, record: "<rec-number>0</rec-number><foreign-keys><key app=\"EN\">0</key></foreign-keys><ref-type name=\"Electronic Article\">43</ref-type>".into() };
+        store.keep_endnote_record("P3", &nameless).unwrap();
+        store.keep_endnote_record("P4", &nameless).unwrap();
+        let known = store.endnote_known(&["P3", "P4", "P5"]).unwrap();
+        assert_eq!((known["P3"].number, known["P4"].number, known["P5"].number), (42, 43, 44));
+        assert!(known["P3"].library == known["P4"].library && known["P4"].library == known["P5"].library && !known["P4"].library.is_empty());
+        assert!(known["P4"].record.starts_with(&format!("<rec-number>43</rec-number><foreign-keys><key app=\"EN\" db-id=\"{}\" timestamp=", known["P4"].library)) && known["P4"].record.ends_with(">43</key></foreign-keys><ref-type name=\"Electronic Article\">43</ref-type>"), "{}", known["P4"].record);
+        store.keep_endnote_record("P4", &Known { number: 50, ..theirs.clone() }).unwrap();
+        assert_eq!(store.endnote_known(&["P4"]).unwrap()["P4"], Known { number: 50, ..theirs });
     }
 }

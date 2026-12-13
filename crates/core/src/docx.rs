@@ -853,6 +853,12 @@ impl Para {
         if end && at == 0 { self.items.insert(0, Item::Raw(xml.to_string())) } else { self.items.push(Item::Raw(xml.to_string())) }
     }
 
+    /// The words from byte `start` to `end` made what a field shows, whatever its own range says.
+    fn enclose(&mut self, start: usize, end: usize, field: &Coded) {
+        self.insert_as(start, &field_start_with(&field.code, &field.data), false, true);
+        self.insert_as(end, FIELD_END, true, true);
+    }
+
     /// The heading's level as the paragraph itself says it; its style may say one too.
     fn outline(&self) -> Option<u8> {
         val_of(&self.ppr, "w:outlineLvl").and_then(|level| level.parse::<u8>().ok()).filter(|level| *level < 9).map(|level| level + 1)
@@ -2068,6 +2074,23 @@ pub fn placed(source: &[u8], texts: &[&str]) -> Result<Vec<Option<usize>>> {
     Ok(out)
 }
 
+/// How far into the file's paragraphs (their places in `Read::paragraphs`) the file written to say `texts` has come
+/// at each of them, as `rewrite` writes it: the paragraph it is taken for, or the last one gone past before a text put
+/// in. What the file has before a paragraph and no text says (a table) stands before the first text that came so far.
+/// The second value says that the text is that paragraph, changed or not.
+pub fn reached(source: &[u8], texts: &[&str]) -> Result<Vec<(Option<usize>, bool)>> {
+    let old: Vec<String> = read(source)?.paragraphs.into_iter().map(|para| para.text).collect();
+    let (mut out, mut last) = (vec![(None, false); texts.len()], None);
+    for step in align(&old.iter().map(String::as_str).collect::<Vec<_>>(), &texts.iter().map(|text| text.trim()).collect::<Vec<_>>()) {
+        match step {
+            Step::Same(o, w) | Step::Changed(o, w) => { last = Some(o); out[w] = (last, true) }
+            Step::Removed(o) => last = Some(o),
+            Step::Added(w) => out[w] = (last, false),
+        }
+    }
+    Ok(out)
+}
+
 /// The fields and raised words of a file's body.
 pub fn marks(bytes: &[u8]) -> Result<Marks> {
     let zip = Zip::read(bytes)?;
@@ -2225,6 +2248,25 @@ pub fn unfielded(bytes: &[u8], fields: &[usize]) -> Result<Vec<u8>> {
     Ok(zip.write())
 }
 
+/// The file with these words of its body's paragraphs (by their place in `Read::paragraphs`) made what a field
+/// shows, its range in bytes of the paragraph's text as read. The words are as they were.
+pub fn fielded(bytes: &[u8], fields: &[(usize, Coded)]) -> Result<Vec<u8>> {
+    if fields.is_empty() { return Ok(bytes.to_vec()) }
+    let mut zip = Zip::read(bytes)?;
+    let main = zip.main()?;
+    let xml = zip.text(&main)?;
+    let doc = Document::parse(&xml)?;
+    let readable = doc.readable(&styles_of(&zip, &main)?);
+    let mut body = String::with_capacity(xml.len());
+    for (n, block) in doc.blocks.iter().enumerate() {
+        let (Block::Para(xml, _) | Block::Other(xml)) = block;
+        let here: Vec<Coded> = fields.iter().filter(|(paragraph, _)| readable.get(*paragraph) == Some(&n)).map(|(_, field)| field.clone()).collect();
+        if here.is_empty() { body.push_str(xml) } else { body.push_str(&dressed(xml.clone(), &Wanted { fields: here, ..Default::default() }, &Anchors::new())) }
+    }
+    zip.set(&main, format!("{}{body}{}", doc.head, doc.tail).as_bytes());
+    Ok(zip.write())
+}
+
 // ---- fields aside of the body's paragraphs
 
 /// A field that stands aside of the body's paragraphs: in the cell of a table, or in a footnote or an endnote.
@@ -2281,6 +2323,9 @@ pub struct Anew {
     pub looks: Vec<(Range<usize>, Look)>,
     /// The new words stand on the line, whatever raised the old ones.
     pub level: bool,
+    /// The field the new words are (`Coded::range` in `text`), for a reference manager that goes on with the file;
+    /// without one they are words.
+    pub coded: Option<Coded>,
 }
 
 /// Where a piece that holds paragraphs aside of the body's is kept: a block of the body, or a note of a notes part
@@ -2494,9 +2539,11 @@ fn piece_anew(xml: &str, chosen: &[(usize, &Anew)], mut track: Option<&mut Track
             out.push_str(&xml[range]);
             continue;
         }
-        let ops: Vec<Op> = here.iter().map(|anew| Op { at: anew.range.start, del: anew.range.len(), ins: anew.text.clone() }).collect();
+        // Words that say what stood there are no change, and no revision.
+        let text = para.text();
+        let ops: Vec<Op> = here.iter().filter(|anew| text.get(anew.range.clone()) != Some(anew.text.as_str())).map(|anew| Op { at: anew.range.start, del: anew.range.len(), ins: anew.text.clone() }).collect();
         let written = para.changed(&ops, track.as_deref_mut());
-        if here.iter().all(|anew| !anew.level && anew.looks.is_empty()) {
+        if here.iter().all(|anew| !anew.level && anew.looks.is_empty() && anew.coded.is_none()) {
             out.push_str(&written);
             continue;
         }
@@ -2511,6 +2558,10 @@ fn piece_anew(xml: &str, chosen: &[(usize, &Anew)], mut track: Option<&mut Track
                 let (from, to) = (start + range.start.min(anew.text.len()), start + range.end.min(anew.text.len()));
                 if to > from { restyle(&mut para.items, &mut 0, &(from..to), &|rpr| with_look(rpr, *look)) }
             }
+            if let Some(field) = &anew.coded {
+                let (from, to) = (start + field.range.start.min(anew.text.len()), start + field.range.end.min(anew.text.len()));
+                if to > from { para.enclose(from, to, field) }
+            }
         }
         out.push_str(&para.xml());
     }
@@ -2518,8 +2569,8 @@ fn piece_anew(xml: &str, chosen: &[(usize, &Anew)], mut track: Option<&mut Track
     out
 }
 
-/// The file with these fields that stand aside written anew where they stand: no fields any more (their marks and
-/// codes go, as `unfielded` takes a field of the body out), the words of `Anew::range` replaced and set as words
+/// The file with these fields that stand aside written anew where they stand: the fields they were no more (their
+/// marks and codes go, as `unfielded` takes a field of the body out; `Anew::coded` is what they are then), the words of `Anew::range` replaced and set as words
 /// changed in a paragraph of the body are, as revisions with `Options::track`. Everything else of a table or a note
 /// is as it was, to the byte. One that cannot be written (not `Aside::whole`, a range that is not in its paragraph
 /// or that begins before the end of the one before it) is left as it is.
@@ -2852,6 +2903,8 @@ pub struct Rewritten {
     pub left_out: Vec<String>,
     /// The citations asked for as a reference manager's fields (`Wanted::fields`): said by whoever asked, too.
     pub fields: usize,
+    /// The citation fields of a file taken in that stay as it had them (`WordCites::left`): said by whoever asked, too.
+    pub left: usize,
 }
 
 /// The widest and the tallest a picture is set in a document, in EMU (914400 to the inch): the text of a page with
@@ -3145,9 +3198,7 @@ fn dressed(xml: String, wanted: &Wanted, anchors: &Anchors) -> String {
     }
     for field in &wanted.fields {
         let (start, end) = within(&field.range);
-        if end <= start { continue }
-        para.insert_as(start, &field_start_with(&field.code, &field.data), false, true);
-        para.insert_as(end, FIELD_END, true, true);
+        if end > start { para.enclose(start, end, field) }
     }
     // A field of several paragraphs stands around all their words.
     if let Some(code) = &wanted.opens { para.items.insert(0, Item::Raw(field_start(code))) }
@@ -4015,14 +4066,14 @@ pub(crate) mod tests {
 
         let sup = Look { sup: true, ..Default::default() };
         let anew = [
-            Anew { field: 0, range: 5..14, text: "(D 2021)".into(), looks: vec![(1..2, Look { italic: true, ..Default::default() })], level: false },
+            Anew { field: 0, range: 5..14, text: "(D 2021)".into(), looks: vec![(1..2, Look { italic: true, ..Default::default() })], level: false, coded: None },
             // Not whole, no such field, and words that are not in its paragraph: left as they are.
             Anew { field: 2, range: 0..3, text: "x".into(), ..Default::default() },
             Anew { field: 9, range: 0..3, text: "x".into(), ..Default::default() },
             Anew { field: 5, range: 0..30, text: "x".into(), ..Default::default() },
             // A number against the word before it, and words where a raised number stood.
-            Anew { field: 3, range: 5..15, text: "1".into(), looks: vec![(0..1, sup)], level: false },
-            Anew { field: 4, range: 19..20, text: " (B, 2021)".into(), looks: vec![], level: true },
+            Anew { field: 3, range: 5..15, text: "1".into(), looks: vec![(0..1, sup)], level: false, coded: None },
+            Anew { field: 4, range: 19..20, text: " (B, 2021)".into(), looks: vec![], level: true, coded: None },
         ];
         let done = asides_anew(&source, &anew, &Options::default()).unwrap();
         let body = body_of(&done);
