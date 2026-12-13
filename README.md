@@ -165,6 +165,16 @@ So is what you wrote down while reading: each library's Notes lists the papers' 
 
 Writing need not wait for a tidy library either: the pen beside the star lists every manuscript, and New manuscript starts one right away, with no library chosen. Have the assistant look things up as you write, then bind the manuscript to a library you already have (the manuscript, its conversations and the papers gathered go into it, and every paper of that library can be cited), or make a new library of what was gathered; an article that cites nothing can stay in no library.
 
+### Why not one big library that holds every paper, as in Zotero?
+
+You can make a single library, put everything in it and tell the papers apart by tags; one library can hold several manuscripts too. It is just not the use Wisp Study is designed around.
+
+It is organised as one library, one topic: the topic description, the inclusion criteria, the saved queries and the custom fields all belong to a library, and the assistant goes by them when it drafts queries, screens and answers. With several directions mixed in one library, the topic cannot be specific and the criteria cannot be settled: a paper one project should include, another may need to exclude, and a paper has only one inclusion decision in a library.
+
+The saved searches people rely on in a big library (papers already in it, gathered by a set of conditions) are not here, and there are no plans for them at present. The sorting is done as papers come in: each library looks for new papers in the databases with its own queries, on a schedule if you like, and what they bring is screened before it joins the list. When a question spans several libraries, give it to the assistant on the home page.
+
+This is a trade-off, not a verdict on big libraries. Time is limited, and it goes into doing this one way well. If one big library is how you work, Zotero suits you better, and the two can be used together: keep your everyday papers in Zotero and, once a project takes shape, import the collections it needs into Wisp Study as a library.
+
 ### Will a large library burn tokens and give worse answers? How should I set up my libraries?
 
 What one question costs depends on the current list, not on the whole library, and it has a ceiling. When you ask the library, the scope is the papers shown in the list (as set by the view, tags, search and filters): the ones most relevant to the question are given as full records (title, abstract, notes), those that do not fit are given as titles only, and of the full texts only the few dozen pages most relevant to the question are sent. So the cost does not grow without limit as the library grows, though a long list does cost more than a short one. When the material is not enough, the assistant goes on to search the full texts and read pages itself.
