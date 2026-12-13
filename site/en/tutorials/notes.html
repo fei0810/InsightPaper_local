@@ -6,7 +6,7 @@
 <link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/notes.html">
 <link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/notes.html">
 <title>What you left while reading, in one place: Notes · Wisp Study tutorials</title>
-<meta name="description" content="Notes in a library's sidebar lists that library's notes, highlights, underlines and sticky notes in one table: see them by kind, search them, click one to go back to its place in the text, see all the notes of one paper; the notebook on the home page puts every library's together.">
+<meta name="description" content="Notes in a library's sidebar lists that library's notes, highlights, underlines and sticky notes in one table: see them by kind, search them, click one to go back to its place in the text, see all the notes of one paper, tick several and delete them together; the notebook on the home page puts every library's together.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
@@ -40,7 +40,7 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 18 · Organize</p>
     <h1>What you left while reading, in one place: Notes</h1>
-    <p class="lead">After a week of reading, your words are in many places: a sentence on a highlight in one paper, a sticky note in the margin of another, a few lines under “My notes” on the Info tab of a third. Before the lab meeting you want to go over them, and until now that meant remembering which paper each one was in. This tutorial lists them in one table with Notes in the library's sidebar: by kind, searched for a word, and with a click back to the place in the text; then all the notes of one paper; and last, the notes of two libraries together on the home page.</p>
+    <p class="lead">After a week of reading, your words are in many places: a sentence on a highlight in one paper, a sticky note in the margin of another, a few lines under “My notes” on the Info tab of a third. Before the lab meeting you want to go over them, and until now that meant remembering which paper each one was in. This tutorial lists them in one table with Notes in the library's sidebar: by kind, searched for a word, and with a click back to the place in the text; then all the notes of one paper; then the notes of two libraries together on the home page; and last, the few no longer needed, ticked and deleted together.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>Six papers in the single-cell library carry 16 notes between them: highlights, underlines, sticky notes and “My notes”; the root hair library has 2 more. Go over them before the lab meeting and find the sentences about the circadian clock.</dd></div>
       <div><dt>Needs</dt><dd>A library you have read and marked. No model is used.</dd></div>
@@ -57,7 +57,8 @@
         <li><a href="#s3">From a note back to the text</a></li>
         <li><a href="#s4">From a paper to its notes</a></li>
         <li><a href="#s5">The notes of all libraries</a></li>
-        <li><a href="#s6">The table is for reading, not changing</a></li>
+        <li><a href="#s6">Delete several at once</a></li>
+        <li><a href="#s7">Good to know</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -145,12 +146,34 @@
       </section>
 
       <section id="s6">
-        <h2><i>6</i>The table is for reading, not changing</h2>
+        <h2><i>6</i>Delete several at once</h2>
+        <p>Once you have gone over them, some are no longer needed: the question is answered, the sentence will not be quoted. From v0.37.0 on they can be deleted together on a library's Notes page. Move the pointer over a row, and the mark at its left becomes a box; click it to tick the row, and <kbd>Shift</kbd>-click another box to tick everything between. Clicking a row with <kbd>⌘</kbd> held (<kbd>Ctrl</kbd> on Windows) ticks it too instead of opening it. The foot changes to “3 selected”, with “Select all” and “Delete…” at the right.</p>
+        <p>In this example a sticky note, a paper's note and an underline are ticked; click “Delete…”. Before anything goes, you are told what each of them is:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/notes-10-delete.jpg" width="1372" height="870" loading="lazy" alt="Three rows of the Notes table are ticked, each with a green checked box at its left: a sticky note in Chinese, the paper's note that begins OMG browser, and the underline covering over 150,000 cells spanning four major tissue branches. The foot says 3 selected, with Select all and a red Delete… at the right. The dialog in the middle asks whether to delete the 3 selected notes and says that 1 underline and 1 comment will leave the PDF page along with the words written on them, that My notes of 1 paper will be emptied, and that papers and PDF files stay as they are; below are Cancel and Delete. The interface is in Chinese.">
+          <figcaption><b>Figure 10.</b> Before deleting: how many of each kind, and what will become of them.</figcaption>
+        </figure>
+
+        <p>Highlights, underlines and comments leave the PDF page, and the words written on them go too; “My notes” is emptied for that paper. After you click “Delete”, the message at the top has “Undo”: click it, and all three are back where they were.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/notes-11-undo.jpg" width="1372" height="870" loading="lazy" alt="A message at the top of the window says 3 notes were deleted, followed by Undo in green. The switch now reads All 13, Note 2, Comments 1, Highlight 7, Underline 3; the sidebar says 13 beside Notes, and the foot 13 notes from 6 papers. The row under the pointer has an empty box at its left. The interface is in Chinese.">
+          <figcaption><b>Figure 11.</b> Three deleted, 13 left. If it was a mistake, click “Undo”.</figcaption>
+        </figure>
+
+        <aside class="note"><b>Tip</b>The keyboard alone will do: <kbd>Shift</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> adds rows one by one, <kbd>⌘</kbd> + <kbd>A</kbd> ticks all, <kbd>Delete</kbd> deletes, <kbd>Esc</kbd> clears the ticks.</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>Good to know</h2>
         <ul>
-          <li><strong>Change them where they are</strong>: highlights, underlines and sticky notes are changed on the PDF, “My notes” on the Info tab, and the table follows. Nothing is changed or deleted in the table.</li>
+          <li><strong>Change them where they are</strong>: highlights, underlines and sticky notes are changed on the PDF, “My notes” on the Info tab, and the table follows. In the table notes can be deleted, not changed.</li>
+          <li><strong>The home page's table is for reading</strong>: in the table of all libraries nothing can be ticked or deleted. To delete one, first click “Open in its library”.</li>
           <li><strong>Not listed</strong>: boxes without words and screenshot marks have nothing to read, so they are not in the table; neither are papers in the trash. On the home page, conversations not yet made into a library are not in it.</li>
           <li><strong>Searching the full text</strong>: this table finds notes only. To search the full texts, annotations and notes word for word, type in the list's search field and press Return (search the whole library); see “Find the words first” in <a href="ask.html#s9">Ask the whole library</a>.</li>
           <li><strong>On a phone</strong>: on a paired phone, the four tiles below the shelf (All notes, My notes, Highlights, Comments) open this same table; see <a href="mobile.html">Browse papers and ask on your phone</a>.</li>
+          <li><strong>Into Obsidian</strong>: “Obsidian export and sync” at the top right of the table saves these notes as Markdown in a vault; see <a href="obsidian.html">Bring your reading notes into Obsidian</a>.</li>
         </ul>
       </section>
 
@@ -162,7 +185,7 @@
           <li>Click one and its paper opens beside the table, the PDF at that place; a paper's note opens on the Info tab. ↑ ↓ and Return work too.</li>
           <li>“All notes N”, or right-click and “Show this paper's notes”, shows only one paper's.</li>
           <li>The notebook on the home page puts every library's together: a click opens a note at the right, “Open in its library” leaves, and “Notes” comes back.</li>
-          <li>The table is for reading: changes are made on the PDF and the Info tab.</li>
+          <li>Tick several in a library's table to delete them together, with an Undo; changes are made on the PDF and the Info tab.</li>
         </ul>
       </section>
     </article>
@@ -170,7 +193,7 @@
 
   <nav class="pager" aria-label="Previous and next">
     <a class="prev" href="extract.html"><small>Previous · 17</small><strong>Read a batch of papers into one table</strong></a>
-    <a class="next" href="review.html"><small>Next · 19</small><strong>Write a review in stages</strong></a>
+    <a class="next" href="obsidian.html"><small>Next · 19</small><strong>Bring your reading notes into Obsidian</strong></a>
   </nav>
 </main>
 
@@ -185,7 +208,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots come from one real run on December 7, 2026 on macOS with v0.33.0 and the Chinese interface, so the pictures show Chinese; there are no English pictures of this tutorial yet. The two libraries are demo data, 28 papers on plant single-cell transcriptomics and 20 on root hair development, with real papers as PDFs; the highlights, underlines, sticky notes and paper notes were written into the library by a script at the places of their text on the page, stored just as those drawn in the window are. No model was used.</p>
+      <p><b>About this tutorial.</b> The screenshots come from one real run on December 7, 2026 on macOS with v0.33.0 and the Chinese interface, so the pictures show Chinese; there are no English pictures of this tutorial yet. The two libraries are demo data, 28 papers on plant single-cell transcriptomics and 20 on root hair development, with real papers as PDFs; the highlights, underlines, sticky notes and paper notes were written into the library by a script at the places of their text on the page, stored just as those drawn in the window are. Figures 10 and 11 were added on December 12, 2026 with v0.37.0 on the same data, when “Obsidian export and sync” had come to the top right of the table. No model was used.</p>
     </div>
   </div>
 </footer>

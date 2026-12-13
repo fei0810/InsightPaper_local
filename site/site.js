@@ -44,7 +44,7 @@
     shelfOpen: 'All tutorials',
     shelfClose: 'Close tutorial list',
     // Search palette
-    searchPlaceholder: 'Search 29 tutorials, 255 sections, tools and FAQ…',
+    searchPlaceholder: 'Search 34 tutorials, 276 sections, tools and FAQ…',
     searchClear: 'Clear search',
     searchLoading: 'Loading index…',
     searchFailed: 'Search index is only available on the built site.',
@@ -102,8 +102,8 @@
     shelfAll: 'All',
     shelfNoModel: 'No model needed',
     shelfShown: (n, total) => `Showing ${n} of ${total} tutorials`,
-    shelfFullSearch: 'Search inside all 255 sections',
-    shelfEmptyText: q => `No tutorial titles match “${q}”. Try searching inside all 255 tutorial sections instead.`,
+    shelfFullSearch: 'Search inside all 276 sections',
+    shelfEmptyText: q => `No tutorial titles match “${q}”. Try searching inside all 276 tutorial sections instead.`,
     shelfReset: 'Reset filter',
     // BYOK Web Assistant entry
     askFab: 'Ask',
@@ -113,11 +113,11 @@
     askFromSearchTag: 'Web API →',
     // Default phase labels for homepage guides fallback before nav-en.json loads
     phases: [
-      { num: 'I', name: 'Collect', range: [0, 5] },
-      { num: 'II', name: 'Read', range: [5, 14] },
-      { num: 'III', name: 'Organise', range: [14, 16] },
-      { num: 'IV', name: 'Write', range: [16, 23] },
-      { num: 'V', name: 'Follow', range: [23, 27] },
+      { num: 'I', name: 'Collect', range: [0, 6] },
+      { num: 'II', name: 'Read', range: [6, 15] },
+      { num: 'III', name: 'Organise', range: [15, 19] },
+      { num: 'IV', name: 'Write', range: [19, 26] },
+      { num: 'V', name: 'Follow', range: [26, 34] },
     ],
   } : {
     chip: label => '收录：' + label,
@@ -136,7 +136,7 @@
     toLight: '切换到浅色纸面',
     shelfOpen: '全部教程',
     shelfClose: '收起教程目录',
-    searchPlaceholder: '检索 29 篇教程、255 个小节、工具与问答…',
+    searchPlaceholder: '检索 34 篇教程、276 个小节、工具与问答…',
     searchClear: '清空搜索',
     searchLoading: '正在载入索引…',
     searchFailed: '检索索引需在构建后的站点中加载。',
@@ -154,7 +154,7 @@
       ['idea', '理念'],
     ],
     popular: ['Zotero', '影响因子', 'Word 修订', 'MCP', '思维导图', '引文核查', '不需要模型', '快捷键'],
-    allTutorials: '全部 29 篇教程',
+    allTutorials: '全部 34 篇教程',
     railFilter: '筛选教程…',
     railEmpty: '没有匹配的教程',
     focusOn: '专注阅读',
@@ -189,8 +189,8 @@
     shelfAll: '全部',
     shelfNoModel: '无需模型',
     shelfShown: (n, total) => `显示 ${n} / ${total} 篇教程`,
-    shelfFullSearch: '在 255 个小节正文里全文检索',
-    shelfEmptyText: q => `29 篇教程标题和简介里没有找到「${q}」，可以到全部 255 个小节正文里检索。`,
+    shelfFullSearch: '在 276 个小节正文里全文检索',
+    shelfEmptyText: q => `34 篇教程标题和简介里没有找到「${q}」，可以到全部 276 个小节正文里检索。`,
     shelfReset: '显示全部',
     askFab: '助手',
     askFabBusy: '回答中…',
@@ -198,11 +198,11 @@
     askFromSearch: q => `向助手提问：「${q}」`,
     askFromSearchTag: '网页 API →',
     phases: [
-      { num: '一', name: '收集', range: [0, 5] },
-      { num: '二', name: '阅读', range: [5, 14] },
-      { num: '三', name: '整理', range: [14, 16] },
-      { num: '四', name: '写作', range: [16, 23] },
-      { num: '五', name: '跟进', range: [23, 27] },
+      { num: '一', name: '收集', range: [0, 6] },
+      { num: '二', name: '阅读', range: [6, 15] },
+      { num: '三', name: '整理', range: [15, 19] },
+      { num: '四', name: '写作', range: [19, 26] },
+      { num: '五', name: '跟进', range: [26, 34] },
     ],
   };
 
@@ -1477,7 +1477,7 @@
       if (box.top < 80 || box.bottom > innerHeight - 40) mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }));
 
-    // 4. Homepage 29 tutorials (.guides) — calm 5-phase tabbed showcase
+    // 4. Homepage 34 tutorials (.guides) — calm 5-phase tabbed showcase
     const guides = $('.guides');
     if (guides) {
       const guideLinks = $$('a', guides);

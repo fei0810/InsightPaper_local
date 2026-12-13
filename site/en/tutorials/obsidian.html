@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/obsidian.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/obsidian.html">
+<title>Bring your reading notes into Obsidian · Wisp Study tutorials</title>
+<meta name="description" content="Save a paper's notes, highlights and comments as Markdown in an Obsidian vault, with page links back to the PDF; then export the whole library with an index, keep My notes in step on both sides, merge what both sides changed, and let the assistant search the folder you allow.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#faq">FAQ</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/obsidian.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Organize</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 19 · Organize</p>
+    <h1>Bring your reading notes into Obsidian</h1>
+    <p class="lead">You read papers in Wisp Study and write the outline and the meeting notes of your project in Obsidian, and between the two there is usually copying and pasting: a few days later nobody can say which paper, or which page, a pasted sentence came from. This tutorial saves a paper's notes, highlights and comments as a Markdown file in an Obsidian vault, each excerpt with a link back to its page of the PDF. It starts with one paper, goes on to the whole library, then keeps “My notes” in step on both sides, and last lets the assistant look through the project notes you wrote in the vault.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>A paper on leaf angle in maize is up for the lab meeting: 4 places marked in its PDF, and a few lines of notes. The outline and the meeting notes of the project are in a vault called “<span lang="zh-CN">研究笔记</span>” (research notes).</dd></div>
+      <div><dt>Needs</dt><dd>The desktop app, v0.37.0 or later; a library you have read and marked; an Obsidian vault on this computer. Only step 7 uses a model.</dd></div>
+      <div><dt>Time</dt><dd>About 15 minutes.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Save the first paper</a></li>
+        <li><a href="#s2">What is in the file</a></li>
+        <li><a href="#s3">From an excerpt back to the PDF</a></li>
+        <li><a href="#s4">Write your own words in their own section</a></li>
+        <li><a href="#s5">Export the whole library</a></li>
+        <li><a href="#s6">Keep “My notes” in step on both sides</a></li>
+        <li><a href="#s7">Let the assistant search the project notes</a></li>
+        <li><a href="#s8">Good to know</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Save the first paper</h2>
+        <p>Open the paper, click “Save / Export” beside “My notes” on its Info tab, and choose “Obsidian” under “Destination”. Click “Choose vault…” and pick the vault's folder: the vault itself, the folder you open in Obsidian, and it has to exist already. “Note folder” is a folder inside the vault, <code>Literature</code> by default; if it is not there, saving makes it.</p>
+        <p>Click “Preview Markdown” first to see what would be written. A preview only shows it and writes no file.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/obsidian-01-preview.jpg" width="1372" height="870" loading="lazy" alt="The Save note dialog. Of the three destinations, Notion, Obsidian and Local file, Obsidian is selected; the note title is the paper's title; the local vault is /Volumes/Demo/研究笔记 with Choose vault… at its right; the note folder is Literature. Below are the folded Templates, sync and search permissions, and Preview Markdown with the properties wisp_library, wisp_id, title, authors, year and journal. At the bottom right, Close and Save to Obsidian. The interface is in Chinese.">
+          <figcaption><b>Figure 1.</b> Choose the vault and the folder, preview, then save.</figcaption>
+        </figure>
+
+        <p>Click “Save to Obsidian”. A line in the dialog gives the result: 1 file written. The vault now has <code>Literature/Wang2026.md</code>, named by the paper's citation key. The vault and the folder are remembered, so you will not be asked again. A notebook icon has also appeared beside “My notes”: it opens this file in Obsidian, as “Open in Obsidian” in the dialog does.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/obsidian-02-saved.jpg" width="1372" height="870" loading="lazy" alt="The same dialog with a line in green: 1 file written, 0 unchanged, 0 notes imported, 0 conflicts or errors skipped; below it, Open in Obsidian. Behind it, on the paper's Info tab, a notebook icon has appeared between All notes 5 and Save / Export. The interface is in Chinese.">
+          <figcaption><b>Figure 2.</b> Saved: 1 file written.</figcaption>
+        </figure>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>What is in the file</h2>
+        <p>It is an ordinary Markdown file. Properties come first: title, authors, year, journal, DOI, PMID, citation key, tags and reading status, which you can query in Obsidian. The body has the abstract, your notes, the excerpts and comments, and the topics, and ends with an empty section for your own thoughts. The headings and labels in the file are in Chinese, whichever language the window is in. This is the file of this example, with the authors, the abstract and the ids in the links shortened to an ellipsis:</p>
+
+        <figure class="code">
+          <figcaption>Literature/Wang2026.md</figcaption>
+<pre><code>---
+wisp_library: "L-1794919865367-65179074"
+wisp_id: "P-1794919877580-6bab5d82"
+title: "A single-nucleus atlas of ligular region uncovers …"
+authors: ["Wang, Qibin","Yang, Hengjia","Shi, Qingbiao", …]
+year: 2026
+journal: "Nature communications"
+doi: "10.1038/s41467-026-77393-4"
+pmid: "42869900"
+citekey: "Wang2026"
+tags: ["玉米","精读"]
+status: "未读"
+---
+
+&lt;!-- wisp:begin --&gt;
+# A single-nucleus atlas of ligular region uncovers …
+
+[在 Wisp Study 中打开](wisp-study://open?library=…&amp;paper=…)
+
+## 摘要
+
+The ligular region is a critical determinant of leaf angle …
+
+## 我的笔记
+
+&lt;!-- wisp:notes --&gt;
+组会要讲的一篇。
+
+- BR 抑制近轴分裂区的分裂，促进近轴下表皮细胞伸长
+- LG1 与 BZR1 一起推动伸长，叶夹角变大
+- 问题：自交系之间叶夹角的差异，是不是都来自下表皮的木质化？
+&lt;!-- wisp:/notes --&gt;
+
+## 原文摘录与批注
+
+&gt; [p.1 · 高亮](wisp-study://open?library=…&amp;paper=…&amp;page=1&amp;file=…)
+&gt;
+&gt; brassinosteroid (BR) inhibits cell division in the adaxial
+&gt; division zone while promoting elongation in adaxial
+&gt; hypodermal cells
+&gt;
+&gt; BR 的两种作用落在两类细胞上：近轴分裂区里抑制分裂，近轴下表皮里促进伸长。
+
+^wisp-0124acda1b34c0ed255e
+
+…
+
+## 主题
+
+[[Topics/玉米|玉米]] · [[Topics/精读|精读]]
+&lt;!-- wisp:end --&gt;
+
+&lt;!-- wisp:questions --&gt;
+
+## 我的思考</code></pre>
+        </figure>
+
+        <ul>
+          <li><strong>The generated part</strong> is between <code>&lt;!-- wisp:begin --&gt;</code> and <code>&lt;!-- wisp:end --&gt;</code>, and saving or syncing later changes only that. These comments mark the places, so do not delete them.</li>
+          <li><strong>Each excerpt</strong> gives the page and the kind, then the text marked, then what you wrote on it. The <code>^wisp-…</code> at its end is the excerpt's block id, and it stays the same however often the file is updated.</li>
+          <li><strong>Tags</strong> become links into <code>Topics</code>; Obsidian makes the topic note when you open one.</li>
+        </ul>
+        <p>The PDF is not copied into the vault: the file holds only text and links.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>From an excerpt back to the PDF</h2>
+        <p>In Obsidian, click the page number in front of an excerpt. Wisp Study opens this paper in this library, with the PDF at that page; an excerpt from a supplementary file opens that file. In this example the third one, the highlight on p.2, was opened: page 2 comes up, and the sentence in green in the left column is the one.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/obsidian-03-page.jpg" width="1372" height="870" loading="lazy" alt="The Wisp Study window: the list of papers at the left, and at the right the PDF tab of A single-nucleus atlas of ligular region…, page 2 of 17, with a green frame around the page and a message that the citation gives only a page, which is framed; Annotations (4) at the top right. In the left column, Brassinosteroid (BR) promotes LA expansion by promoting ligular cell elongation in rice and other crops is on green. The interface is in Chinese.">
+          <figcaption><b>Figure 3.</b> The highlight on p.2: the PDF stops at page 2, with the marked sentence in the left column.</figcaption>
+        </figure>
+
+        <p>In an outline you can embed one of the excerpts by its block id. The outline of this example, <code>课题/叶夹角/提纲.md</code> (project / leaf angle / outline), has the sentence on BR embedded under its second point:</p>
+
+        <figure class="code">
+          <figcaption>课题/叶夹角/提纲.md</figcaption>
+<pre><code># 叶夹角：综述提纲
+
+1. 叶枕区（ligular region）决定叶夹角
+2. 油菜素内酯（BR）分别作用在哪些细胞上
+
+   ![[Literature/Wang2026#^wisp-0124acda1b34c0ed255e]]
+
+3. LG1 与 BZR1 怎样一起推动细胞伸长
+4. 自交系之间的差异从哪里来
+
+待查：水稻里有没有同样分到细胞类型的数据？</code></pre>
+        </figure>
+
+        <p>Every quoted sentence in the outline then leads to the paper's note, and the paper's note to the page of the PDF.</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Write your own words in their own section</h2>
+        <p>The last section of the file, “<span lang="zh-CN">我的思考</span>” (my thoughts), is yours: links, headings, to-dos, whatever you like, and later updates do not touch it. Anything else you add outside the generated part is kept as well, and so are properties of your own. In this example one line was written there, a plan for the lab meeting:</p>
+
+        <figure class="code">
+          <figcaption>The end of Literature/Wang2026.md</figcaption>
+<pre><code>## 我的思考
+
+组会上先讲 BR 的两种作用，再放图 2b。叶夹角的自交系差异留作讨论。</code></pre>
+        </figure>
+
+        <aside class="note warn"><b>Note</b>Do not edit the generated part in Obsidian. If you do, this file stops being updated and you are asked to check it, so that your words are not overwritten: move what you want to keep into your own section, put the generated text back, and sync again. Only “My notes” can be written on both sides; see step 6.</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Export the whole library</h2>
+        <p>Once one paper looks right, put the whole library in. Open “Notes” in the sidebar, click “Obsidian export and sync” at the top right, then “Export all papers”. Papers you have written nothing on get a file too, with title, abstract and properties.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/obsidian-04-library.jpg" width="1372" height="870" loading="lazy" alt="The Obsidian export and sync dialog over the Notes page: the local vault /Volumes/Demo/研究笔记, the note folder Literature, the buttons Sync linked notes and Export all papers with 29 papers beside them, and a line in green: 29 files written, 1 unchanged, 0 notes imported, 0 conflicts or errors skipped; below it, Open in Obsidian. The interface is in Chinese.">
+          <figcaption><b>Figure 4.</b> Export all papers: 29 new files, and the paper saved in step 1 unchanged.</figcaption>
+        </figure>
+
+        <p>The 29 new files are 28 papers and an index, <code>_Wisp Index.md</code>; with Wang2026, saved before, that makes 29 papers. The sidebar says 28 beside “All papers”: the one more was excluded in screening, and it is exported too. The index lists the papers by topic (tag), by year and by reading status, every line a link:</p>
+
+        <figure class="code">
+          <figcaption>Literature/_Wisp Index.md (part of it)</figcaption>
+<pre><code># 植物单细胞转录组
+
+## 主题
+
+### 玉米
+
+- [[Literature/Bian2025|Single-cell RNA sequencing reveals cellular diversity …]]
+- [[Literature/Tao2022|Single-Cell Transcriptome and Network Analyses …]]
+- [[Literature/Wang2026|A single-nucleus atlas of ligular region uncovers …]]
+
+## 年份
+
+### 2022
+
+- [[Literature/Bawa2022|Single-Cell RNA Sequencing for Plant Research: …]]</code></pre>
+        </figure>
+
+        <p>When you have read more or changed a status, come back here and click “Sync linked notes”, and the files already saved catch up. In this example Wang2026 went from unread to read closely, and a sync wrote 2 files: the paper's property now says <code>status: "已精读"</code>, and the index lists it under that status; the line written in step 4 is still where it was. Papers added to the library later do not enter the vault by themselves: save them one at a time, or export all papers again.</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Keep “My notes” in step on both sides</h2>
+        <p>So far everything goes from Wisp Study to the vault. If you also edit “My notes” in Obsidian, the changes can come back: open “Templates, sync and search permissions”, tick “Sync My notes in both directions”, and click “Save settings”. It is off unless you turn it on.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/obsidian-05-twoway.jpg" width="1372" height="870" loading="lazy" alt="Templates, sync and search permissions, opened: the body template and Restore default templates; Update linked notes every minute while the library is open, not ticked; Sync My notes in both directions, ticked, with a line below saying that changes in Obsidian's notes section are written back and that when both sides have changed, both are kept; an empty AI search folder; Disconnect vault and revoke access. Save settings is at the bottom right. The interface is in Chinese.">
+          <figcaption><b>Figure 5.</b> Tick “Sync My notes in both directions”, then “Save settings”.</figcaption>
+        </figure>
+
+        <p>In this example a line answering the question in the notes was added on the vault's side, between <code>&lt;!-- wisp:notes --&gt;</code> and <code>&lt;!-- wisp:/notes --&gt;</code>. Back in Wisp Study, “Sync linked notes” imports 1 note: this paper goes to the top of the Notes table, and its Info tab has the line too.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/obsidian-06-back.jpg" width="1372" height="870" loading="lazy" alt="The Obsidian export and sync dialog with a line in green: 0 files written, 30 unchanged, 1 note imported, 0 conflicts or errors skipped. Behind it, the first row of the Notes table is now the note of the maize paper, dated a moment ago. The interface is in Chinese.">
+          <figcaption><b>Figure 6.</b> The line added in Obsidian is back in the library: 1 note imported.</figcaption>
+        </figure>
+
+        <h3>When both sides have changed</h3>
+        <p>If the same paper's “My notes” has been edited on both sides since the last sync, it does not choose for you: neither side is changed, and the two are shown one after the other. This was tried on purpose with Chau2025 in this example, with one sentence added in Wisp Study and another in the vault.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/obsidian-07-conflict.jpg" width="1372" height="870" loading="lazy" alt="A message on red in the dialog: My notes of Chau2025 is in conflict and was not overwritten; merge by hand so that both sides are the same. Below it the Wisp Study version and the Obsidian version, then a line in green: 0 files written, 29 unchanged, 0 notes imported, 1 conflict or error skipped. The interface is in Chinese.">
+          <figcaption><b>Figure 7.</b> Changed on both sides: both are kept, and the other 29 files go on as usual.</figcaption>
+        </figure>
+
+        <p>Put the two sentences together as it says, make the text the same on both sides, and sync again. The conflict is gone: in this example the result was 0 skipped.</p>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>Let the assistant search the project notes</h2>
+        <p>The outline and the meeting notes are written in Obsidian, where the assistant normally cannot see them. To let it look, put a folder that exists in the vault into “AI search folder”, in the same place, and click “Save settings”. Here it is <code>课题</code> (projects): the assistant can read that folder and those inside it, and nothing else in the vault.</p>
+        <aside class="note warn"><b>Note</b>The search runs on this computer, but the passages it finds and the files' relative paths go to your model provider with the question. Name only the folder you need, and keep private records out of it. Empty the field and save to take the permission back; what has been sent cannot be called back.</aside>
+        <p>Once saved, ask in “Assistant”:</p>
+        <blockquote><cite>Ask</cite><p>Look at my notes on the leaf angle project in Obsidian: what is still undecided? Which paper in the library can help?</p></blockquote>
+
+        <figure class="shot">
+          <img src="../../img/t/obsidian-08-ask.jpg" width="1372" height="870" loading="lazy" alt="The Assistant page. Under the question is a folded line: a tool fetched, Search Obsidian notes ×3. The answer names the two files it read, the outline and the meeting notes, and lists four things undecided: whether rice has data at the level of cell types, when to sample Mo17, whether the ectopic auricle and ligule after BR come from more division or a change of cell identity, and whether to sequence single nuclei. It then says that [P27], the single-nucleus atlas of the maize ligular region, is the closest paper in the library, and that the library has no single-cell data on the ligular region of rice. The interface is in Chinese.">
+          <figcaption><b>Figure 8.</b> The assistant reads the two project notes first, then looks in the library for papers that help.</figcaption>
+        </figure>
+
+        <p>It found the two files and picked out four things undecided, of which the sampling time of Mo17 and whether to sequence single nuclei are written only in the meeting notes. It went on to say that Wang2026 ([P27] in the answer) fits best, that the library has nothing on the ligular region of rice, and asked whether to search for it. This is the model's reading, and it needs yours: it says the paper answers the advisor's question “directly”, but it relies on the abstract, and whether it is more division or another identity is for you to find in the full text.</p>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>Good to know</h2>
+        <ul>
+          <li><strong>Automatic updates</strong>: tick “Update linked notes every minute while the library is open”, and you no longer need to click sync. It works only while this library is open, is off by default, and is a separate switch from syncing in both directions.</li>
+          <li><strong>Do not move or rename the files in Obsidian</strong>: when a saved file has been moved, renamed or deleted, no second one is written; put it back and sync again. A file of the same name that it did not write is not overwritten either.</li>
+          <li><strong>Several libraries, one vault</strong>: give each its own “Note folder”, so that files with the same name do not meet. The settings are kept per library.</li>
+          <li><strong>File names and layout</strong> can be changed: “Filename template” is the citation key by default, “Properties in order” adds, removes and reorders properties, and “Body template” reorders the sections, as long as one <code>{{notes}}</code> stays. “Restore default templates” takes it all back. Files already saved are not renamed.</li>
+          <li><strong>Conversations</strong> are not part of exporting all papers. To save one, click “Save / Export” on the “Assistant” page and tick the questions you want.</li>
+          <li><strong>Stopping</strong>: click “Disconnect vault and revoke access”. Automatic updates and the assistant's search stop, and the files in the vault stay. Deleting a paper in Wisp Study does not delete its file in the vault either.</li>
+        </ul>
+        <aside class="note"><b>Tip</b>Saving, syncing and previewing use no model and no network. There is also an optional Obsidian plugin that adds three commands to the editor: open the page at the cursor, copy an excerpt's embed, and open the sync dialog. Every step here works without it; see the references for how to install it.</aside>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>“Save / Export” beside “My notes”, with “Obsidian” chosen, saves a paper's notes, highlights and comments as one Markdown file in the vault.</li>
+          <li>The page number of each excerpt opens that page of the PDF; its block id embeds it in an outline.</li>
+          <li>Write your own words in the last section, which updates do not touch.</li>
+          <li>“Obsidian export and sync” on the Notes page exports the whole library with an index; after that, “Sync linked notes” keeps up.</li>
+          <li>Syncing in both directions covers only “My notes”, and you turn it on yourself; when both sides have changed, both are kept for you to merge.</li>
+          <li>The assistant can search only the folder you put in “AI search folder”, and the passages it finds go to the model.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="notes.html"><small>Previous · 18</small><strong>What you left while reading, in one place</strong></a>
+    <a class="next" href="review.html"><small>Next · 20</small><strong>Write a review in stages</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="notes.html">What you left while reading, in one place: Notes</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/OBSIDIAN.md">Reading notes in Obsidian: every option explained (Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/plugins/obsidian/README.md">The optional Obsidian plugin</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots come from one real run on December 12, 2026 on macOS with v0.37.0 and the Chinese interface, so the pictures show Chinese; there are no English pictures of this tutorial yet. The prompt is a translation of the one sent. The library is demo data with real papers as PDFs, and the marks and notes were written for the demo. Obsidian was not installed on this computer: the vault is a folder made the way a vault is, the steps that write in Obsidian were done by a script that changed the Markdown file directly, and Figure 3 was made by opening that link in Wisp Study directly. What the files contain is copied from the files written, with an ellipsis where something is left out. The model in Figure 8 is deepseek-v4-pro.</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../../site.js" defer></script>
+</body>
+</html>
