@@ -1,6 +1,7 @@
 package com.wisp.study.android.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,33 +22,39 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DesktopAccessDisabled
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -165,47 +172,70 @@ fun Empty(icon: ImageVector?, title: String, description: String?, actions: @Com
 
 /**
  * True for a screen whose back closes a pane of a large screen (the first of what a list opened, a PDF beside its
- * conversation) rather than going back to another screen in its place: its bar shows a cross, not an arrow.
+ * conversation) rather than going back to another screen in its place: its bar shows no arrow, only its sign
+ * ([PaneSign]); the system's back still closes it.
  */
 val LocalCloses = compositionLocalOf { false }
 
 /**
- * What the bar of a pane right of the list does besides its screen's own: the button that puts the list away and
- * brings it back (the leftmost of those panes), and, for a PDF or figure beside what opened it, the drag that changes
- * the two over, with a grip to say so and the same as an action for a screen reader.
+ * A column's sign: the window in its [columns], the one meant ([at], from the left) filled. In the column's own bar it
+ * puts the column away; put away ([hidden]), it stands in the bar next to it and brings it back.
  */
-class PaneBar(val listHidden: Boolean, val toggleList: (() -> Unit)?, val drag: Modifier, val swap: (() -> Unit)?)
+class PaneSign(val columns: Int, val at: Int, val hidden: Boolean, @StringRes val label: Int, val tag: String, val toggle: () -> Unit)
+
+/**
+ * What the bar of a pane of a large screen does besides its screen's own: the signs before the title and after the
+ * actions, and, for a PDF or figure beside what opened it, the drag that changes the two over, with a grip to say so
+ * and the same as an action for a screen reader.
+ */
+class PaneBar(val before: List<PaneSign>, val after: List<PaneSign>, val drag: Modifier, val swap: (() -> Unit)?)
+
+@Composable
+private fun SignButton(sign: PaneSign) {
+    val label = stringResource(sign.label)
+    val ink = LocalContentColor.current
+    IconButton(onClick = sign.toggle, modifier = Modifier.testTag(sign.tag).semantics { contentDescription = label }) {
+        Canvas(Modifier.size(width = 22.dp, height = 16.dp)) {
+            val line = 1.6.dp.toPx()
+            val cell = (size.width - line) / sign.columns
+            drawRoundRect(ink, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(2.5.dp.toPx()), style = Stroke(line))
+            for (i in 1 until sign.columns) drawLine(ink, Offset(line / 2 + cell * i, line), Offset(line / 2 + cell * i, size.height - line), 1.dp.toPx())
+            drawRect(ink, Offset(line / 2 + cell * sign.at, line / 2), Size(cell, size.height - line))
+        }
+    }
+}
 
 val LocalPaneBar = compositionLocalOf<PaneBar?> { null }
 
 /**
- * The bar on top of a screen: back on the left (one step, or a cross where it closes a pane: [LocalCloses]), the title, the screen's few actions as icons. It grows
- * with its text (at the largest type a title and its subtitle do not fit Material's fixed bar); a subtitle keeps to
- * one line, the title to two.
+ * The bar on top of a screen: back on the left (one step; none where it would close a pane: [LocalCloses]), on a large
+ * screen the panes' signs ([PaneBar]), the title, the screen's few actions as icons. It grows with its text (at the
+ * largest type a title and its subtitle do not fit Material's fixed bar); a subtitle keeps to one line, the title to
+ * [lines]. In a pane, no wider than a phone and with a sign more, the buttons stand closer.
  */
 @Composable
-fun Bar(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
+fun Bar(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, lines: Int = 2, actions: @Composable () -> Unit = {}) {
     val pane = LocalPaneBar.current
+    val arrow = onBack.takeIf { !LocalCloses.current }
+    val buttons = arrow != null || pane?.before?.isNotEmpty() == true
     val swapLabel = stringResource(R.string.swap_panes)
     val reorder = pane?.swap?.let { swap -> Modifier.semantics { customActions = listOf(CustomAccessibilityAction(swapLabel) { swap(); true }) } } ?: Modifier
     Column(Modifier.background(wisp.ground).then(pane?.drag ?: Modifier).then(reorder)) {
         Box {
             if (pane?.swap != null) Box(Modifier.align(Alignment.TopCenter).padding(top = 3.dp).size(width = 28.dp, height = 3.dp).background(wisp.muted.copy(alpha = 0.45f), RoundedCornerShape(2.dp)))
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack == null) 16.dp else 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
-                    if (LocalCloses.current) Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.close))
-                    else Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides if (pane != null) 40.dp else 48.dp) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (buttons) 4.dp else 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (arrow != null) IconButton(onClick = arrow, modifier = Modifier.testTag("back")) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.back))
                 }
-                pane?.toggleList?.let { toggle ->
-                    IconButton(onClick = toggle, modifier = Modifier.testTag("toggle-list")) {
-                        Icon(Icons.Outlined.ViewSidebar, contentDescription = stringResource(if (pane.listHidden) R.string.show_list else R.string.hide_list))
-                    }
-                }
-                Column(Modifier.weight(1f).padding(start = if (onBack == null) 0.dp else 4.dp, end = 4.dp).semantics(mergeDescendants = true) { heading() }) {
-                    Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                pane?.before?.forEach { SignButton(it) }
+                Column(Modifier.weight(1f).padding(start = if (buttons) 4.dp else 0.dp, end = 4.dp).semantics(mergeDescendants = true) { heading() }) {
+                    Text(title, maxLines = lines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                     if (!subtitle.isNullOrEmpty()) Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = wisp.muted)
                 }
                 actions()
+                pane?.after?.forEach { SignButton(it) }
+            }
             }
         }
         HorizontalDivider(color = wisp.line, thickness = 0.5.dp)

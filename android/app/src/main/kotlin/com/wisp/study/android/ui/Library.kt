@@ -155,7 +155,7 @@ fun LibraryScreen(s: Screen, route: Route.Library) {
                         Text(stringResource(R.string.papers_shown, total, papers.size), style = MaterialTheme.typography.bodySmall, color = wisp.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
                     items(papers, key = { it.at("id").text }) { paper ->
-                        PaperRow(paper, hold = { held.value = paper }) { s.open(Route.Paper(route.id, paper.at("id").text, paper.at("title").text)) }
+                        PaperRow(paper, hold = { held.value = paper }) { s.open(Route.Paper(route.id, paper.at("id").text, paper.at("title").text), pdf = paper.hasPdf) }
                         HorizontalDivider(Modifier.padding(start = 16.dp), color = wisp.line, thickness = 0.5.dp)
                     }
                 }
@@ -202,6 +202,9 @@ fun SearchField(value: String, onChange: (String) -> Unit, hint: String, modifie
         if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.clear), tint = wisp.muted) }
     }
 }
+
+/** Whether a paper of `list_papers` has its PDF on the computer, with a text in it or not. */
+val JsonElement.hasPdf: Boolean get() = at("fulltext").text.let { it == "stored" || it == "textless" }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

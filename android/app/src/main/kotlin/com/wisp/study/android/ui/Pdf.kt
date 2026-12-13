@@ -24,10 +24,16 @@ import android.view.View
 import android.view.textclassifier.TextClassification
 import android.view.textclassifier.TextClassificationManager
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -75,6 +81,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -96,6 +103,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -191,9 +199,9 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        val title = if (count.value > 0) stringResource(R.string.page_of, current.value, count.value) else "PDF"
-        Bar(title, subtitle = target.title.ifEmpty { null }, onBack = s.back) {
+    BoxWithConstraints(Modifier.fillMaxSize()) { val wide = maxWidth >= 480.dp; Column(Modifier.fillMaxSize()) {
+        // A phone's width leaves the title two letters beside the tools: it is said where there is room for it.
+        Bar(if (wide) target.title.ifEmpty { "PDF" } else "PDF", onBack = s.back, lines = 1) {
             if (fetch.value is Fetch.Ready) {
                 if (reader.outline.isNotEmpty()) IconButton(onClick = { reader.outlineShown = true }, modifier = Modifier.testTag("pdf-outline")) {
                     Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, contentDescription = stringResource(R.string.pdf_outline))
@@ -224,7 +232,7 @@ fun PdfScreen(s: Screen, target: PdfTarget) {
             is Fetch.Ready -> PdfPages(s, state.file, file.value, target, reader, asking, current, count)
             is Fetch.Failed -> Failed(state.error) { retry.value++ }
         }
-    }
+    } }
 }
 
 /** A match of a search: its page (from 0) and where on it, in the page's points. */
@@ -629,6 +637,9 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
         }
     }
 
+    // The page's number: in the page, for a moment, when its foot is touched.
+    var numbered by remember { mutableIntStateOf(0) }
+    LaunchedEffect(numbered) { if (numbered > 0) { delay(2500); numbered = 0 } }
     var zoom by remember { mutableFloatStateOf(1f) }
     var shift by remember { mutableStateOf(Offset.Zero) }
     val inset = with(LocalDensity.current) { 8.dp.toPx() }
@@ -636,8 +647,16 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
     /** How far a finger reaches beside a citation's number, in dp. */
     val fingerDp = 14f
     Column(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(reader.tint.ground()).testTag("pdf")) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(reader.tint.ground()).testTag("pdf").pointerInput(Unit) {
+            // Seen before the pages take it, and left to them: a tap on a citation there is still the citation's.
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
+                if (down.position.y > size.height * 0.85f && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) numbered++
+            }
+        }) {
             val width = constraints.maxWidth
+            KeepPlace(s.keep("width") { Held(0) }, width, list)
             /** Pixels of the screen to a point of page [index]. */
             fun scale(index: Int) = (width - 2 * inset) / document.sizes[index].width
             // The match shown stands a quarter of the way down the view.
@@ -739,15 +758,38 @@ private fun PdfPages(s: Screen, file: File, fileId: String, target: PdfTarget, r
                 }
             }
             Said(asking)
-            when (quote) {
-                Quote.NotFound -> Toast(stringResource(R.string.quote_not_found), Modifier.align(Alignment.BottomCenter))
-                Quote.CannotLook -> QuoteNote(target, Modifier.align(Alignment.BottomCenter))
-                else -> {}
+            Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+                AnimatedVisibility(numbered > 0 && count.value > 0, enter = fadeIn(), exit = fadeOut()) {
+                    Text(
+                        stringResource(R.string.page_of, current.value, count.value), style = MaterialTheme.typography.labelLarge, color = Color.White,
+                        // Dark on any tint of the page: the sheet's white has no edge on paper.
+                        modifier = Modifier.padding(16.dp).background(Color(0xCC2B2B2B), RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 7.dp).testTag("pdf-page"),
+                    )
+                }
+                when (quote) {
+                    Quote.NotFound -> Toast(stringResource(R.string.quote_not_found), Modifier)
+                    Quote.CannotLook -> QuoteNote(target, Modifier)
+                    else -> {}
+                }
             }
         }
         if (reader.searching) PdfSearchBar(reader)
     }
 
+}
+
+/**
+ * The line being read kept at the top when the pages grow or shrink with their pane (a column put away or brought back,
+ * the phone folded): the place in the page is kept in its share of the page, not in pixels. [was] is the width before.
+ */
+@Composable
+private fun KeepPlace(was: Held<Int>, width: Int, list: LazyListState) {
+    SideEffect {
+        val before = was.value
+        if (before == width) return@SideEffect
+        was.value = width
+        if (before > 0) list.requestScrollToItem(list.firstVisibleItemIndex, (list.firstVisibleItemScrollOffset.toFloat() * width / before).toInt())
+    }
 }
 
 /** What a long press on a page does: the word under the finger, then the text up to where it goes, then done. */
@@ -804,7 +846,8 @@ private fun PageImage(
 private fun ColumnPages(document: Document, layout: PdfLayout, reader: PdfReader, following: Follow, width: Int, shown: (Int) -> Unit) {
     val columns = remember { LazyListState(following.index, following.offset) }
     LaunchedEffect(following) { columns.scrollToItem(following.index, following.offset) }
-    // The page of the piece at the top is the page read: the bar says it and it is kept for next time.
+    KeepPlace(remember { Held(width) }, width, columns)
+    // The page of the piece at the top is the page read: its number is this one's and it is kept for next time.
     LaunchedEffect(columns.firstVisibleItemIndex) {
         val page = layout.reading.getOrNull(columns.firstVisibleItemIndex)?.page ?: return@LaunchedEffect
         reader.piece = columns.firstVisibleItemIndex

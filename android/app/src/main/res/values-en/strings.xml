@@ -27,6 +27,9 @@
     <string name="nothing_open">Choose a paper on the left and it opens here.</string>
     <string name="hide_list">Hide list</string>
     <string name="show_list">Show list</string>
+    <string name="hide_pane">Hide this column</string>
+    <string name="show_left_pane">Show the column on the left</string>
+    <string name="show_right_pane">Show the column on the right</string>
     <string name="swap_panes">Swap sides</string>
     <string name="presence_here">Online</string>
     <string name="presence_connecting">Connecting</string>
