@@ -144,6 +144,7 @@ struct ShellView: View {
             .onAppear { router.panes = panes }
             .onChange(of: panes) { _, now in router.panes = now }
             .onChange(of: fold, initial: true) { _, now in router.fold = now }
+            .onChange(of: Panes.room(panes, width: geometry.size.width, fold: fold), initial: true) { _, now in router.room = now }
         }
         .background { HingeReader { router.hinge = $0 } }
     }
@@ -185,7 +186,7 @@ struct ShellView: View {
             }
         } else {
             let hinge: CGFloat? = if case .columns(let at) = fold { at - frame.minX } else { nil }
-            let widths = Panes.widths(of: size.width, hinge: hinge)
+            let widths = Panes.widths(of: size.width, hinge: hinge, three: shown.count == 3)
             HStack(spacing: 0) {
                 // The list stays in the window while it is put away, drawn at no width: it comes back as it was
                 // left, scrolled where it was.

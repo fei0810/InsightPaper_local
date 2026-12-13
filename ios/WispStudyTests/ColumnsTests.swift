@@ -140,6 +140,85 @@ final class ColumnsTests: XCTestCase {
         XCTAssertEqual(router.shown(in: .wide), [.list, .opened], "on its side there is no fold across it")
     }
 
+    /// One glass wide enough has room for three columns: the list, a paper and its PDF all stand, each until it is
+    /// put away, and what is opened changes what they show, not how they stand.
+    func testThreeColumnsOnAWideGlass() {
+        XCTAssertEqual(Panes.room(.wide, width: 1210, fold: .none), 3, "an 11-inch iPad on its side")
+        XCTAssertEqual(Panes.room(.wide, width: 1032, fold: .none), 2, "a 13-inch upright")
+        XCTAssertEqual(Panes.room(.wide, width: 866, fold: .columns(at: 475.5)), 2, "two halves, however wide")
+        let three = Panes.widths(of: 1210, hinge: nil, three: true)
+        XCTAssertEqual(three.list, 400)
+        XCTAssertEqual(three.sight, 810 * 0.55, accuracy: 0.01)
+
+        let router = Router()
+        router.panes = .wide
+        router.room = 3
+        let first = Route.paper(library: "L-1", paper: "P-1", title: "一")
+        let second = Route.paper(library: "L-1", paper: "P-2", title: "二")
+        let bare = Route.paper(library: "L-1", paper: "P-3", title: "三")
+        let page = Route.pdf(PDFTarget(library: "L-1", paper: "P-1", file: "R-1", title: "一"))
+        router.path = [library]
+        router.push(first, fromList: true, pdf: true)
+        XCTAssertEqual(router.path, [library, first], "no PDF was being read: the paper alone")
+        // 读 PDF in the paper: the stack's own link.
+        router.setRest([page])
+        XCTAssertEqual(router.shown(in: .wide), [.list, .opened, .sight], "a paper beside its own PDF, the list still there")
+        XCTAssertEqual(router.rest(in: .wide), [])
+
+        // Another paper with a PDF: three columns still, its own PDF with it.
+        router.push(second, fromList: true, pdf: true)
+        XCTAssertEqual(router.path, [library, second, .pdf(PDFTarget(library: "L-1", paper: "P-2", file: "", title: "二"))])
+        // The PDF put away stays away while papers are opened in turn.
+        router.toggle(.sight, in: .wide)
+        router.push(first, fromList: true, pdf: true)
+        XCTAssertEqual(router.shown(in: .wide), [.list, .opened])
+        router.toggle(.sight, in: .wide)
+        XCTAssertEqual(router.shown(in: .wide), [.list, .opened, .sight])
+        // A paper without one has the room alone, and the next with one is in three again.
+        router.push(bare, fromList: true)
+        XCTAssertEqual(router.path, [library, bare])
+        router.push(second, fromList: true, pdf: true)
+        XCTAssertEqual(router.shown(in: .wide), [.list, .opened, .sight])
+
+        // What the paper opens goes over the paper; the PDF stays beside. Back, and it is beside the paper again.
+        let ask = Route.assistant(library: "L-1", paper: "P-2", conversation: nil, title: "二")
+        router.push(ask, fromList: false)
+        XCTAssertEqual(router.path.suffix(3).map(\.sight), [false, false, true])
+        XCTAssertEqual(router.rest(in: .wide), [ask])
+        router.setRest([])
+        XCTAssertEqual(router.path.count, 3)
+        XCTAssertEqual(router.shown(in: .wide), [.list, .opened, .sight])
+        // Another PDF opened there takes the PDF's place.
+        let other = Route.pdf(PDFTarget(library: "L-1", paper: "P-2", file: "R-9"))
+        router.setRest([other])
+        XCTAssertEqual(router.path, [library, second, other])
+
+        // The row of the paper whose PDF is open, a conversation between them: the paper beside its PDF again.
+        router.push(ask, fromList: false)
+        router.push(second, fromList: true, pdf: true)
+        XCTAssertEqual(router.path, [library, second, other])
+
+        // All three there, the list's sign puts the list away and nothing else.
+        router.toggle(.list, in: .wide)
+        XCTAssertEqual(router.shown(in: .wide), [.opened, .sight])
+        router.toggle(.list, in: .wide)
+        XCTAssertEqual(router.shown(in: .wide), [.list, .opened, .sight])
+    }
+
+    /// With room for two a paper's PDF goes over the paper, as before: only a conversation has its PDF beside it.
+    func testTwoColumnsKeepAPaperUnderItsPDF() {
+        let router = Router()
+        router.panes = .wide
+        let paper = Route.paper(library: "L-1", paper: "P-1", title: "一")
+        router.path = [library]
+        router.push(paper, fromList: true, pdf: true)
+        router.setRest([pdf])
+        XCTAssertEqual(router.shown(in: .wide), [.list, .opened])
+        XCTAssertEqual(router.rest(in: .wide), [pdf], "the PDF over the paper, its back to the paper")
+        router.push(.paper(library: "L-1", paper: "P-2", title: "二"), fromList: true, pdf: true)
+        XCTAssertEqual(router.path.count, 2, "another paper comes alone")
+    }
+
     private final class Held: Stacked {
         var leaves = 0
         func left() { leaves += 1 }
