@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/obsidian.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/obsidian.html">
+<title>把阅读笔记接进 Obsidian · Wisp Study 教程</title>
+<meta name="description" content="把一篇文献的笔记、高亮和批注存成 Obsidian 仓库里的 Markdown，点页码回到 PDF 那一页；再导出整个文献库和索引，让「我的笔记」两边同步，遇到两边都改过时怎么合并，最后让助手查你授权的那个目录。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+<script>try{var t=localStorage.getItem('wisp-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#faq">问答</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/obsidian.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>整理</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 19　·　整理</p>
+    <h1>把阅读笔记接进 Obsidian</h1>
+    <p class="lead">文献在 Wisp Study 里读，课题的提纲和组会记录在 Obsidian 里写，中间那一步常常是复制粘贴：粘过去的句子过几天就说不清出自哪篇、哪一页。本篇把文献的笔记、高亮和批注存成 Obsidian 仓库里的 Markdown 文件，每条摘录都带着回到 PDF 那一页的链接；先存一篇，再导出整个文献库，然后让「我的笔记」两边同步，最后让助手查一查你写在仓库里的课题笔记。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>组会要讲玉米叶夹角的一篇文献，PDF 上已经标过 4 处，写了几行笔记；课题的提纲和组会记录在一个叫「研究笔记」的仓库里。</dd></div>
+      <div><dt>需要</dt><dd>v0.37.0 或更新的桌面版，一个读过、标过的文献库，一个本机的 Obsidian 仓库。只有第 7 步用模型。</dd></div>
+      <div><dt>用时</dt><dd>约 15 分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">存第一篇</a></li>
+        <li><a href="#s2">文件里有什么</a></li>
+        <li><a href="#s3">从摘录回到 PDF</a></li>
+        <li><a href="#s4">自己的话写在「我的思考」</a></li>
+        <li><a href="#s5">导出整个文献库</a></li>
+        <li><a href="#s6">让「我的笔记」两边同步</a></li>
+        <li><a href="#s7">让助手查课题笔记</a></li>
+        <li><a href="#s8">要知道的几件事</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>存第一篇</h2>
+        <p>打开要存的那篇文献，在「信息」页「我的笔记」旁点「保存 / 导出」，「保存位置」选「Obsidian」。点「选择仓库…」，选仓库所在的文件夹：要选仓库本身，也就是在 Obsidian 里打开的那个文件夹，它得已经存在。「笔记目录」是仓库里的一个子目录，默认是 <code>Literature</code>，没有的话保存时会建。</p>
+        <p>先点「预览 Markdown」看看要写出去的内容。预览只给你看，不写任何文件。</p>
+
+        <figure class="shot">
+          <img src="../img/t/obsidian-01-preview.jpg" width="1372" height="870" loading="lazy" alt="「保存笔记」对话框：保存位置有 Notion、Obsidian、本地文件三个，选中 Obsidian；笔记标题是文献的题目；本机仓库是 /Volumes/Demo/研究笔记，右边「选择仓库…」；笔记目录 Literature，下面写着「按文献更新。请在「我的思考」下写作，自动生成区内的手动改动会暂停更新。」；再下面是收起的「模板、同步与检索权限」和「预览 Markdown」，预览里是 wisp_library、wisp_id、title、authors、year、journal 等属性。右下角「关闭」「保存到 Obsidian」。">
+          <figcaption><b>图 1</b>　选好仓库和目录，先预览，再保存。</figcaption>
+        </figure>
+
+        <p>点「保存到 Obsidian」。对话框里出现一行结果：写入 1 个文件。仓库里多了 <code>Literature/Wang2026.md</code>，文件名是这篇的引用键。仓库和目录从此记住，下次不用再选；「我的笔记」旁也多出一个笔记本图标，点它在 Obsidian 里打开这个文件，和对话框里的「在 Obsidian 中打开」一样。</p>
+
+        <figure class="shot">
+          <img src="../img/t/obsidian-02-saved.jpg" width="1372" height="870" loading="lazy" alt="同一个对话框，绿色的一行写着「写入 1 个文件，未变更 0 个，回写 0 条笔记，跳过 0 个冲突或错误。」，下面是「在 Obsidian 中打开」。背后文献的「信息」页上，「全部笔记 5」和「保存 / 导出」之间多了一个笔记本图标。">
+          <figcaption><b>图 2</b>　存好了：写入 1 个文件。</figcaption>
+        </figure>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>文件里有什么</h2>
+        <p>这是一个普通的 Markdown 文件。开头是属性：题目、作者、年份、期刊、DOI、PMID、引用键、标签、阅读状态，在 Obsidian 里可以按它们查询。正文依次是摘要、「我的笔记」、「原文摘录与批注」和主题，最后留着一个空的「我的思考」。下面是本例的文件，作者、摘要和链接里的编号用省略号略去了一部分：</p>
+
+        <figure class="code">
+          <figcaption>Literature/Wang2026.md</figcaption>
+<pre><code>---
+wisp_library: "L-1794919865367-65179074"
+wisp_id: "P-1794919877580-6bab5d82"
+title: "A single-nucleus atlas of ligular region uncovers …"
+authors: ["Wang, Qibin","Yang, Hengjia","Shi, Qingbiao", …]
+year: 2026
+journal: "Nature communications"
+doi: "10.1038/s41467-026-77393-4"
+pmid: "42869900"
+citekey: "Wang2026"
+tags: ["玉米","精读"]
+status: "未读"
+---
+
+&lt;!-- wisp:begin --&gt;
+# A single-nucleus atlas of ligular region uncovers …
+
+[在 Wisp Study 中打开](wisp-study://open?library=…&amp;paper=…)
+
+## 摘要
+
+The ligular region is a critical determinant of leaf angle …
+
+## 我的笔记
+
+&lt;!-- wisp:notes --&gt;
+组会要讲的一篇。
+
+- BR 抑制近轴分裂区的分裂，促进近轴下表皮细胞伸长
+- LG1 与 BZR1 一起推动伸长，叶夹角变大
+- 问题：自交系之间叶夹角的差异，是不是都来自下表皮的木质化？
+&lt;!-- wisp:/notes --&gt;
+
+## 原文摘录与批注
+
+&gt; [p.1 · 高亮](wisp-study://open?library=…&amp;paper=…&amp;page=1&amp;file=…)
+&gt;
+&gt; brassinosteroid (BR) inhibits cell division in the adaxial
+&gt; division zone while promoting elongation in adaxial
+&gt; hypodermal cells
+&gt;
+&gt; BR 的两种作用落在两类细胞上：近轴分裂区里抑制分裂，近轴下表皮里促进伸长。
+
+^wisp-0124acda1b34c0ed255e
+
+…
+
+## 主题
+
+[[Topics/玉米|玉米]] · [[Topics/精读|精读]]
+&lt;!-- wisp:end --&gt;
+
+&lt;!-- wisp:questions --&gt;
+
+## 我的思考</code></pre>
+        </figure>
+
+        <ul>
+          <li><strong>自动生成的部分</strong>在 <code>&lt;!-- wisp:begin --&gt;</code> 和 <code>&lt;!-- wisp:end --&gt;</code> 之间，以后保存和同步都只更新它。这些注释是定位用的，别删。</li>
+          <li><strong>每条摘录</strong>先是页码和种类，再是标出的原文，再是你写在上面的话；末尾的 <code>^wisp-…</code> 是这条摘录的块标识，更新多少次都不变。</li>
+          <li><strong>标签</strong>变成指向 <code>Topics</code> 的双链，点开时由 Obsidian 按需新建那篇主题笔记。</li>
+        </ul>
+        <p>PDF 不会复制进仓库，文件里只有文字和链接。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>从摘录回到 PDF</h2>
+        <p>在 Obsidian 里点一条摘录前面的页码，Wisp Study 打开这个文献库里的这一篇，PDF 停在那一页。标在补充材料上的，打开的就是那份补充材料。本例点第三条「p.2 · 高亮」：第 2 页打开，左栏那句绿色的就是它。</p>
+
+        <figure class="shot">
+          <img src="../img/t/obsidian-03-page.jpg" width="1372" height="870" loading="lazy" alt="Wisp Study 窗口：左边是文献列表，右边打开 A single-nucleus atlas of ligular region… 的「PDF」标签，第 2 / 17 页，页面围着绿色边框，上面写着「此引用仅提供页码，已标出引用页。」，右上角「标注 (4)」；左栏里 Brassinosteroid (BR) promotes LA expansion by promoting ligular cell elongation in rice and other crops 一句是绿色底。">
+          <figcaption><b>图 3</b>　点「p.2 · 高亮」：PDF 停在第 2 页，标过的那句在左栏。</figcaption>
+        </figure>
+
+        <p>写提纲时可以把某一条摘录嵌进去，用的是它的块标识。本例的 <code>课题/叶夹角/提纲.md</code> 里，第 2 点下面就嵌着那句 BR 的原文：</p>
+
+        <figure class="code">
+          <figcaption>课题/叶夹角/提纲.md</figcaption>
+<pre><code># 叶夹角：综述提纲
+
+1. 叶枕区（ligular region）决定叶夹角
+2. 油菜素内酯（BR）分别作用在哪些细胞上
+
+   ![[Literature/Wang2026#^wisp-0124acda1b34c0ed255e]]
+
+3. LG1 与 BZR1 怎样一起推动细胞伸长
+4. 自交系之间的差异从哪里来
+
+待查：水稻里有没有同样分到细胞类型的数据？</code></pre>
+        </figure>
+
+        <p>这样提纲里的每句原文都连着文献笔记，文献笔记又连着 PDF 的那一页。</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>自己的话写在「我的思考」</h2>
+        <p>文件最后的「我的思考」归你：双链、小标题、待办，写什么都行，以后的更新不碰它。自动生成区以外你加的别的内容，还有你自己加的属性，也一样留着。本例在这里写了一句：</p>
+
+        <figure class="code">
+          <figcaption>Literature/Wang2026.md 的末尾</figcaption>
+<pre><code>## 我的思考
+
+组会上先讲 BR 的两种作用，再放图 2b。叶夹角的自交系差异留作讨论。</code></pre>
+        </figure>
+
+        <aside class="note warn"><b>注意</b>自动生成区里的字不要在 Obsidian 里改。改了，这个文件会停止更新并提示你核对，免得盖掉你写的：把要留的话移到「我的思考」，把那一段还原，再同步。只有「我的笔记」那一块可以两边都写，见第 6 步。</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>导出整个文献库</h2>
+        <p>一篇存得满意了，再把整个文献库放进去。打开侧栏的「笔记」，点右上角的「Obsidian 导出与同步」，再点「导出整个文献库」。没写过笔记的文献也各有一个文件，有题目、摘要和属性。</p>
+
+        <figure class="shot">
+          <img src="../img/t/obsidian-04-library.jpg" width="1372" height="870" loading="lazy" alt="「笔记」页上打开的「Obsidian 导出与同步」对话框：本机仓库 /Volumes/Demo/研究笔记，笔记目录 Literature；两个按钮「同步已关联笔记」「导出整个文献库」，旁边写着共 29 篇；下面绿色一行「写入 29 个文件，未变更 1 个，回写 0 条笔记，跳过 0 个冲突或错误。」，再下面是「在 Obsidian 中打开」。">
+          <figcaption><b>图 4</b>　导出整个文献库：新写 29 个文件，第 1 步存过的那篇没有变化。</figcaption>
+        </figure>
+
+        <p>29 个新文件里有 28 篇文献和一个索引 <code>_Wisp Index.md</code>；加上先前存过的 Wang2026，一共 29 篇。侧栏「全部文献」写的是 28，多的那篇是筛选时排除的，它也会导出。索引把文献按主题（标签）、年份和阅读状态各列一遍，每一行都是双链：</p>
+
+        <figure class="code">
+          <figcaption>Literature/_Wisp Index.md（节选）</figcaption>
+<pre><code># 植物单细胞转录组
+
+## 主题
+
+### 玉米
+
+- [[Literature/Bian2025|Single-cell RNA sequencing reveals cellular diversity …]]
+- [[Literature/Tao2022|Single-Cell Transcriptome and Network Analyses …]]
+- [[Literature/Wang2026|A single-nucleus atlas of ligular region uncovers …]]
+
+## 年份
+
+### 2022
+
+- [[Literature/Bawa2022|Single-Cell RNA Sequencing for Plant Research: …]]</code></pre>
+        </figure>
+
+        <p>以后读到新的、改了状态，回到这里点「同步已关联笔记」，存过的文件就跟上。本例把 Wang2026 的「未读」改成「已精读」再同步，写入 2 个文件：这篇的属性改成了 <code>status: "已精读"</code>，索引里它挪到了「已精读」下面；第 4 步写在「我的思考」里的那句还在原处。后来加进文献库的文献不会自己进仓库，单独存一次，或者再导出一次整个文献库。</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>让「我的笔记」两边同步</h2>
+        <p>到这里，更新都是从 Wisp Study 到仓库。如果你也在 Obsidian 里改「我的笔记」，可以让它回来：展开「模板、同步与检索权限」，勾上「双向同步「我的笔记」」，点「保存设置」。它默认是关的。</p>
+
+        <figure class="shot">
+          <img src="../img/t/obsidian-05-twoway.jpg" width="1372" height="870" loading="lazy" alt="展开的「模板、同步与检索权限」：正文模板的输入框、「恢复默认模板」；没有勾的「打开文献库期间，每分钟更新已关联的笔记」，勾上的「双向同步「我的笔记」」，下面写着「开启后，Obsidian 的笔记区修改会写回文献库。两端都改过时保留双方并提示核对。」；空着的「AI 检索目录」，「断开仓库并撤销授权」。右下角「保存设置」。">
+          <figcaption><b>图 5</b>　勾上「双向同步「我的笔记」」，再点「保存设置」。</figcaption>
+        </figure>
+
+        <p>本例在 Obsidian 那一边的 <code>&lt;!-- wisp:notes --&gt;</code> 和 <code>&lt;!-- wisp:/notes --&gt;</code> 之间加了一行「回答：不全是。摘要里说还有近轴细胞伸长的差异，木质化在它之后。」，回来点「同步已关联笔记」：回写 1 条笔记，「笔记」表里这篇排到了最上面，「信息」页里也有了这一行。</p>
+
+        <figure class="shot">
+          <img src="../img/t/obsidian-06-back.jpg" width="1372" height="870" loading="lazy" alt="「Obsidian 导出与同步」对话框里绿色一行「写入 0 个文件，未变更 30 个，回写 1 条笔记，跳过 0 个冲突或错误。」。背后的「笔记」表第一条变成「组会要讲的一篇。- BR 抑制近轴分裂区的分裂……」，时间是刚才。">
+          <figcaption><b>图 6</b>　在 Obsidian 里加的一行回到了文献库：回写 1 条笔记。</figcaption>
+        </figure>
+
+        <h3>两边都改过</h3>
+        <p>同一篇的「我的笔记」，上次同步以后两边都动过，它不替你选，两边都不改，把两份并排列出来。本例在 Chau2025 上故意试了一次：Wisp Study 里加了「先看它的网页能不能上传自己的标记基因」，仓库里加了「先拿甘薯根尖的数据试一遍」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/obsidian-07-conflict.jpg" width="1372" height="870" loading="lazy" alt="对话框里一块红底的提示：「Chau2025 · 「我的笔记」有冲突，未覆盖。请手动合并后让两端内容一致，或仅在 Obsidian 有改动时开启双向同步。」，下面分别列出 Wisp Study 的一份和 Obsidian 的一份；再下面绿色一行「写入 0 个文件，未变更 29 个，回写 0 条笔记，跳过 1 个冲突或错误。」。">
+          <figcaption><b>图 7</b>　两边都改过：两份都留着，其余 29 个文件照常。</figcaption>
+        </figure>
+
+        <p>照着提示把两句合成一份，在两边都写成一样的，再同步一次，冲突就没有了：本例的结果是跳过 0 个。</p>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>让助手查课题笔记</h2>
+        <p>提纲、组会记录这些写在 Obsidian 里，助手平时看不到。要让它查，在同一处的「AI 检索目录」里填仓库里一个已有的子目录，点「保存设置」。本例填的是 <code>课题</code>，它只能看这个目录和下面的子目录，仓库的其余部分看不到。</p>
+        <aside class="note warn"><b>注意</b>检索在本机做，但查到的片段和文件的相对路径会随问题发给你配置的模型服务。只填这次用得上的目录，私人的记录别放在里面。清空这一格再保存，授权就收回；已经发出去的收不回来。</aside>
+        <p>保存后，在「助手」里直接问：</p>
+        <blockquote><cite>提问</cite><p>看看我 Obsidian 里叶夹角这个课题的笔记：还有哪些事没定下来？库里哪篇文献能帮上忙？</p></blockquote>
+
+        <figure class="shot">
+          <img src="../img/t/obsidian-08-ask.jpg" width="1372" height="870" loading="lazy" alt="「助手」页。问题下面折叠着一行「取用工具 · 检索 Obsidian 笔记 ×3」。回答先说翻了 课题/叶夹角/提纲.md 和 课题/叶夹角/组会记录.md 两篇，列出四件没定的事：水稻里有没有同样分到细胞类型的数据、Mo17 的取样时间、BR 处理后叶耳和叶舌异位出现是分裂多了还是细胞身份变了、要不要测单细胞核；然后说库里最直接的是 [P27]，玉米叶枕区单核图谱，并说库里没有水稻叶枕区的单细胞数据。">
+          <figcaption><b>图 8</b>　助手先查了两篇课题笔记，再回到文献库里找能用的文献。</figcaption>
+        </figure>
+
+        <p>它查到两个文件，从里面挑出四件没定的事，其中「Mo17 的取样时间」和「要不要测单细胞核」只写在组会记录里；接着指出库里的 Wang2026（回答里的 [P27]）最对得上，水稻叶枕区的数据库里没有，问你要不要去检索。这是模型的整理，还要你自己看：它说那篇「直接回应」老师的问题，依据的是摘要，是分裂多了还是身份变了，要去读正文。</p>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>要知道的几件事</h2>
+        <ul>
+          <li><strong>自动更新</strong>：勾上「打开文献库期间，每分钟更新已关联的笔记」，就不用每次点同步。只在这个文献库开着时更新，默认关，和双向同步是两个开关。</li>
+          <li><strong>别在 Obsidian 里移动或改名</strong>：存过的文件挪走、改名或删掉以后，它不会另写一份，放回原处再同步。仓库里有一个同名、但不是它写的文件，它也不覆盖。</li>
+          <li><strong>几个文献库用一个仓库</strong>：各用各的「笔记目录」，免得同名的文件撞在一起。设置是按文献库记的。</li>
+          <li><strong>文件名和正文的样子</strong>可以改：「文件名模板」默认是引用键，「属性与顺序」里增删、重排属性，「正文模板」里重排各段，但要留着一个 <code>{{notes}}</code>。改了不满意，点「恢复默认模板」。已经存过的文件不会改名。</li>
+          <li><strong>问答</strong>不随整个文献库导出。要存某次对话，在「助手」里点「保存 / 导出」，自己勾选哪几问。</li>
+          <li><strong>不用了</strong>：点「断开仓库并撤销授权」。自动更新和助手的检索一起停下，仓库里已有的文件都留着。在 Wisp Study 里删掉文献，也不会删仓库里的文件。</li>
+        </ul>
+        <aside class="note"><b>提示</b>保存、同步和预览都不用模型，也不联网。另有一个可选的 Obsidian 插件，在编辑器里多三个命令：打开光标处的那一页、复制这条摘录的嵌入写法、打开同步窗口。不装它，本篇的每一步都能做，装法见参考。</aside>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>「我的笔记」旁的「保存 / 导出」选「Obsidian」，把一篇的笔记、高亮和批注存成仓库里的一个 Markdown 文件。</li>
+          <li>每条摘录的页码点开就是 PDF 的那一页；块标识可以把它嵌进提纲。</li>
+          <li>自己的话写在「我的思考」，更新不碰它。</li>
+          <li>「笔记」页的「Obsidian 导出与同步」导出整个文献库和索引，以后点「同步已关联笔记」跟上。</li>
+          <li>双向同步只管「我的笔记」，要自己打开；两边都改过时两份都留着，由你合并。</li>
+          <li>助手只能查你在「AI 检索目录」里填的那个目录，查到的片段会发给模型。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="notes.html"><small>上一篇 · 18</small><strong>读时留下的话收在一处</strong></a>
+    <a class="next" href="review.html"><small>下一篇 · 20</small><strong>分阶段写一篇综述</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="notes.html">读时留下的话收在一处：笔记</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/OBSIDIAN.md">在 Obsidian 里整理阅读笔记：每个选项的说明</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/plugins/obsidian/README.md">可选的 Obsidian 插件</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图来自 2026 年 12 月 12 日在 macOS 上用 v0.37.0 的一次实际操作。文献库是示例数据，PDF 是真实的论文，标注和笔记是为示例写的。这台电脑上没有装 Obsidian：「研究笔记」是一个照仓库的样子建的文件夹，文中在 Obsidian 里写字的几步，是用脚本直接改那个 Markdown 文件做的；图 3 是在 Wisp Study 里直接打开那条链接得到的。文件的内容从写出来的文件里原样抄录，略去的地方写成省略号。图 8 的模型是 deepseek-v4-pro。</p>
+    </div>
+  </div>
+</footer>
+
+<script src="../site.js" defer></script>
+</body>
+</html>
