@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use wisp_core::model::*;
 use wisp_core::fulltext;
+use wisp_core::glance;
 use wisp_core::store::Store;
 
 /// Full texts read again at the same time (`extract_missing`), at most one per core.
@@ -109,6 +110,30 @@ impl Workspace {
                 })
                 .ok();
             }
+        })
+        .detach();
+    }
+
+    /// 在访达中显示: the file where it lies, chosen in the system's file manager. Of a PDF handed over from outside and
+    /// read in a conversation of its own that is the person's own file, not the copy (`glance::original`); only a copy
+    /// shown keeps the conversation.
+    pub(crate) fn reveal_file(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(lib) = &self.lib else { return };
+        let Some(file) = lib.files.iter().find(|f| f.id == id) else { return };
+        let (info, copy) = (lib.info.clone(), lib.store.file_path(file));
+        let work = cx.background_executor().spawn(async move {
+            let original = glance::original(&info, &copy);
+            let there = original.is_some() || copy.exists();
+            (info.id, original.is_some(), original.unwrap_or(copy), there)
+        });
+        cx.spawn(async move |this, cx| {
+            let (library, own, path, there) = work.await;
+            this.update(cx, |this, cx| {
+                if !there { return this.fail(t("找不到这份文件"), cx) }
+                if !own { this.in_library(&library, cx, |this, _| this.keep_glance()); }
+                cx.reveal_path(&path);
+            })
+            .ok();
         })
         .detach();
     }

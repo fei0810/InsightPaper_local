@@ -1252,6 +1252,7 @@ impl Workspace {
                             "turn" => reader.turn(arg.parse().unwrap_or(0), window, cx),
                             "close" => reader.close(arg.parse().unwrap_or(0), window, cx),
                             "main" => reader.show_in_main(window, cx),
+                            "reveal" => reader.reveal(window, cx),
                             "shelve" => reader.shelve(window, cx),
                             "into" => match reader.shelf_named(&arg) {
                                 Some(to) => reader.shelve_into(Some(to), window, cx),

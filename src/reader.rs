@@ -215,6 +215,13 @@ impl Reader {
         self.ask(window, cx, move |workspace, window, cx| if tabbed { workspace.tab_to_main(&library, &paper, false, window, cx) } else { workspace.show_in_library(&paper, window, cx) });
     }
 
+    /// 在访达中显示: the file read, by the library's window, which keeps it.
+    pub(crate) fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(leaf) = self.leaves.get(self.on) else { return };
+        let (library, file) = (leaf.library.clone(), leaf.view.read(cx).resource_id().to_string());
+        self.ask(window, cx, move |workspace, _, cx| { workspace.in_library(&library, cx, |this, cx| this.reveal_file(&file, cx)); });
+    }
+
     /// 收进文献库: its menu under the button, the libraries as the library's window orders them.
     pub(crate) fn shelve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shelves.take().is_some() { return cx.notify() }
@@ -440,6 +447,8 @@ impl Render for Reader {
                     .child(ui::ghost_button("reader-zoom-page", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("scan", 16., if zoom == Zoom::FitPage { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("适应整页"))).on_click(on(ZoomTo::Set(Zoom::FitPage))))
                     .child(ui::ghost_button("reader-turn", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("rotate-cw-square", 16., if turned { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(if turned { t("本页已旋转：再点继续顺时针旋转，转满一圈复原") } else { t("顺时针旋转本页") })).on_click(pdf(|view, _, cx| view.turn_page(None, cx))))
             })
+            // Where the file lies, a PDF that cannot be read among them.
+            .child(ui::ghost_button("reader-reveal", None, None).h(text_px(24.)).min_w(px(24.)).occlude().child(ui::icon("folder-open", 16., Theme::text_secondary())).tooltip(ui::tip(ui::reveal_label())).on_click(cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| this.reveal(window, cx))))
             // In no library yet: taken into one from here, and read on in this tab.
             .when(self.tabbed && loose, |d| {
                 d.child(ui::ghost_button("reader-shelve", Some("book-plus"), None).h(text_px(24.)).min_w(px(24.)).relative().occlude().tooltip(ui::tip(t("收进文献库：标注和读到的位置都带着，在这里接着读"))).on_click(cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| this.shelve(window, cx)))

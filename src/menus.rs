@@ -332,7 +332,10 @@ impl Workspace {
             }
             part(items, breaks);
             items.push(plain(t("在新窗口中阅读"), Cmd::PaperWindow(paper.clone())));
-            if !self.settings.pdf_tools_floating { items.push(plain(t("用系统应用打开"), Cmd::OpenFile(view.resource_id().to_string()))) }
+            if !self.settings.pdf_tools_floating {
+                items.push(plain(t("用系统应用打开"), Cmd::OpenFile(view.resource_id().to_string())));
+                items.push(plain(crate::ui::reveal_label(), Cmd::RevealFile(view.resource_id().to_string())));
+            }
             if view.has_exported_marks() { items.push(plain(t("导出带标注的 PDF…"), Cmd::ExportMarkedPdf(view.resource_id().to_string()))) }
             items.push(ticked(t("工具悬浮在页面右侧"), self.settings.pdf_tools_floating, Cmd::FloatPdfTools(!self.settings.pdf_tools_floating)));
         }
