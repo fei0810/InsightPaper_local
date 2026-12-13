@@ -1838,10 +1838,10 @@ pub const SLASH: [Slash; 12] = [
     },
     Slash {
         name: crate::citecheck::NAME,
-        about: "核查一句话引用的文献有没有说过它",
-        hint: "带引用的句子，和它出自哪篇文献",
+        about: "逐条核查这篇论文的引用是否合理",
+        hint: "不写就核查全部引用；也可以写一句带引用的话，或一篇文献",
         template: "核查下面这处引用是否合理：它引用的文献有没有说过这件事，能不能支持这句话。\n\n{}\n\n做法：\n1. 先看每条引用在这句话里各自要支持哪一点：编号紧跟着的是哪半句，它就该支持哪半句；几篇一起引时，各自支持其中一份就够，不要求每一篇都支持整句。只看这一句分不清时，用 read_fulltext 读它所在的那一页。上面列出了编号和文献的，只核查列出的这几条；没有写明对应哪篇文献时，才用 list_references 查。\n2. 逐篇核对。上面给出全文的直接读，只给出一部分或没有给出的用 search_fulltext 和 read_fulltext 读。找它自己的结果、图注和结论里与那一点最相关的原文，不是有相同的词就算。\n3. 不在文献库里的和参考文献表里没有认出的，直接说明没有核对，不要凭印象判断。\n\n按这个顺序写：\n- 开头用一两句话给出总的判断：这处引用合理、部分合理还是不合理，关键在哪里。\n- 然后每篇一段，标题写编号、文献和结论。结论只用这几种：支持、部分支持、转引（原文是在转述别人的结果，不是它自己的发现）、没有找到依据、与原文相反、无法判断。下面写：这句话要它支持什么；原文摘录，一到三处，每处写成 [P3 p.5 \"逐字的一句原文\"]；原文和这句话差在哪里，例如研究对象、实验条件、数字、相关还是因果、说得有多肯定，没有出入就说没有。\n- 最后，引用有问题时给出怎么改：句子怎么说才和原文相称，或应该改引哪一篇（转引的，写出原文引的是哪一篇）。没有问题就不写这一段。\n\n要求：摘录必须逐字出自那一页，不翻译、不改写、不把几处拼成一句；界面会拿它和原文逐字比对。「没有找到依据」要在读过全文之后才能说，并说明读了哪些部分。只有摘要的，摘录写成 [P3 \"摘要里的一句原文\"]，说明依据只是摘要；摘要里没有提到时写「无法判断」，不能写「没有找到依据」。",
-        alone: "",
+        alone: crate::citecheck::ALONE,
     },
     Slash {
         name: LINK_CITES,
@@ -1965,6 +1965,8 @@ pub fn read_input(input: &str, custom: &[Command], skills: &[Skill], tools: &[cr
         return Err(format!("没有 /{name} 这个命令。可用：{}", known.map(|(name, about)| if about.is_empty() { format!("/{name}") } else { format!("/{name}（{about}）") }).collect::<Vec<_>>().join("、")));
     };
     if command.template.is_empty() { return Ok(match command.name { COMPACT => Input::Compact, ROUNDTABLE => Input::Roundtable(argument.trim().to_string()), _ => Input::NewChat }) }
+    // One sentence is checked by its template; with none, every citation of a text is.
+    if command.name == crate::citecheck::NAME && let Some(text) = crate::citecheck::whole(argument) { return Ok(Input::Ask(crate::citecheck::WHOLE.replace("{}", text))) }
     let argument = if argument.trim().is_empty() { command.alone } else { argument.trim() };
     if argument.is_empty() { return Err(format!("/{name} 后面写上内容：{}。", command.about)) }
     Ok(Input::Ask(command.template.replace("{}", argument)))

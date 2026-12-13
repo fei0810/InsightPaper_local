@@ -635,18 +635,15 @@ pub fn passages(data: Vec<u8>, entry: &Entry) -> Option<(Vec<Passage>, Cited)> {
     match cited.entries[at].number.filter(|_| !cited.places.is_empty()) {
         Some(number) => for place in cited.places.iter().filter(|place| place.numbers.contains(&number)) {
             let marks = &pages[place.page];
-            let runs = sentence_at(marks, place, &cited.places);
+            let runs = sentence_at(marks, place, &cited.places, &paragraphs_of(marks));
             if let Some(selected) = cited.selected(&[(place.page, marks, runs)]) { keep(&mut out, place.page + 1, selected) }
         },
         None => {
-            let texts: Vec<String> = pages.iter().map(|marks| pdftext::page_text(marks)).collect();
             let family = Work::of(&cited.entries[at]).family;
-            for (page, text) in reflist::body(&texts).pages.iter().enumerate() {
-                for sentence in crate::structure::split_sentences(&text.split("\n\n").map(|part| part.lines().map(str::trim).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n\n")) {
-                    if family.is_empty() || !sentence.contains(&family) { continue }
-                    let all = citeref::named(&sentence, &cited.entries);
-                    if all.contains(&at) { keep(&mut out, page + 1, Selected { text: sentence, cited: all.into_iter().map(|at| (cited.entries[at].number, Some(at))).collect() }) }
-                }
+            for (page, sentence) in body_sentences(&pages) {
+                if family.is_empty() || !sentence.contains(&family) { continue }
+                let all = citeref::named(&sentence, &cited.entries);
+                if all.contains(&at) { keep(&mut out, page, Selected { text: sentence, cited: all.into_iter().map(|at| (cited.entries[at].number, Some(at))).collect() }) }
             }
         }
     }
@@ -654,13 +651,55 @@ pub fn passages(data: Vec<u8>, entry: &Entry) -> Option<(Vec<Passage>, Cited)> {
     Some((out, cited))
 }
 
+/// Every sentence of a file that cites, in the order of the text, and the file's own list: what `/citecheck` of a whole
+/// paper goes through (`tools::cited`). A place whose sentence could not be read off the page is there all the same,
+/// with no text: none is left out in silence. `None` when the file cannot be read.
+pub fn all_passages(data: Vec<u8>) -> Option<(Vec<Passage>, Cited)> {
+    let pages = pdftext::file_marks(data)?;
+    let mut reader = Reader::default();
+    for marks in &pages { reader.page(marks) }
+    let cited = reader.cited();
+    let mut out: Vec<Passage> = vec![];
+    if cited.places.is_empty() {
+        for (page, text) in body_sentences(&pages) {
+            let all = citeref::named(&text, &cited.entries);
+            if !all.is_empty() { out.push(Passage { page, selected: Selected { text, cited: all.into_iter().map(|at| (cited.entries[at].number, Some(at))).collect() } }) }
+        }
+        return Some((out, cited));
+    }
+    let mut paragraphs: BTreeMap<usize, Vec<[f32; 4]>> = BTreeMap::new();
+    for place in &cited.places {
+        let marks = &pages[place.page];
+        let runs = sentence_at(marks, place, &cited.places, paragraphs.entry(place.page).or_insert_with(|| paragraphs_of(marks)));
+        let selected = cited.selected(&[(place.page, marks, runs)]).unwrap_or_default();
+        let cites = |selected: &Selected, number: u32| selected.cited.iter().any(|(had, _)| *had == Some(number));
+        let page = place.page + 1;
+        // The sentence was read without the numbers it was looked for by: they are said by themselves.
+        let selected = if place.numbers.iter().all(|number| cites(&selected, *number)) { selected } else { Selected { text: String::new(), cited: place.numbers.iter().map(|number| (Some(*number), cited.entry(*number))).collect() } };
+        // A sentence that cites in several places is one.
+        if !out.iter().any(|had| had.page == page && had.selected == selected) { out.push(Passage { page, selected }) }
+    }
+    Some((out, cited))
+}
+
+/// The sentences of a file's text without its reference list, each with its page, from 1.
+fn body_sentences(pages: &[Vec<Mark>]) -> Vec<(usize, String)> {
+    let texts: Vec<String> = pages.iter().map(|marks| pdftext::page_text(marks)).collect();
+    let joined = |text: &str| text.split("\n\n").map(|part| part.lines().map(str::trim).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n\n");
+    reflist::body(&texts).pages.iter().enumerate().flat_map(|(page, text)| crate::structure::split_sentences(&joined(text)).into_iter().map(move |sentence| (page + 1, sentence))).collect()
+}
+
+fn paragraphs_of(marks: &[Mark]) -> Vec<[f32; 4]> {
+    pdftext::page_paragraphs(marks).into_iter().map(|paragraph| paragraph.rect).collect()
+}
+
 /// The glyphs of the sentence a citation stands in, as runs of its page. A raised number after the full stop belongs to
 /// the sentence it closes.
-fn sentence_at(marks: &[Mark], place: &Place, places: &[Place]) -> Vec<Range<usize>> {
+fn sentence_at(marks: &[Mark], place: &Place, places: &[Place], paragraphs: &[[f32; 4]]) -> Vec<Range<usize>> {
     let within = |mark: &Mark, b: &[f32; 4], slack: f32| { let [x0, y0, x1, y1] = pdftext::mark_box(mark); let (x, y) = ((x0 + x1) / 2., (y0 + y1) / 2.); x >= b[0] - slack && x <= b[2] + slack && y >= b[1] - slack && y <= b[3] + slack };
     let Some(first) = marks.iter().position(|mark| !mark.text.trim().is_empty() && place.boxes.iter().any(|b| within(mark, b, 0.))) else { return vec![] };
     // The paragraph it stands in, the smallest there is: the rest of the page is another's.
-    let paragraph = pdftext::page_paragraphs(marks).into_iter().map(|paragraph| paragraph.rect).filter(|rect| within(&marks[first], rect, 3.)).min_by(|a, b| ((a[2] - a[0]) * (a[3] - a[1])).total_cmp(&((b[2] - b[0]) * (b[3] - b[1]))));
+    let paragraph = paragraphs.iter().copied().filter(|rect| within(&marks[first], rect, 3.)).min_by(|a, b| ((a[2] - a[0]) * (a[3] - a[1])).total_cmp(&((b[2] - b[0]) * (b[3] - b[1]))));
     let raised: Vec<[f32; 4]> = places.iter().filter(|other| other.page == place.page).flat_map(|other| other.boxes.clone()).collect();
     let mut text = String::new();
     // Where each glyph taken stands in the text.

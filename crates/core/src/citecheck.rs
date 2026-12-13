@@ -4,6 +4,10 @@
 //! is kept in the library. Once the texts are there the assistant is asked (`Check::question`, the command `NAME`), with
 //! the works cited handed over whole (`ai::Scope::Cited`).
 //!
+//! The command with nothing after it, or with no more than a paper, is of every citation of a text: `whole` reads it so,
+//! and `WHOLE` is then what the assistant is asked, with the tools that go through a paper's citations or a manuscript's
+//! (`tools::cited`). Nothing waits there: what the library holds is checked at once, the rest is offered to be taken in.
+//!
 //! What stands here is the record and where each work stands; the looking up is `tools::add_reference`'s, the waiting and
 //! the asking the window's (`cite_check.rs` there).
 
@@ -19,6 +23,38 @@ use serde::{Deserialize, Serialize};
 pub const NAME: &str = "citecheck";
 /// The most works one check takes in: a selection that cites more is of more than a sentence.
 pub const MOST: usize = 20;
+
+/// What the command works on when nothing follows its name.
+pub const ALONE: &str = "这次对话正在读的那篇文献；在写作页的对话里，是正在写的这份稿件。都不是时，先问用户要核查哪一篇";
+
+/// What is asked of the assistant for every citation of a text (`{}`: which text).
+pub const WHOLE: &str = "逐条核查一篇论文里的每一处引用是否合理：被引的文献有没有说过这件事，能不能支持引用它的那句话。要核查的是：{}。
+
+做法：
+1. 取出引用。文献库里的文献用 read_citations，写作页的稿件用 read_manuscript_citations；从头一批一批取，按结果里的 next 接着取，直到没有 next。不要自己从正文里找引用：读到的正文里没有上标的编号，会漏。跨页、跨栏的句子可能只取到半句，看不明白时用 read_fulltext 读那一页；取到的其实不是引用（作者单位的编号、公式的编号）时，照样列出这一处，写「不是引用」。
+2. 逐处核对这一批。先看每条引用在句子里要支持哪一点：编号紧跟着哪半句，就该支持哪半句；几篇一起引时，各自支持其中一份就够。有全文的（fullText）看 candidates 里它自己的原文：已经把这一点说清楚的，直接下结论；没有候选、fair 为 false、只说到一部分，或者句子里有数字、条件、因果、比较而候选没有对上时，再到被引文献里查：用 find_passages（句子和文献不是同一种语言时，在 queries 里给出文献语言的检索词）、search_fulltext 或 read_fulltext。要查几篇时在同一步里一起调用。只有摘要的（abstract），摘要全文已经在 abstracts 里，没有别的可查，照它下结论。
+3. 每核对完一批，先把这一批的结论写出来，再取下一批。一处都不要跳过，也不要合并成「其余都合理」。
+
+每一处这样写，开头都是「第 n 处（第 p 页）」，稿件写节名：
+- 没有问题的写一行：所引的编号或文献、结论、一处原文摘录。
+- 有问题的写一段：这句话要它支持什么；结论；原文摘录；原文和这句话差在哪里（研究对象、实验条件、数字、相关还是因果、说得有多肯定）；怎么改，是改句子还是改引哪一篇（转引的，写出原文引的是哪一篇）。
+结论只用这几种：支持、部分支持、转引（原文是在转述别人的结果，不是它自己的发现）、没有找到依据、与原文相反、无法判断。
+
+4. 能核对的都核对完后，看第一批结果里的 unchecked：不在文献库里的（notInLibrary），直接调用 import_cited_works 把它们收进来并找全文，一次最多 30 条，多的在同一步里分几次调用；界面会先问用户同不同意，不用在对话里再问。收进来以后，用 read_citations 的 numbers 取引用它们的句子，接着核对。用户不同意，就不要再收。稿件引用的文献都在文献库里，没有文字的列出来，请用户添加 PDF。
+5. 最后写总结：一共多少处引用，核对了多少处，没有问题的、有问题的和无法判断的各多少处；有问题的按严重程度列出第几处和一句话的原因；没有核对的按原因列出编号（不在文献库、没有全文也没有摘要、参考文献表里没有认出），手打的引用（typed）有几处也写上。没有核对的只说没有核对，不要凭印象判断。
+
+要求：摘录写成 [P3 p.5 \"逐字的一句原文\"]，必须逐字出自那一页，不翻译、不改写、不把几处拼成一句；界面会拿它和原文逐字比对。「没有找到依据」要在查过全文之后才能说，并说明查了哪些部分。只有摘要的，摘录写成 [P3 \"摘要里的一句原文\"]，说明依据只是摘要；摘要里没有提到，或者只说到这句话的一部分，都写「无法判断」，不算有问题；摘要说的和这句话不一致，才算有问题。一句话引了几篇而有的没有核对时，缺的那一点可能出自没有核对的那几篇，也写「无法判断」。步数快用完时，写清楚核对到第几处，告诉用户回复「继续」就从下一处接着核查。";
+
+/// The text whose every citation is to be checked, when what follows the command names no more than that: nothing, the
+/// words for all of it, or papers alone (`[@Wu2025]`, `P3`). `None` for a sentence, which is checked by itself.
+pub fn whole(argument: &str) -> Option<&str> {
+    let argument = argument.trim();
+    if argument.is_empty() || ["全文", "全部", "整篇", "这篇", "all"].contains(&argument.to_lowercase().as_str()) { return Some(ALONE) }
+    let label = |word: &str| word.strip_prefix(['P', 'p']).is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()));
+    let papers = crate::mention::tokens(argument).iter().all(|token| matches!(token.named, crate::mention::Named::Paper(_)));
+    let rest = crate::mention::without(argument);
+    (papers && rest.split(|c: char| c.is_whitespace() || matches!(c, ',' | '，' | '、')).filter(|word| !word.is_empty()).all(label)).then_some(argument)
+}
 
 pub(crate) const SCHEMA: &str = r#"
 -- 引文核查 under way (`citecheck`): those whose question is not asked yet. `body` is the record as JSON.
@@ -207,6 +243,17 @@ mod tests {
         assert_eq!(crate::ai::reply_language(&asked, &[], false), None);
         let asked = check.question("[@Wu2025]", &[Some("[@Shaw2021]".into()), None, None], true);
         assert!(crate::ai::reply_language(&asked, &[], true).is_some_and(|said| said.contains("English")));
+    }
+
+    #[test]
+    fn with_no_sentence_every_citation_is_checked() {
+        let read = |typed: &str| match crate::ai::read_input(typed, &[], &[], &[]) { Ok(crate::ai::Input::Ask(prompt)) => prompt, other => panic!("{other:?}") };
+        for typed in ["/citecheck", "/citecheck  ", "/citecheck 全文"] { assert!(read(typed).contains(ALONE) && read(typed).contains("read_citations"), "{typed}") }
+        assert!(read("/citecheck [@Wu2025]").contains("要核查的是：[@Wu2025]。") && read("/citecheck P3").contains("要核查的是：P3。"));
+        // A sentence is checked by itself, the paper it is from named or not.
+        for typed in ["/citecheck Roots grow toward water [6].", "/citecheck [@Wu2025] 第 2 页：Roots grow [6]", "/citecheck [@tag:root]", "/citecheck PIN1"] {
+            assert!(!read(typed).contains("read_citations") && read(typed).contains("核查下面这处引用"), "{typed}");
+        }
     }
 
     #[test]
