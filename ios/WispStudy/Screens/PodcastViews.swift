@@ -99,38 +99,40 @@ struct PodcastScreen: View {
     var body: some View {
         let player = model.player
         let current = player.podcast?.id == podcast.id
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: podcast.title.isEmpty ? String(localized: "（无题）") : podcast.title)
-                        .font(.headline)
-                        .lineLimit(3)
-                        .accessibilityAddTraits(.isHeader)
-                    if !byline.isEmpty {
-                        Text(verbatim: byline)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+        Crossed { fold in
+            if let fold {
+                // Half open and upright: the script is read in the half that stands, the player lies under the hand.
+                VStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        heading.padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: PodcastScreen.column)
+                        Divider()
+                        if current { ScriptView(player: player) } else { Spacer() }
+                    }
+                    .frame(height: fold)
+                    Divider()
+                    controls(player, current: current)
+                        .padding(20)
+                        .frame(maxWidth: PodcastScreen.column)
+                        .frame(maxHeight: .infinity)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        heading
+                        controls(player, current: current)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 14)
+                    // On a large screen the controls keep a hand's width, not the pane's.
+                    .frame(maxWidth: PodcastScreen.column)
+                    Divider()
+                    if current {
+                        ScriptView(player: player)
+                    } else {
+                        Spacer()
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if current {
-                    PlayerControls(player: player, retry: { player.stop(); player.open(podcast, peer: peer) })
-                } else {
-                    Button { player.open(podcast, peer: peer) } label: { Label("播放", systemImage: "play.fill").frame(maxWidth: .infinity) }
-                        .buttonStyle(.borderedProminent)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .padding(.bottom, 14)
-            // On a large screen the controls keep a hand's width, not the pane's.
-            .frame(maxWidth: PodcastScreen.column)
-            Divider()
-            if current {
-                ScriptView(player: player)
-            } else {
-                Spacer()
             }
         }
         .background(Palette.paper)
@@ -141,6 +143,32 @@ struct PodcastScreen: View {
 
     /// How wide the player and its script are at most.
     static let column: CGFloat = 640
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: podcast.title.isEmpty ? String(localized: "（无题）") : podcast.title)
+                .font(.headline)
+                .lineLimit(3)
+                .accessibilityAddTraits(.isHeader)
+            if !byline.isEmpty {
+                Text(verbatim: byline)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func controls(_ player: PodcastPlayer, current: Bool) -> some View {
+        if current {
+            PlayerControls(player: player, retry: { player.stop(); player.open(podcast, peer: peer) })
+        } else {
+            Button { player.open(podcast, peer: peer) } label: { Label("播放", systemImage: "play.fill").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent)
+        }
+    }
 
     private var byline: String {
         [podcast.authors, podcast.year.map(String.init) ?? "", podcast.journal].filter { !$0.isEmpty }.joined(separator: " · ")

@@ -1459,6 +1459,16 @@
         }
       }
     },
+    "收起这一层": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide this layer"
+          }
+        }
+      }
+    },
     "收起这一栏": {
       "localizations": {
         "en": {
@@ -1575,6 +1585,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Methods and Data"
+          }
+        }
+      }
+    },
+    "显示上面一层": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the layer above"
+          }
+        }
+      }
+    },
+    "显示下面一层": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the layer below"
           }
         }
       }

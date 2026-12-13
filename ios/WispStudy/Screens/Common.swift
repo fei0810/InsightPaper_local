@@ -64,6 +64,50 @@ extension Route {
         default: false
         }
     }
+
+    /// A screen that parts itself at a fold across it, what is looked at above and what is touched below (`Crossed`):
+    /// on a phone half open and upright it has both halves, the list out of the way.
+    var halves: Bool {
+        switch self {
+        case .podcast, .screening: true
+        default: false
+        }
+    }
+}
+
+/// The hinge of a screen that folds, as the system says it (`UIHingeInteraction`): no angle, no place.
+enum Hinge: Equatable {
+    /// One glass, an earlier system, or the phone closed.
+    case none, half, open
+}
+
+/// How the window stands on a screen that folds (design.md 132: what can stand beside a fold is not drawn across it).
+enum Fold: Equatable {
+    /// One glass, the phone closed, or open flat and upright (a page of a PDF nearly the whole screen).
+    case none
+    /// The fold runs from top to bottom, `at` across the window: two columns meet there.
+    case columns(at: CGFloat)
+    /// The phone half open and upright, one half standing and one lying, the fold `at` down the window: two layers
+    /// meet there, what is looked at above and what is touched below.
+    case layers(at: CGFloat)
+
+    /// `frame` is what is laid out, in the window; `trailing` and `bottom` what the window has beyond it (the bars a
+    /// folding phone has at its side; the home indicator, and the keyboard while it is up, which is why the way the
+    /// fold runs is read off the window and not off what is laid out). The fold is the middle of the screen; where
+    /// it stands is said in the window's own space (`.global`), the one a screen inside a navigation stack can
+    /// measure itself in (a named space of the shell's does not reach in there).
+    static func of(_ hinge: Hinge, frame: CGRect, trailing: CGFloat, bottom: CGFloat) -> Fold {
+        let window = CGSize(width: frame.maxX + trailing, height: frame.maxY + bottom)
+        switch hinge {
+        case .none: return .none
+        case .half, .open:
+            if window.width > window.height { return .columns(at: window.width / 2) }
+            return hinge == .half ? .layers(at: window.height / 2) : .none
+        }
+    }
+
+    var layered: Bool { if case .layers = self { true } else { false } }
+    var inColumns: Bool { if case .columns = self { true } else { false } }
 }
 
 /// How many panes the window gives the stack: a phone's one, a list and what it opened, or that with room to spare
@@ -75,12 +119,13 @@ enum Panes {
     /// across, nor an iPhone on its side, compact up and down even where it is regular across) and 700 points wide or
     /// more. Not the height: the keyboard takes about half of an iPad's on its side, and a height measured under it
     /// made the panes one stack whenever the person typed a question.
-    /// A screen that folds, open (`hinged`), is wide whatever is left of its width beside the bars at its side (866 of
+    /// A screen that folds, open on its side, is wide whatever is left of its width beside the bars at its side (866 of
     /// an iPhone Duo's 951 points): its two halves are two columns, a conversation and its PDF as well as a list and
-    /// a paper.
-    static func of(width: CGFloat, regular: Bool, hinged: Bool = false) -> Panes {
+    /// a paper. Half open and upright its halves are two layers, however wide.
+    static func of(width: CGFloat, regular: Bool, fold: Fold = .none) -> Panes {
+        if fold.layered { return .wide }
         guard regular, width >= 700 else { return .one }
-        return width < 900 && !hinged ? .two : .wide
+        return width < 900 && fold == .none ? .two : .wide
     }
 
     /// How wide the list, and a PDF beside a conversation, stand in a window `width` wide; the column between them has
@@ -153,24 +198,32 @@ struct PaneSign: Equatable, Identifiable {
     let column: Column
     let cells: Int
     let hidden: Bool
+    /// The columns stand one over the other, the first lowest (`Fold.layers`).
+    var layered = false
     var id: Column { column }
 
     var label: LocalizedStringKey {
-        switch column {
-        case .list: hidden ? "显示列表" : "收起列表"
-        case .opened: hidden ? "显示左边一栏" : "收起这一栏"
-        case .sight: hidden ? "显示右边一栏" : "收起这一栏"
+        switch (column, layered) {
+        case (.list, _): hidden ? "显示列表" : "收起列表"
+        case (.opened, false): hidden ? "显示左边一栏" : "收起这一栏"
+        case (.sight, false): hidden ? "显示右边一栏" : "收起这一栏"
+        case (.opened, true): hidden ? "显示下面一层" : "收起这一层"
+        case (.sight, true): hidden ? "显示上面一层" : "收起这一层"
         }
     }
 
-    /// The window in its columns, this one filled: the system's own drawings of it.
+    /// The window in its columns or its layers, this one filled: the system's own drawings of it.
     var symbol: String {
-        switch (cells, column) {
-        case (3, .list): "rectangle.leadingthird.inset.filled"
-        case (3, .opened): "rectangle.center.inset.filled"
-        case (3, .sight): "rectangle.trailingthird.inset.filled"
-        case (_, .list): "rectangle.leadinghalf.inset.filled"
-        default: "rectangle.trailinghalf.inset.filled"
+        switch (cells, column, layered) {
+        case (3, .list, false): "rectangle.leadingthird.inset.filled"
+        case (3, .opened, _): "rectangle.center.inset.filled"
+        case (3, .sight, false): "rectangle.trailingthird.inset.filled"
+        case (_, .list, false): "rectangle.leadinghalf.inset.filled"
+        case (_, _, false): "rectangle.trailinghalf.inset.filled"
+        case (3, .list, true): "rectangle.bottomthird.inset.filled"
+        case (3, .sight, true): "rectangle.topthird.inset.filled"
+        case (_, .list, true): "rectangle.bottomhalf.inset.filled"
+        case (_, _, true): "rectangle.tophalf.inset.filled"
         }
     }
 
@@ -212,6 +265,27 @@ struct PaneSigns: ViewModifier {
         Button { withAnimation(.snappy(duration: 0.25)) { router.toggle(sign.column, in: router.panes) } } label: { Image(systemName: sign.symbol) }
             .accessibilityLabel(Text(sign.label))
             .accessibilityIdentifier(sign.tag)
+    }
+}
+
+/// A screen that parts itself at the fold of a phone half open and upright: `content` is given how far down the
+/// screen the fold crosses it, or nil when it does not (one glass, the phone open flat, or the screen wholly in one
+/// half). Above the fold stands what is looked at, below it what is touched.
+struct Crossed<Content: View>: View {
+    @ViewBuilder let content: (CGFloat?) -> Content
+    @Environment(Router.self) private var router
+    @State private var frame = CGRect.zero
+
+    var body: some View {
+        content(line)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+    }
+
+    /// Not when the fold only just touches the screen: neither part would have room.
+    private var line: CGFloat? {
+        guard case .layers(let fold) = router.fold, fold - frame.minY > 120, frame.maxY - fold > 120 else { return nil }
+        return fold - frame.minY
     }
 }
 
@@ -264,6 +338,8 @@ final class Router {
         didSet {
             // Nothing open on the right: the list put away comes back, for the next paper opened as well.
             if listHidden && split >= path.count { listHidden = false }
+            // Asked for beside one screen, not beside the next: a screen that parts itself at the fold opens with both halves.
+            if oldValue.last != path.last { listCalled = false }
             if !paired { openedHidden = false; sightHidden = false }
             for (route, held) in kept where !path.contains(route) {
                 kept[route] = nil
@@ -273,10 +349,11 @@ final class Router {
     }
     /// Set by the shell from the window's size.
     var panes = Panes.one
-    /// Set by the shell: the window is on a screen that folds, open or half open, so two columns meet at its hinge.
-    var hinged = false
-    /// Set by the shell: where that fold stands across the width laid out, when it runs from top to bottom.
-    var fold: CGFloat?
+    /// Set by the shell: the hinge of the screen the window is on, and how the window stands to its fold.
+    var hinge = Hinge.none
+    var fold = Fold.none
+    /// The list asked for by its sign while a screen that parts itself at the fold has both halves (`Route.halves`).
+    private var listCalled = false
     /// The list on the left put away by the person, so what it opened (a PDF most of all) has the width. It comes back
     /// by the same sign, and whenever nothing is open on the right.
     var listHidden = false
@@ -320,7 +397,11 @@ final class Router {
     /// list gives its room up, and has it again when one of them is put away, unless the person put the list away too.
     func shown(in panes: Panes) -> [Column] {
         guard split < path.count else { return [.list] }
-        guard beside(in: panes) else { return listHidden ? [.opened] : [.list, .opened] }
+        guard beside(in: panes) else {
+            // Half open and upright, a screen that parts itself at the fold has both halves until the list is asked for.
+            let whole = fold.layered && path.last?.halves == true && !listCalled
+            return listHidden || whole ? [.opened] : [.list, .opened]
+        }
         let pair: [Column] = openedHidden ? [.sight] : sightHidden ? [.opened] : [.opened, .sight]
         return listHidden || pair.count == 2 ? pair : [.list] + pair
     }
@@ -334,6 +415,7 @@ final class Router {
         switch column {
         case .list:
             listHidden = shown.contains(.list)
+            listCalled = !listHidden
             if !listHidden, shown.count == 2 { sightHidden = true }
         case .opened:
             guard beside(in: panes) else { return }
@@ -361,7 +443,7 @@ final class Router {
         let shown = shown(in: panes)
         let beside = beside(in: panes)
         let cells = beside ? 3 : 2
-        func sign(_ column: Column) -> PaneSign { PaneSign(column: column, cells: cells, hidden: !shown.contains(column)) }
+        func sign(_ column: Column) -> PaneSign { PaneSign(column: column, cells: cells, hidden: !shown.contains(column), layered: fold.layered) }
         switch column {
         case .list:
             return ([], [])

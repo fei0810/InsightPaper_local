@@ -77,16 +77,16 @@ private struct PDFOpen: View {
     @State private var tapped: PDFLayout.Tap?
     /// 并排下一页, the page and the next beside it: -1 by the screen (on where it folds, a page to each half), 0 off, 1 on.
     @AppStorage(PDFScreen.spreadKey) private var spreadChoice = -1
-    /// Where the pages stand in the width laid out (`ShellView.space`).
+    /// Where the pages stand in the window.
     @State private var frame = CGRect.zero
 
     /// Wide enough for two pages to be read side by side.
     private var roomy: Bool { frame.width >= PDFScreen.spreadWidth }
-    private var spread: Bool { roomy && (spreadChoice == 1 || (spreadChoice == -1 && router.hinged)) }
+    private var spread: Bool { roomy && (spreadChoice == 1 || (spreadChoice == -1 && router.fold.inColumns)) }
     /// On a screen that folds, what the pages keep clear of on the left so that the two meet at the fold: the fold is
     /// the screen's middle, and the bars at the side take their width off the right only.
     private var gutter: CGFloat {
-        guard spread, let fold = router.fold, frame.minX < fold, frame.maxX > fold else { return 0 }
+        guard spread, case .columns(let fold) = router.fold, frame.minX < fold, frame.maxX > fold else { return 0 }
         return max(0, 2 * fold - frame.minX - frame.maxX)
     }
 
@@ -145,7 +145,7 @@ private struct PDFOpen: View {
                         }
                     }
                     .background(Color(tint.ground).ignoresSafeArea(.container, edges: .bottom))
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ShellView.space)) } action: { frame = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
                     .onChange(of: page) { _, page in
                         places.keep(page, library: target.library, paper: target.paper, file: file, demo: peer.isDemo)
                     }
@@ -244,6 +244,12 @@ private struct PDFOpen: View {
     /// has one. The entry is lit while either is on.
     private var askButtons: some View {
         Menu {
+            // The paper's conversation beside its PDF (under it, on a phone half open and upright) with nothing
+            // quoted: the question is typed there with the page in view.
+            if router.panes == .wide {
+                Button { openPaperTalk(router, library: target.library, paper: target.paper, title: target.title) } label: { Label("问这篇文献", systemImage: "bubble.left.and.text.bubble.right") }
+                    .accessibilityIdentifier("pdf-talk")
+            }
             Button { startBox() } label: { Label("框一块问", systemImage: "viewfinder") }
                 .accessibilityIdentifier("pdf-box")
             if case .unknown = asking.translated {} else {

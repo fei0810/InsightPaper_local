@@ -83,14 +83,61 @@ final class ColumnsTests: XCTestCase {
     /// middle of the screen, the bars at its side taken off the width laid out.
     func testTwoColumnsMeetAtTheFold() {
         XCTAssertEqual(Panes.of(width: 866, regular: true), .two)
-        XCTAssertEqual(Panes.of(width: 866, regular: true, hinged: true), .wide)
-        XCTAssertEqual(Panes.of(width: 466, regular: false, hinged: true), .one, "closed, it is a phone")
+        XCTAssertEqual(Panes.of(width: 866, regular: true, fold: .columns(at: 475.5)), .wide)
+        XCTAssertEqual(Panes.of(width: 382, regular: false), .one, "closed, it is a phone")
         let folding = Panes.widths(of: 866, hinge: 475.5)
         XCTAssertEqual(folding.list, 475.5)
         XCTAssertEqual(folding.sight, 390.5)
         let glass = Panes.widths(of: 1210, hinge: nil)
         XCTAssertEqual(glass.list, 400)
         XCTAssertEqual(glass.sight, 1210 * 0.55, accuracy: 0.01)
+    }
+
+    /// Where the fold of a screen that folds stands to the window: from top to bottom on its side, across it half open
+    /// and upright, and nowhere to keep clear of open flat and upright, closed, or on one glass. The way it runs is the
+    /// window's, whatever the keyboard leaves of what is laid out.
+    func testTheFoldIsTheMiddleOfTheScreen() {
+        // An iPhone Duo on its side: 951 by 669, the bars at its side taking 85 points on the right.
+        let side = CGRect(x: 0, y: 44, width: 866, height: 605)
+        XCTAssertEqual(Fold.of(.open, frame: side, trailing: 85, bottom: 20), .columns(at: 475.5))
+        XCTAssertEqual(Fold.of(.half, frame: side, trailing: 85, bottom: 20), .columns(at: 475.5), "half open on its side, a book")
+        // Upright: 669 by 951, the status bar and a banner above what is laid out.
+        let upright = CGRect(x: 0, y: 114, width: 669, height: 817)
+        XCTAssertEqual(Fold.of(.half, frame: upright, trailing: 0, bottom: 20), .layers(at: 475.5))
+        XCTAssertEqual(Fold.of(.open, frame: upright, trailing: 0, bottom: 20), .none, "flat, a page has the whole screen")
+        XCTAssertEqual(Fold.of(.none, frame: upright, trailing: 0, bottom: 20), .none)
+        // The keyboard up: less is laid out than is wide, and the fold still runs across.
+        let typing = CGRect(x: 0, y: 114, width: 669, height: 480)
+        XCTAssertEqual(Fold.of(.half, frame: typing, trailing: 0, bottom: 357), .layers(at: 475.5))
+        XCTAssertEqual(Panes.of(width: 669, regular: false, fold: .layers(at: 475.5)), .wide, "two layers, however wide")
+    }
+
+    /// Half open and upright the columns are layers, the later over the earlier: their signs say so, and a screen
+    /// that parts itself at the fold has both halves until the list is asked for, each time it is opened.
+    func testLayersOfAPhoneHalfOpen() {
+        let router = beside()
+        router.fold = .layers(at: 475.5)
+        XCTAssertEqual(router.shown(in: .wide), [.opened, .sight], "the PDF over its conversation")
+        let sign = router.signs(of: .sight, in: .wide).leading[0]
+        XCTAssertEqual(sign.symbol, "rectangle.topthird.inset.filled")
+        XCTAssertEqual(router.signs(of: .opened, in: .wide).leading.map(\.symbol), ["rectangle.bottomthird.inset.filled", "rectangle.center.inset.filled"])
+
+        let screening = Route.screening(library: "L-1", title: "根尖")
+        router.path = [library]
+        router.push(screening, fromList: true)
+        XCTAssertEqual(router.shown(in: .wide), [.opened], "the paper above the fold and the decisions under it")
+        router.toggle(.list, in: .wide)
+        XCTAssertEqual(router.shown(in: .wide), [.list, .opened], "the list asked for")
+        router.toggle(.list, in: .wide)
+        XCTAssertEqual(router.shown(in: .wide), [.opened])
+        router.toggle(.list, in: .wide)
+        router.push(.paper(library: "L-1", paper: "P-1", title: "题目"), fromList: true)
+        XCTAssertEqual(router.shown(in: .wide), [.list, .opened], "a paper is not such a screen")
+        router.push(screening, fromList: true)
+        XCTAssertEqual(router.shown(in: .wide), [.opened], "opened again, it has both halves again")
+
+        router.fold = .columns(at: 475.5)
+        XCTAssertEqual(router.shown(in: .wide), [.list, .opened], "on its side there is no fold across it")
     }
 
     private final class Held: Stacked {

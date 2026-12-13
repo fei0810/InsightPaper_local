@@ -368,18 +368,33 @@ struct ScreeningView: View {
 
     @ViewBuilder
     private func content(_ screening: Screening) -> some View {
-        VStack(spacing: 0) {
-            header(screening)
-            if let paper = screening.current {
+        Crossed { fold in
+          VStack(spacing: 0) {
+            if let paper = screening.current, let fold {
+                // Half open and upright: the paper is read in the half that stands, the decisions lie under the hand.
+                VStack(spacing: 0) {
+                    header(screening)
+                    card(paper, screening)
+                        .id(paper["id"].text)
+                        .transition(.asymmetric(insertion: .opacity, removal: .opacity))
+                }
+                .frame(height: fold)
+                Divider()
+                buttons(paper, screening).frame(maxHeight: .infinity)
+            } else if let paper = screening.current {
+                header(screening)
                 card(paper, screening)
                     .id(paper["id"].text)
                     .transition(.asymmetric(insertion: .opacity, removal: .opacity))
                 buttons(paper, screening)
             } else if screening.ended {
+                header(screening)
                 finished(screening)
             } else {
+                header(screening)
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+          }
         }
         .background(Color(uiColor: .systemGroupedBackground))
     }
