@@ -297,7 +297,7 @@ impl Workspace {
     fn audit_would_lose(&self, pictures: bool, tables: bool) -> usize {
         let Some(lib) = self.lib.as_ref() else { return 0 };
         let figures = lib.picturing.as_ref().filter(|_| pictures).map_or(0, |lk| lk.run.leads.len());
-        figures + lib.auditing.as_ref().filter(|_| tables).map_or(0, |ck| ck.run.leads.len())
+        figures + lib.auditing.as_ref().filter(|_| tables).map_or(0, |ck| ck.run.leads.len() + ck.run.exploration.leads.len())
     }
 
     /// Files handed to the column, dropped on it or picked. What is none of the column's kinds is said and left; a check
@@ -439,7 +439,7 @@ impl Workspace {
     /// What of a command is the column's own, or the figures': done here. What is the tables' record's comes back.
     pub(crate) fn run_audit_desk(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) -> Option<Do> {
         // What is clicked here is what the keys are for next: a field that had the keyboard lets go of it.
-        if matches!(what, Do::Pick(..) | Do::PickFile(..) | Do::Look(_) | Do::Cut(..)) || matches!(&what, Do::Picture(act) if !matches!(act, crate::audit_pictures::Act::Hand(_) | crate::audit_pictures::Act::Hover(..))) { window.focus(&self.focus) }
+        if matches!(what, Do::Pick(..) | Do::PickFile(..) | Do::Look(_) | Do::Cut(..) | Do::Detail(_) | Do::CompareOrder(..) | Do::Filter(_) | Do::List | Do::Pair(_)) || matches!(&what, Do::Picture(act) if !matches!(act, crate::audit_pictures::Act::Hand(_) | crate::audit_pictures::Act::Hover(..))) { window.focus(&self.focus) }
         match what {
             Do::Beside(show) => {
                 if show { self.audit_open(cx) } else if let Some(lib) = self.lib.as_mut() { lib.audit_desk.open = false }
@@ -688,16 +688,17 @@ impl Workspace {
             .child(segment("audit-module-replot", "对图", Module::Replot, busy_replot, unseen.2, self, cx));
         let (hand, copy, some) = match module {
             Module::Pictures => (Do::Picture(crate::audit_pictures::Act::Hand(None)), Do::Picture(crate::audit_pictures::Act::Copy), lib.picturing.as_ref().is_some_and(|lk| !lk.run.leads.is_empty())),
-            Module::Tables => (Do::Hand(None), Do::Copy, lib.auditing.as_ref().is_some_and(|ck| !ck.run.leads.is_empty())),
+            Module::Tables => (Do::Hand(None), Do::Copy, lib.auditing.as_ref().is_some_and(|ck| !ck.entries().is_empty())),
             Module::Replot => (Do::Replot(crate::audit_replot::Act::Hand(None)), Do::Replot(crate::audit_replot::Act::Copy), lib.replotting.as_ref().is_some_and(|rp| rp.run.results.iter().any(|result| !result.answer.panels.is_empty()))),
         };
+        let exploring = module == Module::Tables && lib.auditing.as_ref().is_some_and(|ck| ck.showing() == crate::audit::Shown::Explore);
         let frames = module == Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| !lk.run.panels.is_empty());
         ui::column_head()
             .child(switch)
             .child(div().flex_1().min_w_0().pl(px(8.)).truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&state))))
             .when(some, |d| d
-                .child(ui::icon_action("audit-hand", "quote", Theme::text_secondary(), t("把整份核查记录交给对话")).on_click(self.on(Cmd::Audit(hand), cx)))
-                .child(ui::icon_action("audit-copy", "copy", Theme::text_secondary(), t("复制核查记录")).on_click(self.on(Cmd::Audit(copy), cx))))
+                .child(ui::icon_action("audit-hand", "quote", Theme::text_secondary(), t(if exploring { "把探索性线索交给对话" } else { "把整份核查记录交给对话" })).on_click(self.on(Cmd::Audit(hand), cx)))
+                .child(ui::icon_action("audit-copy", "copy", Theme::text_secondary(), t(if exploring { "复制探索性线索" } else { "复制核查记录" })).on_click(self.on(Cmd::Audit(copy), cx))))
             .children(self.audit_export_button(frames, cx))
             .child(ui::icon_action("audit-close", "x", Theme::text_secondary(), t("收起这一栏，只留对话")).on_click(self.on(Cmd::Audit(Do::Beside(false)), cx)))
     }

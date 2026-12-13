@@ -693,7 +693,7 @@ impl Workspace {
                 // `auditbind` then ties the record to it, so a note's page opens). While the tables are chosen:
                 // `auditlook:3` points at the fourth table found, `auditpick:3` / `auditpick:-3` ticks it or not, `auditfile:0` /
                 // `auditfile:-0` all of a file's, `auditfold:0` folds a file or unfolds it, and `auditdo:rules|model|confirm`
-                // is the rest. `auditshow:leads|tables|paper` chooses the part read, `auditdetail:5` goes to a lead, `auditcut:5`
+                // is the rest. `auditshow:leads|explore|tables|paper` chooses the part read, `auditdetail:5` goes to a lead, `auditcut:5`
                 // / `auditcut:-5` strikes one out or takes it up again, `auditdo:back|leads` looks at the choice again and
                 // returns, `auditdo:stop|go|hand|digest|copy|struck|about` is the rest. Of the figures: `riafigure:2` shows
                 // the third figure, `riapick:7` picks the panel with that id, `rialeave:7` / `rialeave:-7` leaves it out or
@@ -842,6 +842,7 @@ impl Workspace {
                     None
                 }
                 "auditshow" => Some(Cmd::Audit(crate::audit::Do::Show(match arg {
+                    "explore" => crate::audit::Shown::Explore,
                     "tables" => crate::audit::Shown::Tables,
                     "paper" => crate::audit::Shown::Paper,
                     _ => crate::audit::Shown::Leads,

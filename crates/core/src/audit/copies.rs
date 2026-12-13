@@ -222,7 +222,10 @@ fn row_copies(columns: &[Column], min_cells: usize) -> Vec<Finding> {
             if same.len() < min_cells { continue }
             let (left, right) = (label(i), label(j));
             let shown = same.iter().take(4).map(|k| grid[i][*k]).collect::<Vec<_>>().join("、");
-            findings.push(copy(85.0, format!("{left} ↔ {right}"), format!("「{left}」与「{right}」两行有 {} 个值完全相同（{shown}）。不同条件或样本的测量不会整行一致，像是把一行复制到了另一行。", same.len()), same.iter().flat_map(|k| [(numeric[*k], i), (numeric[*k], j)]).collect()));
+            let pairs: Vec<_> = same.iter().map(|k| [(numeric[*k], i), (numeric[*k], j)]).collect();
+            let stretches = if same.len() == numeric.len() { vec![same.len()] } else { vec![] };
+            let detail = format!("「{left}」与「{right}」两行有 {} 个值完全相同（{shown}）。共比较 {} 列，请核对样本及共同对照。", same.len(), numeric.len());
+            findings.push(Finding { stretches, cells: pairs.iter().flatten().copied().collect(), pairs, ..copy(85.0, format!("{left} ↔ {right}"), detail, vec![]) });
         }
     }
     findings
@@ -771,7 +774,7 @@ fn float(dec: Dec) -> f64 {
 
 /// An exact number without its sign, as Python's `Decimal` writes it: every place it has, zeros included
 /// (0.3000), and a power of ten once it starts seven places or more after the point (3.0E-8).
-fn magnitude(dec: Dec) -> String {
+pub(super) fn magnitude(dec: Dec) -> String {
     let digits = dec.digits.unsigned_abs().to_string();
     let left = digits.len() as i64 - dec.scale as i64;
     if left <= -6 {
@@ -1049,7 +1052,8 @@ mod tests {
         ]);
         let findings = found(&grouped);
         assert_eq!(findings.iter().map(|finding| finding.target.as_str()).collect::<Vec<_>>(), vec!["1h R108 ↔ 3h R108"]);
-        assert_eq!(findings[0].detail, "「1h R108」与「3h R108」两行有 3 个值完全相同（0.003949、0.003257、0.003540）。不同条件或样本的测量不会整行一致，像是把一行复制到了另一行。");
+        assert_eq!(findings[0].detail, "「1h R108」与「3h R108」两行有 3 个值完全相同（0.003949、0.003257、0.003540）。共比较 3 列，请核对样本及共同对照。");
+        assert_eq!(findings[0].stretches, [3]);
         assert_eq!(findings[0].cells, vec![(2, 1), (2, 3), (3, 1), (3, 3), (4, 1), (4, 3)]);
 
         // Sorted columns tie by rank, not by copying: forty values each on steps of 0.99, largest first.

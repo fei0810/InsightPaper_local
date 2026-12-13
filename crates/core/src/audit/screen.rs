@@ -74,7 +74,7 @@ pub struct Excerpt {
 
 /// A finding of a test of digits or of a relation, about whole columns.
 fn tested(kind: &str, target: String, result: &Tested, whole: Vec<usize>) -> Finding {
-    Finding::of(kind, if WEAK.contains(&kind) { result.score.min(WEAK_CAP) } else { result.score }, target, result.words.clone(), vec![], whole)
+    Finding { digits: result.digits.clone(), ..Finding::of(kind, if WEAK.contains(&kind) { result.score.min(WEAK_CAP) } else { result.score }, target, result.words.clone(), vec![], whole) }
 }
 
 /// numpy's percentile of sorted values, between the two nearest.
@@ -137,7 +137,6 @@ fn screen_columns(columns: &[Column], sheet: &str, place: &Place, skip: &[&str])
     let longest = aligned.iter().map(|values| values.len()).max().unwrap_or(1).max(1);
     let budget = PAIRS_KEPT.max(PAIR_LIMIT.min(PAIR_CELLS / longest));
     let (mut seen, mut tried, mut related) = (0, 0, 0);
-    let mut exact: Vec<f64> = vec![];
     for i in 0..paired.len() {
         for j in i + 1..paired.len() {
             if tried >= budget { break }
@@ -153,11 +152,7 @@ fn screen_columns(columns: &[Column], sheet: &str, place: &Place, skip: &[&str])
             if flagged { related += 1 }
             // Thirty columns that are all one column rescaled are 435 pairs and one thing to say.
             if flagged && related > RELATIONS_SHOWN { continue }
-            // A wide table tries thousands of pairs: the first count, and the leads.
-            if tried <= PAIRS_KEPT || flagged {
-                scores.push(result.score);
-                if result.exact { exact.push(result.score) }
-            }
+            // A fit chosen after comparing columns is exploratory, even for a perfect fit.
             if flagged { findings.push(tested("fixed_relation", format!("{left} ↔ {right}"), &result, vec![paired[i], paired[j]])) }
         }
     }
@@ -166,7 +161,9 @@ fn screen_columns(columns: &[Column], sheet: &str, place: &Place, skip: &[&str])
     let mut notes = copied.notes;
     if seen < total { notes.push(format!("数值列有 {} 列、两两 {total} 对，两列固定关系按顺序比了前 {seen} 对，其余 {} 对没有比。", paired.len(), total - seen)) }
     if related > RELATIONS_SHOWN { notes.push(format!("成立的两列固定关系有 {related} 对，只列出前 {RELATIONS_SHOWN} 对；这么多列互成固定关系，多半是同一组数据的换算或归一化。")) }
-    let strongest_copy = copied.findings.iter().map(|finding| finding.score).fold(None, |most: Option<f64>, score| Some(most.map_or(score, |most| most.max(score))));
+    let strongest_copy = copied.findings.iter()
+        .filter(|f| super::priority(&f.kind, &f.target, &f.detail, &f.stretches) != super::Priority::Exploratory)
+        .map(|finding| finding.score).max_by(f64::total_cmp);
     if let Some(score) = strongest_copy { scores.push(score) }
     findings.extend(copied.findings);
 
@@ -179,8 +176,8 @@ fn screen_columns(columns: &[Column], sheet: &str, place: &Place, skip: &[&str])
 
     findings.sort_by(|a, b| b.score.total_cmp(&a.score));
     let mut overall = if scores.is_empty() { 0.0 } else { (0.6 * scores.iter().copied().fold(0.0, f64::max) + 0.4 * scores.iter().sum::<f64>() / scores.len() as f64).min(100.0) };
-    // Copied cells and an exact fixed ratio or difference are not diluted by milder tests of a spread.
-    for score in strongest_copy.into_iter().chain(exact) { overall = overall.max(score) }
+    // Copied cells are not diluted by milder tests of a spread.
+    if let Some(score) = strongest_copy { overall = overall.max(score) }
     (findings, notes, (overall * 10.0).round() / 10.0, explained, numeric.len())
 }
 

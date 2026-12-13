@@ -34,7 +34,7 @@ fn said(note: String) -> Found {
 
 /// A column the checks of rows and runs read: numbers in it, and neither words, nor by its name a variable of
 /// the design, an id or a position.
-fn read(column: &Column) -> bool {
+pub(super) fn read(column: &Column) -> bool {
     static DESIGN_COLUMN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:blocks?|plants?|index|ids?|sample[_ ]?id|base|positions?|coordinates?)($|[\s_(])").unwrap());
     !design(&column.name) && !DESIGN_COLUMN.is_match(column.name.trim()) && !is_label(&column.cells) && column.cells.iter().any(|cell| number(cell).is_some())
 }
@@ -264,6 +264,32 @@ struct Line {
     support: OnceCell<f64>,
 }
 
+/// A near-complete row match can survive a single changed entry even on a coarse scale. The usual row
+/// comparison needs high precision and the run search stops at the difference. Compare only bounded,
+/// aligned, non-monotone stretches with several distinct readings. Never sort or rematch the observations.
+fn aligned_rows(lines: &[Line], covered: &[HashSet<(usize, usize)>]) -> Vec<Finding> {
+    let rows: Vec<_> = lines.iter().filter(|line| line.row && line.values.len() >= 8 && line.values.len() <= 128
+        && line.values.iter().any(|v| v.scale > 0) && line.values.iter().all(|v| v.scale <= 2) && !sorted(&line.texts)).collect();
+    if rows.len() > ROW_OFFSET_ROWS { return vec![] }
+    let mut found = vec![];
+    for (n, a) in rows.iter().enumerate() {
+        for b in &rows[n + 1..] {
+            if a.key == b.key || !a.cells.iter().map(|c| c.0).eq(b.cells.iter().map(|c| c.0)) { continue }
+            let mut missed = a.values.iter().zip(&b.values).enumerate().filter(|(_, (x, y))| x != y);
+            let Some((except, _)) = missed.next() else { continue };
+            if missed.next().is_some() { continue }
+            let matched: Vec<_> = (0..a.values.len()).filter(|i| *i != except).collect();
+            if matched.iter().map(|i| bits(&a.values[*i])).collect::<HashSet<_>>().len() < 4 { continue }
+            let cells: Vec<_> = matched.iter().flat_map(|i| [a.cells[*i], b.cells[*i]]).collect();
+            if covered.iter().any(|known| cells.iter().all(|cell| known.contains(cell))) { continue }
+            let detail = format!("两行原序对齐，{} 项中 {} 项完全相同，仅第 {} 项不同（{} 与 {}）。需核对测量步长、重复编号及是否共用样本。", a.values.len(), matched.len(), except + 1, a.texts[except], b.texts[except]);
+            let pairs = a.cells.iter().zip(&b.cells).map(|(x,y)| [*x,*y]).collect();
+            found.push(Finding { pairs, ..Finding::of("copied_values", 45.0, format!("{} ↔ {}", a.label, b.label), detail, cells, vec![]) });
+        }
+    }
+    found
+}
+
 /// A value as a key: `Dec` is none by itself.
 fn bits(value: &Dec) -> (i128, u32) {
     (value.digits, value.scale)
@@ -451,17 +477,21 @@ pub fn sequence_copy_test(columns: &[Column], covered: &[Vec<(usize, usize)>], p
         let (first, last) = (line.cells[start], line.cells[start + length - 1]);
         if line.row { format!("{} {} 至 {}", line.label, columns[first.0].name, columns[last.0].name) } else { format!("{}第 {}–{} 行", line.label, first.1 + 1, last.1 + 1) }
     };
-    let mut findings = vec![];
+    let mut findings = aligned_rows(&lines, &covered);
     for ((row, left, right), mut matches) in groups.items {
         matches.sort_by_key(|found| (Reverse(found.length), found.from, found.to));
         let examples: Vec<String> = matches.iter().take(3).map(|found| format!("{} ↔ {}（{} 个值）", spot(&lines[found.left], found.from, found.length), spot(&lines[found.right], found.to, found.length), found.length)).collect();
         let target = if row { format!("第 {} 行 ↔ 第 {} 行", left + 1, right + 1) } else { format!("{} ↔ {}", columns[left].name, columns[right].name) };
         // The cells in the order of their columns' names, then down each column.
-        let mut cells: Vec<(usize, usize)> = matches.iter().flat_map(|found| lines[found.left].cells[found.from..found.from + found.length].iter().chain(&lines[found.right].cells[found.to..found.to + found.length])).copied().collect::<HashSet<_>>().into_iter().collect();
+        let pairs: Vec<_> = matches.iter().flat_map(|m| {
+            lines[m.left].cells[m.from..m.from + m.length].iter().zip(&lines[m.right].cells[m.to..m.to + m.length]).map(|(a, b)| [*a, *b])
+        }).collect();
+        let stretches = matches.iter().map(|m| m.length).collect();
+        let mut cells: Vec<_> = pairs.iter().flatten().copied().collect::<HashSet<_>>().into_iter().collect();
         cells.sort_by(|a, b| columns[a.0].name.cmp(&columns[b.0].name).then(a.1.cmp(&b.1)).then(a.0.cmp(&b.0)));
         let score = matches.iter().map(|found| found.score).fold(0.0, f64::max);
         let detail = format!("{} 段连续数值完全相同，最长 {} 个。{}。这是整段一致的复核线索；排序、计量精度、比例来源与共用样本均需结合实验记录解释。", matches.len(), matches[0].length, examples.join("；"));
-        findings.push(Finding::of("copied_values", score, target, detail, cells, vec![]));
+        findings.push(Finding { pairs, stretches, ..Finding::of("copied_values", score, target, detail, cells, vec![]) });
     }
     let notes = if skipped > 0 { vec![format!("{skipped} 类四值片段各出现超过 {MAX_SEED_OCCURRENCES} 次，作为高频重复片段未展开错位序列配对。")] } else { vec![] };
     Found { findings, notes }
@@ -762,6 +792,19 @@ mod tests {
     fn ascending(mut values: Vec<f64>) -> Vec<f64> {
         values.sort_by(f64::total_cmp);
         values
+    }
+
+    #[test]
+    fn one_exception_in_a_coarse_row_is_left_unmarked() {
+        let mut data: Vec<_> = (0..9).map(|i| column("value", vec![format!("{}.5", 700 + i * 4 % 13); 2])).collect();
+        data[4].cells[1] = "800".into();
+        let found = runs(&data);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].cells.len(), 16);
+        assert!(!found[0].cells.iter().any(|c| c.0 == 4));
+        assert_eq!(found[0].pairs[4], [(4, 0), (4, 1)]);
+        data[2].cells[1] = "801".into();
+        assert!(runs(&data).is_empty());
     }
 
     #[test]

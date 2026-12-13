@@ -26,12 +26,24 @@ const RUN_DIGITS: f64 = 10.0;
 /// place in `sheets`.
 pub fn cross_sheet_test(sheets: &[Sheet]) -> Vec<Finding> {
     let mut findings = shared_values(sheets);
+    // A column can mix five- and six-digit readings. The index of precise values then sees only
+    // scattered cells of the complete run. Deduplicate actual paired addresses, not whole tables.
+    let complete: HashSet<_> = findings.iter().filter(|f| !f.stretches.is_empty()).flat_map(paired_addresses).collect();
+    let mut runs = shared_runs(sheets);
+    runs.retain(|f| !paired_addresses(f).all(|key| complete.contains(&key)));
+    let covered: HashSet<_> = runs.iter().flat_map(paired_addresses).collect();
+    findings.retain(|f| !paired_addresses(f).all(|key| covered.contains(&key)));
     findings.extend(rounding_across(sheets));
-    findings.extend(shared_runs(sheets));
+    findings.extend(runs);
     findings.extend(scaled_across(sheets));
     // The sort keeps the order the checks came in where scores are equal.
     findings.sort_by(|a, b| b.score.total_cmp(&a.score));
     findings
+}
+
+fn paired_addresses(finding: &Finding) -> impl Iterator<Item = (usize, usize, usize, usize, usize, usize)> + '_ {
+    let (a, b) = (&finding.sides[0], &finding.sides[1]);
+    a.cells.iter().zip(&b.cells).map(|(&(ca, ra), &(cb, rb))| (a.table, ca, ra, b.table, cb, rb))
 }
 
 /// A finding between two tables: no cells of its own, each table's part in `sides`.
@@ -146,11 +158,18 @@ fn shared_values(sheets: &[Sheet]) -> Vec<Finding> {
         // Both tables, each with the cells that match: the page shows them side by side.
         let sides = [*left, *right].into_iter().map(|table| Side { table, cells: matches.iter().flat_map(|(a, b)| [a, b]).filter(|cell| cell.table == table).map(|cell| (cell.column, cell.row - 1)).collect(), whole: vec![] }).collect();
         let target = format!("{} ↔ {}", sheets[*left].label, sheets[*right].label);
-        findings.push(if *edited {
+        let mut finding = if *edited {
             between(ACROSS, 80.0, target, format!("{} 对数值末尾 6 位以上相同、只差一个短小数（复制后改了数字），例如：{examples}。", matches.len()), sides)
         } else {
             between(ACROSS, 60.0, target, format!("{} 个高精度数值在两张表里完全相同，例如：{examples}。如果两图声称是同一批对照，这是合理的重复展示，需要作者说明；否则是跨图复用。", values.len()), sides)
-        });
+        };
+        // The high-precision index also catches ordered runs. Promote only a complete one-to-one
+        // stretch down both columns, never the arbitrary order in which scattered matches were found.
+        if !edited && matches.windows(2).all(|w| {
+            let ((a, b), (c, d)) = (w[0], w[1]);
+            a.column == c.column && b.column == d.column && a.row + 1 == c.row && b.row + 1 == d.row
+        }) { finding.stretches.push(matches.len()) }
+        findings.push(finding);
     }
     findings
 }
@@ -201,6 +220,7 @@ struct Line<'a> {
     /// 「name」列 for a column; for a row its label, or 第 n 行.
     name: String,
     down: bool,
+    coarse: bool,
     cells: Vec<(usize, usize)>,
     texts: Vec<&'a str>,
     /// The numbers, to nine decimals; none for text, a blank or a power of ten written out.
@@ -222,7 +242,16 @@ fn shared_runs(sheets: &[Sheet]) -> Vec<Finding> {
         let rows = names.iter().map(|at| columns[*at].cells.len()).max().unwrap_or(0);
         let mut shapes: Vec<(Vec<(usize, usize)>, String, bool)> = names.iter().map(|at| ((0..columns[*at].cells.len()).map(|i| (*at, i)).collect(), format!("「{}」列", columns[*at].name), true)).collect();
         shapes.extend((0..rows).map(|i| (names.iter().filter(|at| i < columns[**at].cells.len()).map(|at| (*at, i)).collect(), row_name(&labels, i), false)));
-        for (cells, name, down) in shapes {
+        // The ordinary search omits discrete columns. A long ordered match is informative even on a
+        // half-unit grid. Keep its seeds separate so common scores never crowd out a precise run.
+        let ordinary = shapes.len();
+        for (at, column) in columns.iter().enumerate() {
+            if column.cells.len() < 10 || names.contains(&at) || !super::runs::read(column) || super::cells::sorted(&column.cells)
+                || !super::cells::discrete(&column.cells) || !column.cells.iter().filter_map(|v| number(v)).any(|v| v.fract() != 0.) { continue }
+            shapes.push(((0..column.cells.len()).map(|i| (at, i)).collect(), format!("「{}」列", column.name), true));
+        }
+        for (n, (cells, name, down)) in shapes.into_iter().enumerate() {
+            let coarse = n >= ordinary;
             let texts: Vec<&str> = cells.iter().map(|(column, i)| columns[*column].cells[*i].trim()).collect();
             let values: Vec<Option<f64>> = texts.iter().map(|text| number(text).filter(|_| !text.contains(['e', 'E']))).collect();
             let mut numbers: Vec<f64> = values.iter().flatten().copied().collect();
@@ -231,15 +260,15 @@ fn shared_runs(sheets: &[Sheet]) -> Vec<Finding> {
             let grain = grain(&texts.iter().zip(&values).filter(|(_, value)| value.is_some()).map(|(text, _)| text.to_string()).collect::<Vec<_>>());
             let (low, high) = (percentile(&numbers, 0.1), percentile(&numbers, 0.9));
             let digits = ((high - low) / grain(low.abs().max(high.abs())) + 1.0).log10();
-            lines.push(Line { table, name, down, cells, texts, values: values.iter().map(|value| value.map(rounded)).collect(), digits });
+            lines.push(Line { table, name, down, coarse, cells, texts, values: if coarse { values } else { values.iter().map(|value| value.map(rounded)).collect() }, digits });
         }
     }
     // Where each four values in a row stand: a run is looked for from every place two lines share four.
-    let mut index: Ordered<[u64; 4], Vec<(usize, usize)>> = Ordered::new();
+    let mut index: Ordered<(bool, [u64; 4]), Vec<(usize, usize)>> = Ordered::new();
     for (k, line) in lines.iter().enumerate() {
         for (s, window) in line.values.windows(4).enumerate() {
             let Some(window) = window.iter().copied().collect::<Option<Vec<f64>>>() else { continue };
-            if distinct(&window) >= 3 && !ladder(&window) { index.entry([window[0].to_bits(), window[1].to_bits(), window[2].to_bits(), window[3].to_bits()]).push((k, s)) }
+            if distinct(&window) >= 3 && !ladder(&window) { index.entry((line.coarse, [window[0].to_bits(), window[1].to_bits(), window[2].to_bits(), window[3].to_bits()])).push((k, s)) }
         }
     }
     let mut runs: Ordered<(usize, usize, usize, usize), usize> = Ordered::new();
@@ -270,10 +299,14 @@ fn shared_runs(sheets: &[Sheet]) -> Vec<Finding> {
     for ((ka, kb, sa, sb), length) in longest {
         let (a, b) = (&lines[*ka], &lines[*kb]);
         let run: Vec<f64> = a.values[*sa..sa + length].iter().flatten().copied().collect();
+        if a.coarse && (*length < 10 || distinct(&run) < 6 || !run.iter().any(|v| v.fract() != 0.)
+            || a.texts[*sa..sa + length] != b.texts[*sb..sb + length]) { continue }
         // A sorted run (cluster ids 0, 0, 1, 1, 2 …) holds far less than its length.
         if (*length as f64) * a.digits.min(b.digits) < RUN_DIGITS || ladder(&run) || run.windows(2).all(|pair| pair[1] - pair[0] >= 0.0) || run.windows(2).all(|pair| pair[1] - pair[0] <= 0.0) { continue }
-        // Values of six digits: the match of single values tells these.
-        if a.texts[*sa..sa + length].iter().filter(|text| significant(text) >= 6 && !small_ratio(text)).count() >= 3 { continue }
+        // Do not promote readings that only coincide after the seed index rounded them.
+        if a.texts[*sa..sa + length].iter().zip(&b.texts[*sb..sb + length]).any(|(x, y)| {
+            x != y && !matches!((super::cells::Dec::read(x), super::cells::Dec::read(y)), (Some(a), Some(b)) if a.reduced() == b.reduced())
+        }) { continue }
         let cells: HashSet<(usize, usize, usize)> = a.cells[*sa..sa + length].iter().map(|(column, i)| (a.table, *column, *i)).chain(b.cells[*sb..sb + length].iter().map(|(column, i)| (b.table, *column, *i))).collect();
         if cells.is_subset(&shown) { continue }
         shown.extend(cells);
@@ -297,9 +330,10 @@ fn shared_runs(sheets: &[Sheet]) -> Vec<Finding> {
             Side { table: left, cells: matches.iter().flat_map(|(ka, _, sa, _, n)| lines[*ka].cells[*sa..sa + n].iter().copied()).collect(), whole: vec![] },
             Side { table: right, cells: matches.iter().flat_map(|(_, kb, _, sb, n)| lines[*kb].cells[*sb..sb + n].iter().copied()).collect(), whole: vec![] },
         ];
-        findings.push(between(ACROSS, 60.0, format!("{left_label} ↔ {right_label}"), format!(
-            "{} 段数值在两张表里按同样的顺序原样出现（最长 {} 个）。例如 {examples}。单个整数或一两位小数相同很常见，一整段按顺序相同就不是巧合。如果两图声称是同一批样本或共用对照，这是合理的重复展示，需要作者说明；否则是跨图复用。",
-            matches.len(), matches[0].4), sides));
+        let stretches = matches.iter().map(|m| m.4).collect();
+        findings.push(Finding { stretches, ..between(ACROSS, 60.0, format!("{left_label} ↔ {right_label}"), format!(
+            "{} 段数值在两张表里按同样的顺序原样出现（最长 {} 个）。例如 {examples}。请核对样本顺序、读数精度及两图是否共用对照。",
+            matches.len(), matches[0].4), sides) });
     }
     findings
 }
@@ -477,6 +511,19 @@ mod tests {
     }
 
     #[test]
+    fn coarse_columns_need_a_long_varied_ordered_run() {
+        let readings = |start| (start..start + 15).map(|i: usize| (500. + (i * 7 % 17) as f64 / 2.).to_string()).collect();
+        let first = held("x", readings(0));
+        let mut second = held("y", readings(1));
+        let compare = |other: &Column| across(&[("first", vec![first.clone()]), ("second", vec![other.clone()])]);
+        let found = compare(&second);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].sides, vec![side(0, 0, 1..15), side(1, 0, 0..14)]);
+        second.cells.swap(6, 7);
+        assert!(compare(&second).is_empty());
+    }
+
+    #[test]
     fn reuse_between_tables_is_found_and_ratios_are_not() {
         let fig1 = vec![Column::new("WT", &["0.902304738006", "1.0155225125", "1.22735751927", "3.053435"])];
         // Digits edited; 3.053435 is 400/131.
@@ -498,7 +545,7 @@ mod tests {
         // The volumes, not the day axis both have.
         let found = across(&[("Fig1", fig1.clone()), ("Fig4", fig4.clone())]);
         assert_eq!(found.iter().map(|f| (f.kind.as_str(), f.target.as_str(), f.score)).collect::<Vec<_>>(), vec![("copied_across_sheets", "Fig1 ↔ Fig4", 60.0)]);
-        assert_eq!(found[0].detail, "1 段数值在两张表里按同样的顺序原样出现（最长 6 个）。例如 Fig1 「Vehicle」列第 1–6 行 ↔ Fig4 「Control」列第 3–8 行：220、188、122、166、128、166。单个整数或一两位小数相同很常见，一整段按顺序相同就不是巧合。如果两图声称是同一批样本或共用对照，这是合理的重复展示，需要作者说明；否则是跨图复用。");
+        assert_eq!(found[0].detail, "1 段数值在两张表里按同样的顺序原样出现（最长 6 个）。例如 Fig1 「Vehicle」列第 1–6 行 ↔ Fig4 「Control」列第 3–8 行：220、188、122、166、128、166。请核对样本顺序、读数精度及两图是否共用对照。");
         assert_eq!(found[0].sides, vec![side(0, 0, 0..6), side(1, 0, 2..8)]);
         // The rows as each file numbers them: one table from its third row, the other stored a group to a row.
         let (below, sideways) = (Place { along: (3..10).map(|n| n.to_string()).collect(), ..Default::default() }, Place { sideways: true, along: "BCDEFGHI".chars().map(String::from).collect(), ..Default::default() });

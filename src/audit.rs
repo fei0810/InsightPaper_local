@@ -10,8 +10,8 @@
 //! The column is read by parts (`Shown`): the leads, each with the cells it is about as the file has them; the
 //! tables that were read and what the rules say of what they did; and what the paper says of its data. What the
 //! person does is `Cmd::Audit(Do)`: strike a lead out, unfold its cells, go to the paper's sentence a reading goes
-//! by, hand a lead or the whole record to the conversation. One lead is the one gone to (`Checking::current`, by a
-//! click or the arrows), its cells unfolded; those struck out stand folded at the list's end. Everywhere a lead is
+//! by, hand a lead or the whole record to the conversation. The list and its evidence (`audit_evidence.rs`)
+//! follow the same filtered order by click or by the arrows. Everywhere a lead is
 //! shown it is said to be a lead and no conclusion.
 //!
 //! Going back to the choice of tables from the leads (`Do::Back`) only looks at it again: the leads are there until
@@ -30,6 +30,10 @@ use wisp_core::ai;
 use wisp_core::audit::{self, cells, screen, Auditing, Given, Kind, Lead, Material, Outcome, Outside, Plan, Progress, Reading, Script, State};
 use wisp_core::settings::Task;
 
+#[path = "audit_evidence.rs"]
+mod evidence;
+pub use evidence::Group;
+
 /// How long the tables wait for a database to say what their paper is.
 const LOOKED_UP: std::time::Duration = std::time::Duration::from_secs(4);
 /// Steps done at once: the parts of the leads go to the model side by side.
@@ -46,6 +50,7 @@ const ROW_W: f32 = 44.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
     Leads,
+    Explore,
     /// The files and tables read, and what the rules say of what they did.
     Tables,
     /// What the paper says of its data.
@@ -62,8 +67,15 @@ pub enum Do {
     Show(Shown),
     /// Strike a lead out, or take it up again.
     Cut(usize, bool),
-    /// A lead gone to with its cells unfolded, or they folded again.
+    /// A lead and the subset of leads being inspected.
     Detail(usize),
+    CompareOrder(usize, usize),
+    Filter(Option<Group>),
+    Cells,
+    Pair(usize),
+    Stretch(usize),
+    Rule,
+    List,
     /// The leads struck out unfolded at the list's end, or folded; what else leaves such marks, likewise.
     Struck,
     About,
@@ -137,7 +149,17 @@ pub(crate) struct Checking {
     shown: Option<Shown>,
     /// The lead gone to, and whether its cells are unfolded.
     pub current: Option<usize>,
+    group: Option<Group>,
+    // Keep the selection and filter of each list when reading the other one or visiting a table.
+    exploring: bool,
+    other: (Option<usize>, Option<Group>),
     cells: bool,
+    pair: Option<usize>,
+    stretch: usize,
+    rule: bool,
+    list_only: bool,
+    detail: ScrollHandle,
+    list: ScrollHandle,
     /// The leads struck out are unfolded; what else leaves such marks is.
     struck: bool,
     about: bool,
@@ -152,10 +174,13 @@ pub(crate) struct Checking {
 }
 
 impl Checking {
-    pub(crate) fn new(run: Auditing, pending: Option<Pending>) -> Checking {
+    pub(crate) fn new(mut run: Auditing, pending: Option<Pending>) -> Checking {
+        run.separate_exploration();
         // Read back with steps waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = pending.is_none() && !run.queue().is_empty();
-        Checking { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), held: Held::default(), shown: None, current: None, ticks: (vec![], vec![]), cuts: vec![], cells: false, struck: false, about: false, before: None, ran: false, scroll: ScrollHandle::new() }
+        let mut ck = Checking { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), held: Held::default(), shown: None, current: None, ticks: (vec![], vec![]), cuts: vec![], exploring: false, other: (None, None), group: None, cells: true, pair: None, stretch: 0, rule: false, list_only: false, detail: ScrollHandle::new(), list: ScrollHandle::new(), struck: false, about: false, before: None, ran: false, scroll: ScrollHandle::new() };
+        ck.current = ck.order().first().copied();
+        ck
     }
 
     /// Whether it is at work: its paper being taken in, steps under way, the next about to be handed out, or steps
@@ -173,7 +198,11 @@ impl Checking {
 
     /// What was screened is put away, and the tables wait to be chosen.
     pub(crate) fn chosen_anew(&mut self) {
-        (self.shown, self.current, self.cells, self.struck, self.before, self.script, self.error) = (None, None, false, false, None, None, String::new());
+        (self.shown, self.current, self.struck, self.before, self.script, self.error) = (None, None, false, None, None, String::new());
+        (self.stretch, self.rule) = (0, false);
+        (self.exploring, self.other) = (false, (None, None));
+        (self.group, self.pair, self.list_only, self.cells) = (None, None, false, true);
+        (self.list, self.detail, self.scroll) = (ScrollHandle::new(), ScrollHandle::new(), ScrollHandle::new());
         (self.ticks, self.cuts) = ((vec![], vec![]), vec![]);
     }
 
@@ -199,18 +228,81 @@ impl Checking {
 
     /// The leads not looked at yet; with the module on show the one gone to is being looked at.
     pub(crate) fn unseen(&self, on_show: bool) -> usize {
-        self.run.unseen() - usize::from(on_show && self.current.and_then(|id| self.run.lead(id)).is_some_and(|lead| lead.open() && !lead.seen))
+        let direct = if self.exploring { self.other.0 } else { self.current };
+        self.run.unseen() - usize::from(on_show && direct.and_then(|id| self.run.lead(id)).is_some_and(|lead| lead.open() && !lead.seen))
     }
 
-    /// The leads in the order they are read: those to check, then those a model found explained, then, where they
-    /// are unfolded, those struck out.
+    pub(crate) fn entries(&self) -> &[Lead] {
+        if self.exploring { &self.run.exploration.leads } else { &self.run.leads }
+    }
+
+    fn in_list(&self) -> bool {
+        matches!(self.showing(), Shown::Leads | Shown::Explore)
+    }
+
+    fn show(&mut self, shown: Shown) {
+        if self.showing() != shown { self.scroll = ScrollHandle::new() }
+        self.shown = Some(shown);
+        if !self.in_list() || self.exploring == (shown == Shown::Explore) { return }
+        self.exploring = !self.exploring;
+        std::mem::swap(&mut self.current, &mut self.other.0);
+        std::mem::swap(&mut self.group, &mut self.other.1);
+        self.list = ScrollHandle::new();
+        self.struck = false;
+        self.select(self.current);
+    }
+
+    fn detail(&mut self, id: usize) {
+        let exploratory = self.run.exploration.leads.iter().any(|l| l.id == id);
+        self.show(if exploratory { Shown::Explore } else { Shown::Leads });
+        if !self.order().contains(&id) { self.group = None }
+        self.select(Some(id));
+    }
+
+    fn record(&self) -> String {
+        if self.showing() == Shown::Explore { self.run.exploration.record() } else { self.run.record() }
+    }
+
+    /// Open ordered repetitions come first even if a higher scoring test ran earlier.
+    /// An explanation takes precedence over priority. The list and keyboard use the same order.
     fn order(&self) -> Vec<usize> {
-        let of = |belongs: &dyn Fn(&Lead) -> bool| self.run.leads.iter().filter(|lead| belongs(lead)).map(|lead| lead.id).collect::<Vec<_>>();
-        [of(&|lead| !lead.cut && lead.reading != Reading::Explained), of(&|lead| !lead.cut && lead.reading == Reading::Explained)].concat()
+        let mut leads: Vec<_> = self.entries().iter().filter(|l| !l.cut && self.group.is_none_or(|g| g == Group::of(l))).collect();
+        if !self.exploring { leads.sort_by_key(|l| (l.reading == Reading::Explained, l.priority())) }
+        leads.iter().map(|l| l.id).collect()
+    }
+
+    fn select(&mut self, id: Option<usize>) {
+        let order = self.order();
+        let next = id.filter(|i| order.contains(i)).or_else(|| order.first().copied());
+        if let Some(old) = self.current { self.run.see(old) }
+        self.current = next;
+        if let Some(id) = next {
+            self.run.see(id);
+            if let Some(row) = order.iter().position(|i| *i == id) { self.list.scroll_to_item(row) }
+        }
+        (self.stretch, self.rule) = (0, false);
+        (self.pair, self.cells, self.list_only, self.detail) = (None, true, false, ScrollHandle::new());
+    }
+
+    fn strike(&mut self, id: usize, cut: bool) {
+        if !self.entries().iter().any(|l| l.id == id) { return }
+        let order = self.order();
+        self.cuts.retain(|one| *one != id);
+        if cut { self.cuts.push(id) }
+        self.run.cut(id, cut);
+        self.run.see(id);
+        if cut && self.current == Some(id) {
+            let next = stepped(&order, Some(id), Nav::Down).or_else(|| stepped(&order, Some(id), Nav::Up));
+            if next.is_none() { self.group = None }
+            self.select(next);
+        } else if !cut {
+            if !self.order().contains(&id) { self.group = None }
+            self.select(Some(id));
+        }
     }
 
     /// The part on show: the one chosen, else the leads.
-    fn showing(&self) -> Shown {
+    pub(crate) fn showing(&self) -> Shown {
         self.shown.filter(|shown| *shown != Shown::Paper || self.run.brief.is_some()).unwrap_or(Shown::Leads)
     }
 }
@@ -552,22 +644,40 @@ impl Workspace {
                 return self.audit_pump(cx);
             }
             Do::Show(shown) => {
-                if ck.shown != Some(shown) { ck.scroll = ScrollHandle::new() }
-                ck.shown = Some(shown);
+                ck.show(shown);
                 return cx.notify();
             }
-            Do::Cut(id, cut) => {
-                ck.cuts.retain(|one| *one != id);
-                if cut { ck.cuts.push(id) }
-                ck.run.cut(id, cut);
-                ck.run.see(id);
-                if cut && ck.current == Some(id) { ck.current = None }
+            Do::Cut(id, cut) => ck.strike(id, cut),
+            Do::Detail(id) => ck.detail(id),
+            Do::CompareOrder(id, stretch) => {
+                ck.detail(id);
+                ck.stretch = stretch;
             }
-            Do::Detail(id) => {
-                let left = ck.current.filter(|left| *left != id);
-                ck.cells = left.is_some() || ck.current.is_none() || !ck.cells;
-                ck.current = Some(id);
-                for seen in left.into_iter().chain([id]) { ck.run.see(seen) }
+            Do::Filter(group) => {
+                ck.group = group;
+                ck.list = ScrollHandle::new();
+                ck.select(ck.current);
+            }
+            Do::Cells => {
+                ck.cells = !ck.cells;
+                return cx.notify();
+            }
+            Do::Pair(at) => {
+                ck.pair = (ck.pair != Some(at)).then_some(at);
+                ck.cells = true;
+                return cx.notify();
+            }
+            Do::Stretch(at) => {
+                (ck.stretch, ck.pair) = (at, None);
+                return cx.notify();
+            }
+            Do::Rule => {
+                ck.rule = !ck.rule;
+                return cx.notify();
+            }
+            Do::List => {
+                ck.list_only = !ck.list_only;
+                return cx.notify();
             }
             Do::Struck => {
                 ck.struck = !ck.struck;
@@ -584,7 +694,7 @@ impl Workspace {
             Do::Hand(lead) => {
                 let text = match lead {
                     Some(id) => ck.run.lead(id).map(|lead| lead_in_words(&ck.run, lead)).unwrap_or_default(),
-                    None => ck.run.record(),
+                    None => ck.record(),
                 };
                 if text.is_empty() { return }
                 // What is handed to a folded conversation is seen arriving there: it comes back.
@@ -600,7 +710,7 @@ impl Workspace {
                 return self.ask_library(cx);
             }
             Do::Copy => {
-                cx.write_to_clipboard(ClipboardItem::new_string(ck.run.record()));
+                cx.write_to_clipboard(ClipboardItem::new_string(ck.record()));
                 return self.say(t("核查记录已复制。"), cx);
             }
         }
@@ -609,27 +719,19 @@ impl Workspace {
 
     /// An arrow among the leads: the one before or after is gone to, its cells unfolded, and stands in the view.
     pub(crate) fn audit_walk(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        let Some(ck) = self.lib.as_mut().and_then(|lib| lib.auditing.as_mut()).filter(|ck| ck.showing() == Shown::Leads) else { return };
+        let Some(ck) = self.lib.as_mut().and_then(|lib| lib.auditing.as_mut()).filter(|ck| ck.in_list()) else { return };
         let order = ck.order();
         let Some(to) = stepped(&order, ck.current, nav) else { return };
-        let left = ck.current.replace(to);
-        ck.cells = true;
-        for seen in left.into_iter().chain([to]) { ck.run.see(seen) }
-        self.audit_reveal(cx);
+        ck.select(Some(to));
         self.audit_keep(cx);
     }
 
     /// X: the lead gone to is struck out, and the next one gone to; at the list's end the one before it.
     pub(crate) fn audit_strike(&mut self, cx: &mut Context<Self>) {
-        let Some(ck) = self.lib.as_mut().and_then(|lib| lib.auditing.as_mut()).filter(|ck| ck.showing() == Shown::Leads) else { return };
+        let Some(ck) = self.lib.as_mut().and_then(|lib| lib.auditing.as_mut()).filter(|ck| ck.in_list()) else { return };
         let order = ck.order();
         let Some(id) = ck.current.filter(|id| order.contains(id)) else { return };
-        ck.current = stepped(&order, Some(id), Nav::Down).or_else(|| stepped(&order, Some(id), Nav::Up));
-        ck.cells = true;
-        ck.run.cut(id, true);
-        ck.cuts.push(id);
-        for seen in [Some(id), ck.current].into_iter().flatten() { ck.run.see(seen) }
-        self.audit_reveal(cx);
+        ck.strike(id, true);
         self.audit_keep(cx);
     }
 
@@ -640,19 +742,11 @@ impl Workspace {
         if choosing {
             if !ck.tick_back(back) { return }
         } else {
-            let Some(id) = (back && ck.showing() == Shown::Leads).then(|| ck.cuts.pop()).flatten() else { return };
-            ck.run.cut(id, false);
-            ck.current = Some(id);
-            self.audit_reveal(cx);
+            if !back || !ck.in_list() { return }
+            let Some(id) = ck.cuts.iter().rev().copied().find(|id| ck.entries().iter().any(|l| l.id == *id)) else { return };
+            ck.strike(id, false);
         }
         self.audit_keep(cx);
-    }
-
-    /// The lead gone to is brought into the view, its head at the top.
-    fn audit_reveal(&self, cx: &mut Context<Self>) {
-        let keys: Vec<Option<usize>> = self.audit_rows(cx).into_iter().map(|(lead, _)| lead).collect();
-        let Some(ck) = self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()) else { return };
-        if let Some(row) = keys.iter().position(|lead| lead.is_some() && *lead == ck.current) { ck.scroll.scroll_to_top_of_item(row) }
     }
 
     /// The tables' record in the column: the files being read, the rules at work, and once the tables were screened
@@ -662,13 +756,18 @@ impl Workspace {
         let rows = self.audit_rows(cx);
         let foot = self.audit_foot(cx);
         let Some(ck) = self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()) else { return (div(), None) };
-        // The column of text has its width in pixels, in a row that centres it (see `render_referee`).
+        let leads = ck.in_list() && !ck.entries().is_empty() && ck.pending.is_none() && ck.error.is_empty() && !tabs.is_empty();
         let read = (width - 48.).clamp(120., READ_W);
-        let column = |inner: Div| div().flex().justify_center().child(inner.flex_none().w(px(read)));
+        let body = if leads {
+            self.audit_leads(ck, width, rows, cx).into_any_element()
+        } else {
+            div().id("audit-record").flex_1().min_h_0().overflow_y_scroll().track_scroll(&ck.scroll).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(8.))
+                .children(rows.into_iter().map(|row| div().flex().flex_none().justify_center().child(div().flex().flex_none().flex_col().w(px(read)).child(row)))).into_any_element()
+        };
         let page = div().flex().flex_col().flex_1().min_h_0()
-            .when(!tabs.is_empty(), |d| d.child(div().flex_none().px(px(20.)).py(px(9.)).border_b_1().border_color(Theme::line()).child(column(div().flex().flex_wrap().items_center().gap(px(6.)).children(tabs)))))
-            .child(div().id("audit-record").flex_1().min_h_0().overflow_y_scroll().track_scroll(&ck.scroll).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(8.))
-                .children(rows.into_iter().map(|(_, row)| column(div().flex().flex_col().child(row)))));
+            .when(!tabs.is_empty(), |d| d.child(div().flex().flex_none().flex_wrap().items_center().gap(px(6.)).px(px(16.)).py(px(8.)).border_b_1().border_color(Theme::line()).children(tabs)
+                .when(leads && !ck.exploring && width >= 800., |d| d.child(div().flex_1()).child(div().text_size(text_px(11.5)).text_color(Theme::text_secondary()).child(t(audit::DISCLAIMER))))))
+            .child(body);
         (page, foot)
     }
 
@@ -697,6 +796,13 @@ impl Workspace {
                 format!("{files} · {}", tf!("已选 {} / {} 张表", "{} of {} tables chosen", picked, all))
             }
             2 => format!("{files} · {}", t("正在按规则筛查")),
+            _ if ck.showing() == Shown::Explore => {
+                let search = &run.exploration;
+                if search.compared == 0 { return t("探索 · 不计分").into() }
+                let mut words = tf!("重排搜索比较了 {} 对列", "Tested {} column pairs", search.compared);
+                if search.left_out > 0 { words += &tf!(" · {} 条未列出", " · {} omitted", search.left_out) }
+                words
+            }
             _ => {
                 let (_, explained, cut) = run.counts();
                 let unseen = ck.unseen(true);
@@ -749,6 +855,9 @@ impl Workspace {
             tab("audit-tab-leads", showing == Shown::Leads, "线索", lead_mark, Do::Show(Shown::Leads), self, cx).into_any_element(),
             tab("audit-tab-tables", showing == Shown::Tables, "数据表", count(run.sheets.len()), Do::Show(Shown::Tables), self, cx).into_any_element(),
         ];
+        if !run.exploration.empty() {
+            tabs.insert(1, tab("audit-tab-explore", showing == Shown::Explore, "探索性线索", count(run.exploration.leads.iter().filter(|l| !l.cut).count()), Do::Show(Shown::Explore), self, cx).into_any_element());
+        }
         let reading = run.state_of(Kind::Read);
         if run.brief.is_some() || reading.is_some() {
             let mark: Option<AnyElement> = match reading {
@@ -761,13 +870,13 @@ impl Workspace {
         tabs
     }
 
-    /// What the part of the record on show reads, top to bottom, each with the lead it is when it is one.
-    fn audit_rows(&self, cx: &mut Context<Self>) -> Vec<(Option<usize>, AnyElement)> {
+    /// Record rows, or notices above the selected lead.
+    fn audit_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(ck) = self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()) else { return vec![] };
         let run = &ck.run;
         let quiet = |words: String| div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(words);
         let working = |key: &'static str, words: String| div().flex().items_center().gap(px(8.)).py(px(24.)).text_size(text_px(13.)).text_color(Theme::text_secondary()).child(ui::spinner(key, 14., Theme::accent())).child(words).into_any_element();
-        let one = |row: AnyElement| vec![(None, row)];
+        let one = |row: AnyElement| vec![row];
         if ck.pending.is_some() { return one(working("audit-taking", t("正在读入论文，读完就开始读数据表…").into())) }
         if !ck.error.is_empty() { return one(ui::error_line(&ck.error).into_any_element()) }
         let mut rows: Vec<AnyElement> = vec![];
@@ -784,18 +893,10 @@ impl Workspace {
                 State::Waiting if ck.stopped => quiet(if kind == Kind::Find { t("还没有读入数据表。").into() } else { t("还没有开始筛查。").into() }).into_any_element(),
                 _ => working("audit-working", ck.doing.get(&at).cloned().unwrap_or_else(|| t("读入数据表…").into())),
             });
-            return rows.into_iter().map(|row| (None, row)).collect();
+            return rows;
         }
-        let mut leads: Vec<(usize, usize)> = vec![];
         match ck.showing() {
             Shown::Leads => {
-                // What a lead is, always; what else leaves such marks, under a fold.
-                rows.push(div().flex().flex_col().gap(px(4.))
-                    .child(div().flex().flex_wrap().items_start().gap_x(px(12.)).gap_y(px(2.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary())
-                        .child(div().child(t(audit::DISCLAIMER)))
-                        .child(fold_line("audit-about", tn!("筛查了 {n} 张表", "{n} screened", run.sheets.len(), "table"), ck.about).on_click(self.on(Cmd::Audit(Do::About), cx))))
-                    .when(ck.about, |d| d.child(quiet(format!("{}{}", t("单位换算、四舍五入、派生的统计表都会留下同样的痕迹。"), t("每张表查了什么、没有做什么，在「数据表」里。")))))
-                    .into_any_element());
                 if run.pages == 0 && !run.pdf.is_empty() { rows.push(quiet(t("这份 PDF 没有读出文字（多半是扫描件）：只核查了数据表，没有对照论文。").into()).into_any_element()) }
                 // The model's part that did not come: what went wrong the same way several times is said once.
                 let mut failed: Vec<(Kind, &str, usize)> = vec![];
@@ -809,111 +910,22 @@ impl Workspace {
                     let name = if times > 1 { format!("{} × {times}", t(step_label(kind))) } else { t(step_label(kind)).to_string() };
                     rows.push(ui::error_line(&tf!("{}：{}", "{}: {}", name, crate::i18n::reasons(error))).into_any_element());
                 }
-                if run.leads.is_empty() {
+                if run.leads.is_empty() && !run.exploration.leads.is_empty() {
+                    rows.push(quiet(t("本次没有常规线索。可在「探索性线索」查看重排或公式匹配。").into()).into_any_element());
+                } else if run.leads.is_empty() {
                     rows.push(div().py(px(18.)).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()).child(t("规则没有筛出线索。通过筛查不等于数据真实。")).into_any_element());
-                    return rows.into_iter().map(|row| (None, row)).collect();
+                    return rows;
                 }
-                let score = run.score();
-                rows.push(div().flex().items_start().gap(px(8.)).pt(px(4.))
-                    .child(ui::chip(tf!("最强的线索：{}", "Strongest lead: {}", t(audit::band_label(score))), band_colour(score), Theme::bg_sunken()).flex_none())
-                    .child(div().flex_1().min_w_0().text_size(text_px(12.5)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(t(screen::conclusion(score))))
-                    .into_any_element());
-                // What still wants checking first; what a model found explained after it; what was struck out folded at the end.
-                let groups: [(&str, Box<dyn Fn(&&Lead) -> bool>); 2] = [("待核对", Box::new(|lead| !lead.cut && lead.reading != Reading::Explained)), ("模型认为有合理解释", Box::new(|lead| !lead.cut && lead.reading == Reading::Explained))];
-                for (name, belongs) in groups {
-                    let of: Vec<&Lead> = run.leads.iter().filter(|lead| belongs(lead)).collect();
-                    if of.is_empty() { continue }
-                    rows.push(ui::caption(SharedString::from(format!("{} {}", t(name), of.len()))).pt(px(12.)).into_any_element());
-                    for lead in of {
-                        leads.push((rows.len(), lead.id));
-                        rows.push(self.audit_lead(run, lead, cx));
-                    }
-                }
-                if run.left_out > 0 { rows.push(quiet(tn!("另有 {n} 条较弱的线索没有列出。", "{n} were not listed.", run.left_out, "weaker lead")).pt(px(6.)).into_any_element()) }
-                let struck: Vec<&Lead> = run.leads.iter().filter(|lead| lead.cut).collect();
-                if !struck.is_empty() {
-                    rows.push(div().flex().pt(px(10.)).child(fold_line("audit-struck", tf!("已划掉 {}", "Struck out {}", struck.len()), ck.struck).on_click(self.on(Cmd::Audit(Do::Struck), cx))).into_any_element());
-                    if ck.struck { for lead in struck { rows.push(self.audit_lead(run, lead, cx)) } }
-                }
-                if !ck.busy() && run.leads.iter().any(|lead| !lead.cut) {
-                    rows.push(div().flex().items_center().gap(px(10.)).pt(px(18.)).pb(px(24.))
-                        .child(ui::secondary_button("audit-digest", t("让助手写核查说明")).on_click(self.on(Cmd::Audit(Do::Digest), cx)))
-                        .child(div().flex_1().min_w_0().text_size(text_px(11.5)).text_color(Theme::text_tertiary()).child(t("划掉的线索不会交过去。每一条都请对照原始记录再下判断。")))
-                        .into_any_element());
+            }
+            Shown::Explore => {
+                if run.exploration.leads.is_empty() {
+                    rows.push(quiet(t("本次搜索没有找到满足条件的探索性线索。").into()).into_any_element());
                 }
             }
             Shown::Tables => self.audit_table_rows(&mut rows, cx),
             Shown::Paper => self.audit_paper_rows(&mut rows, cx),
         }
-        rows.into_iter().enumerate().map(|(n, row)| (leads.iter().find(|(at, _)| *at == n).map(|(_, id)| *id), row)).collect()
-    }
-
-    /// One lead as a card: its number and what it is, where it is, what the rule says, how a model read it, and
-    /// under a fold the cells themselves as the file has them.
-    fn audit_lead(&self, run: &Auditing, lead: &Lead, cx: &mut Context<Self>) -> AnyElement {
-        let id = lead.id;
-        let Some(ck) = self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()) else { return div().into_any_element() };
-        let current = ck.current == Some(id) && !lead.cut;
-        let open = current && ck.cells;
-        let act = |key: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(SharedString::from(format!("{key}-{id}")), icon, Theme::text_tertiary(), tip).on_click(this.on(Cmd::Audit(cmd), cx));
-        let number = div().flex_none().w(text_px(NUMBER_W)).h(text_px(22.)).flex().items_center().justify_center().rounded(px(5.)).bg(Theme::bg_sunken())
-            .text_size(text_px(11.5)).font_weight(FontWeight::MEDIUM).text_color(if lead.cut { Theme::text_tertiary() } else { band_colour(lead.score) })
-            .child(format!("T{id}"));
-        let title = format!("{} · {}", t(cells::kind_label(&lead.kind)), lead.target);
-        let head = div().flex().items_start().gap(px(8.))
-            .child(number)
-            .child(self.selectable_marked_or_click(format!("audit-lead-title-{id}"), title, vec![], Cmd::Audit(Do::Detail(id)), cx).flex_1().min_w_0().text_size(text_px(14.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(if lead.cut { Theme::text_tertiary() } else { Theme::text() }).when(lead.cut, |d| d.line_through()))
-            .children((lead.reading != Reading::Unread && !lead.cut).then(|| ui::chip(t(lead.reading.label()), reading_colour(lead.reading), Theme::bg_sunken()).flex_none()))
-            .child(act("audit-lead-cut", if lead.cut { "undo-2" } else { "x" }, if lead.cut { t("恢复这条线索").to_string() } else { t("划掉（X）：核对过了，或者不必看；交给对话或复制时不带它").to_string() }, Do::Cut(id, !lead.cut), self, cx));
-        // The line in the margin marks the one gone to: nothing in the card moves when it comes or goes.
-        let card = div().relative().flex().flex_col().gap(px(6.)).py(px(10.)).border_b_1().border_color(Theme::line()).when(current, |d| d.child(current_mark())).child(head);
-        if lead.cut { return card.into_any_element() }
-        let place = match run.sheet(lead.file, &lead.table) {
-            // A table that is its worksheet is named once.
-            Some(sheet) if sheet.worksheet == lead.table => format!("{} {}", run.table_name(lead.file, &lead.table), sheet.range),
-            Some(sheet) => format!("{} · {} {}", run.table_name(lead.file, &lead.table), sheet.worksheet, sheet.range),
-            None => run.table_name(lead.file, &lead.table),
-        };
-        let likeness = screen::likeness(&lead.kind, &lead.target, &lead.detail);
-        let note = lead.note.checked_sub(1).and_then(|at| run.brief.as_ref()?.notes.get(at));
-        let cells = if lead.block.is_some() { t("统计表").to_string() } else { tn!("{n} 个单元格", "{n}", lead.marked, "cell") };
-        let has_cells = lead.excerpt.is_some() || lead.block.is_some() || !lead.sides.is_empty();
-        let foot = div().flex().items_center().gap(px(6.)).min_h(text_px(24.))
-            .when(has_cells, |d| d.child(div().id(("audit-lead-cells", id)).flex().flex_none().items_center().gap(px(4.)).h(text_px(24.)).px(px(8.)).rounded(px(6.)).border_1().border_color(if open { Theme::accent() } else { Theme::line() }).bg(if open { Theme::accent_soft() } else { Theme::bg_body() })
-                .text_size(text_px(12.)).text_color(Theme::accent()).cursor_pointer().hover(|s| s.bg(Theme::hover()))
-                .tooltip(ui::tip(if open { t("收起") } else { t("展开：表里的这一段，标出线索说的单元格") }))
-                .child(ui::icon("layout-grid", 12., Theme::accent())).child(cells).child(ui::icon(if open { "chevron-up" } else { "chevron-down" }, 12., Theme::accent()))
-                .on_click(self.on(Cmd::Audit(Do::Detail(id)), cx))))
-            .child(div().flex_1())
-            .child(act("audit-lead-hand", "quote", t("把这条线索交给对话").into(), Do::Hand(Some(id)), self, cx));
-        let mut body = div().flex().flex_col().gap(px(6.)).pl(text_px(NUMBER_W) + px(8.))
-            .child(self.selectable(format!("audit-lead-place-{id}"), place, cx).text_size(text_px(11.5)).line_height(text_px(17.)).text_color(Theme::text_tertiary()))
-            .child(self.selectable(format!("audit-lead-detail-{id}"), lead.detail.clone(), cx).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text()));
-        if lead.reading != Reading::Unread && !lead.reason.is_empty() {
-            body = body.child(div().flex().items_start().gap(px(8.))
-                .child(div().flex_none().pt(px(1.)).text_size(text_px(11.5)).line_height(text_px(19.)).text_color(Theme::text_tertiary()).child(t("模型")))
-                .child(self.selectable(format!("audit-lead-reason-{id}"), lead.reason.clone(), cx).flex_1().min_w_0().text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_secondary())));
-        }
-        if let Some(note) = note {
-            body = body.child(div().flex().items_start().gap(px(8.)).pl(px(10.)).border_l_2().border_color(Theme::line_strong())
-                .child(self.selectable(format!("audit-lead-note-{id}"), format!("N{} {}", lead.note, note.says), cx).flex_1().min_w_0().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()))
-                .children(note.page.filter(|_| note.found).map(|page| self.audit_page_chip(format!("audit-lead-note-page-{id}").into(), page, note.quote.clone(), cx))));
-        }
-        if !lead.check.is_empty() {
-            body = body.child(div().flex().items_start().gap(px(8.))
-                .child(div().flex_none().pt(px(1.)).text_size(text_px(11.5)).line_height(text_px(19.)).text_color(Theme::text_tertiary()).child(t("该核对")))
-                .child(self.selectable(format!("audit-lead-check-{id}"), lead.check.clone(), cx).flex_1().min_w_0().text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text())));
-        }
-        body = body.child(foot);
-        if open {
-            if let Some((name, means)) = likeness { body = body.child(div().text_size(text_px(11.5)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(format!("{}：{}", t(name), t(means)))) }
-            if let Some(excerpt) = &lead.excerpt { body = body.child(excerpt_grid(format!("audit-excerpt-{id}").into(), excerpt)) }
-            if let Some(block) = &lead.block { body = body.child(block_grid(format!("audit-block-{id}").into(), block)) }
-            for (n, side) in lead.sides.iter().enumerate() {
-                body = body.child(div().pt(px(2.)).text_size(text_px(11.5)).text_color(Theme::text_tertiary()).child(run.table_name(side.file, &side.table))).child(excerpt_grid(format!("audit-side-{id}-{n}").into(), &side.excerpt));
-            }
-        }
-        card.child(body).into_any_element()
+        rows
     }
 
     /// A page of the paper as a chip that opens the PDF at a sentence.
@@ -934,12 +946,15 @@ impl Workspace {
                 .into_any_element());
             if !material.error.is_empty() { rows.push(ui::error_line(&crate::i18n::reasons(&material.error)).into_any_element()) }
             for (n, sheet) in run.sheets.iter().enumerate().filter(|(_, sheet)| sheet.file == at) {
-                let leads = run.leads.iter().filter(|lead| lead.file == at && lead.table == sheet.name && lead.open()).count();
+                let mut related = run.leads.iter().filter(|lead| lead.open() && ((lead.file == at && lead.table == sheet.name) || lead.sides.iter().any(|side| side.file == at && side.table == sheet.name)));
+                let first = related.next();
+                let leads = usize::from(first.is_some()) + related.count();
                 rows.push(div().flex().items_center().gap(px(8.)).py(px(6.)).border_b_1().border_color(Theme::line())
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.))
                         .child(self.selectable(format!("audit-sheet-{n}"), sheet.name.clone(), cx).text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()))
                         .child(quiet(tf!("{} · {} 行 × {} 列", "{} · {} rows × {} columns", sheet.range, sheet.rows, sheet.width))))
-                    .when(leads > 0, |d| d.child(ui::chip(tn!("{n} 条线索", "{n}", leads, "lead"), band_colour(sheet.score), Theme::bg_sunken()).flex_none()))
+                    .when_some(first, |d, lead| d.child(div().id(("audit-jump", n)).cursor_pointer().tooltip(ui::tip(t("查看这张表的第一条线索")))
+                        .child(ui::chip(tn!("{n} 条线索", "{n}", leads, "lead"), band_colour(lead.score), Theme::bg_sunken()).flex_none()).on_click(self.on(Cmd::Audit(Do::Detail(lead.id)), cx))))
                     .into_any_element());
             }
         }
@@ -1017,17 +1032,21 @@ pub(crate) fn grid_cell(words: &str, width: f32, colour: Hsla, fill: Option<Hsla
 pub(crate) fn excerpt_grid(key: SharedString, excerpt: &screen::Excerpt) -> Stateful<Div> {
     let head = div().flex().border_b_1().border_color(Theme::line())
         .child(div().flex_none().w(px(ROW_W)).px(px(5.)).py(px(2.)).flex().flex_col().justify_end().text_color(Theme::text_tertiary()).child(if excerpt.sideways { t("列") } else { t("行") }))
-        .children(excerpt.columns.iter().map(|column| div().flex_none().w(px(CELL_W)).px(px(5.)).py(px(2.)).flex().flex_col()
+        .children(excerpt.columns.iter().enumerate().map(|(c, column)| div().id(("audit-column", c)).tooltip(ui::tip(column.name.clone())).flex_none().w(px(CELL_W)).px(px(5.)).py(px(2.)).flex().flex_col()
             .child(div().truncate().font_weight(if column.flagged { FontWeight::MEDIUM } else { FontWeight::NORMAL }).text_color(if column.flagged { Theme::text() } else { Theme::text_secondary() }).child(SharedString::from(ui::one_line(&column.name))))
             .child(div().truncate().text_color(Theme::text_tertiary()).child(SharedString::from(column.at.clone())))));
-    let rows = excerpt.rows.iter().map(|row| {
+    let rows = excerpt.rows.iter().enumerate().map(|(r, row)| {
         div().flex().flex_col()
             // Rows left out between two that are shown.
             .when(row.gap, |d| d.child(div().pl(px(5.)).text_color(Theme::text_tertiary()).child("⋯")))
-            .child(div().flex().child(grid_cell(&row.at, ROW_W, Theme::text_tertiary(), None)).children(row.cells.iter().map(|(value, mark)| match mark {
-                2 => grid_cell(value, CELL_W, Theme::text(), Some(Theme::found())),
-                1 => grid_cell(value, CELL_W, Theme::text(), None),
-                _ => grid_cell(value, CELL_W, Theme::text_tertiary(), None),
+            .child(div().flex().child(grid_cell(&row.at, ROW_W, Theme::text_tertiary(), None)).children(row.cells.iter().enumerate().map(|(c, (value, mark))| {
+                let cell = match mark {
+                    3 => grid_cell(value, CELL_W, Theme::on_accent(), Some(Theme::accent())),
+                    2 => grid_cell(value, CELL_W, Theme::text(), Some(Theme::found())),
+                    1 => grid_cell(value, CELL_W, Theme::text(), None),
+                    _ => grid_cell(value, CELL_W, Theme::text_tertiary(), None),
+                };
+                cell.id(("audit-cell", r * excerpt.columns.len() + c)).when(!value.is_empty(), |d| d.tooltip(ui::tip(value.clone())))
             })))
     });
     div().id(key).overflow_x_scroll().rounded(px(6.)).border_1().border_color(Theme::line()).text_size(text_px(11.5)).line_height(text_px(17.))

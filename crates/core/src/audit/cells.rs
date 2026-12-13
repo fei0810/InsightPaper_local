@@ -109,6 +109,15 @@ pub struct Finding {
     pub block: Option<BlockView>,
     /// For a finding across tables: each table's part.
     pub sides: Vec<Side>,
+    /// Matched positions of a comparison within this table, including any differing entries.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<[(usize, usize); 2]>,
+    /// Length of each ordered stretch on the two sides, in comparison order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stretches: Vec<usize>,
+    /// The complete distribution from the test, even when only part of a column fits in the record.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub digits: Vec<usize>,
 }
 
 impl Finding {

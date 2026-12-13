@@ -116,7 +116,7 @@ fn main() {
     );
     println!("\n··· {stats}");
     let _ = std::fs::create_dir_all(&out);
-    for (name, body) in [("audit.md", format!("{}{stats}\n\n{}", if asking { format!("{model}。") } else { "只用规则。".into() }, run.record())), ("audit.json", serde_json::to_string_pretty(&run).unwrap_or_default())] {
+    for (name, body) in [("audit.md", format!("{}{stats}\n\n{}", if asking { format!("{model}。") } else { "只用规则。".into() }, run.record())), ("exploration.md", run.exploration.record()), ("audit.json", serde_json::to_string_pretty(&run).unwrap_or_default())] {
         let path = std::path::Path::new(&out).join(name);
         match std::fs::write(&path, body) {
             Ok(()) => println!("written: {}", path.display()),
@@ -132,6 +132,9 @@ fn said(job: &Job, outcome: &Outcome) {
             for material in &tabled.materials { println!("{}：{}", material.name, if material.error.is_empty() { format!("{} 张表", material.tables) } else { format!("!!! {}", material.error) }) }
             for sheet in &tabled.sheets { println!("    {} {}：{} 列 × {} 行，数字列 {}，{:.0} 分", sheet.name, sheet.range, sheet.width, sheet.rows, sheet.numeric, sheet.score) }
             for lead in &tabled.leads { println!("  T{} {:.0} 〔{}〕{}｜{}\n        {}", lead.id, lead.score, audit::cells::kind_label(&lead.kind), lead.table, lead.target, lead.detail) }
+            if !tabled.exploration.empty() {
+                println!("    探索性线索 {} 条，另有 {} 条未列出，不计分。", tabled.exploration.leads.len(), tabled.exploration.left_out);
+            }
             for check in &tabled.checks { println!("    · {check}") }
             if tabled.left_out > 0 { println!("    （另有 {} 条没有列出）", tabled.left_out) }
         }

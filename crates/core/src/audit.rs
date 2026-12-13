@@ -20,7 +20,7 @@
 //! keeps no table and none of the paper's text: a lead holds the part of a table it is about.
 //!
 //! A lead is something to check against the original records, never a finding of misconduct (`DISCLAIMER`):
-//! every text that leaves here says so, and a score is what leads are sorted by, not a chance of anything.
+//! every text that leaves here says so, and a score orders leads within a priority, never a probability.
 //!
 //! The window's check goes by stages (`Auditing::staged`): the files are read and cut into tables first
 //! (`Kind::Find`), the person chooses among what was found (`Candidate`, `pick`), and only what is chosen is
@@ -40,6 +40,7 @@ pub mod copies;
 pub mod dataset;
 pub mod digits;
 pub mod drawn;
+pub mod exploration;
 pub mod gray;
 pub mod handed;
 pub mod marks;
@@ -63,6 +64,7 @@ pub use crate::referee::{Script, State};
 use crate::sources;
 use cells::{BlockView, Finding, WEAK, kind_label};
 use screen::Excerpt;
+use exploration::Exploration;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -80,7 +82,7 @@ pub const NOT_DONE: &str = "没有做：PDF 和 Word 文件里的表格。图片
 const PER_TABLE: usize = 40;
 const MOST_LEADS: usize = 300;
 /// Marked cells a lead keeps, and how many of them a model is shown.
-const EVIDENCE: usize = 400;
+pub const EVIDENCE: usize = 400;
 const SHOWN_CELLS: usize = 120;
 /// Leads a model is asked about: from this score, so many in all, so many in one request.
 const REVIEW_FROM: f64 = 25.0;
@@ -256,13 +258,42 @@ pub struct Sided {
     pub excerpt: Excerpt,
 }
 
+pub const EXPLORATORY: &str = "重排、选取子集或尝试多种公式都会增加偶然匹配。这些线索单独列出，不参与核查评分和自动复核。";
+
+/// Priority controls review order and budgets, never the score assigned by a rule.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Priority {
+    Ordered,
+    Direct,
+    Exploratory,
+}
+
+// Older records do not have the boundaries of the stretches. Use the same descriptions as the
+// excerpt legend for those and for the older rules which emit multiple subtypes under one key.
+fn priority(kind: &str, target: &str, detail: &str, stretches: &[usize]) -> Priority {
+    match kind {
+        "fixed_relation" | "formula_search" | "reordered" => Priority::Exploratory,
+        "copied_across_sheets" | "copied_values" if !stretches.is_empty() => Priority::Ordered,
+        "copied_across_sheets" if detail.contains("按同样的顺序原样出现") => Priority::Ordered,
+        "copied_across_sheets" => Priority::Exploratory,
+        "copied_values" if target == "散布的重复值" || detail.contains("两行有 ") => Priority::Exploratory,
+        "copied_values" => match screen::likeness(kind, target, detail).map(|(name, _)| name) {
+            Some("整十差值" | "差值对应" | "比例对应") => Priority::Exploratory,
+            Some("数值相同") if detail.contains("逐行完全相同") || detail.contains("原序对齐") || detail.contains("段连续数值")
+                || (detail.contains("行与第 ") && detail.contains("行完全相同")) => Priority::Ordered,
+            _ => Priority::Direct,
+        },
+        _ => Priority::Direct,
+    }
+}
+
 /// A lead: what a rule found in a table, with the cells it is about, and how it was read since.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lead {
-    /// Its number in the record (T3), by strength.
+    /// Its number in the record (T3), shared across the two lists and stable on reopening.
     pub id: usize,
-    /// A key of `cells::KINDS`.
+    /// A key of `cells::KINDS`, or a permutation match from `exploration`.
     pub kind: String,
     pub file: usize,
     /// The table it is in: a name of `Auditing::sheets`.
@@ -279,6 +310,17 @@ pub struct Lead {
     /// The cells it marks, each under its address, the first `EVIDENCE`; and how many it marks in all.
     pub evidence: Vec<(String, String)>,
     pub marked: usize,
+    /// Paired addresses and readings in rule order, before evidence is sorted by row and deduplicated.
+    /// An address belongs to the side at the same index. Repeated readings need not have unique mates.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<[(String, String); 2]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stretches: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub digits: Vec<usize>,
+    /// Only a free one-to-one search has a fitted equation and both original sample sizes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched: Option<exploration::Match>,
     pub reading: Reading,
     pub reason: String,
     /// The note of the paper the reading goes by, counted from 1; 0 for none.
@@ -291,6 +333,10 @@ pub struct Lead {
 }
 
 impl Lead {
+    pub fn priority(&self) -> Priority {
+        priority(&self.kind, &self.target, &self.detail, &self.stretches)
+    }
+
     /// Whether it still counts: not struck out and not explained.
     pub fn open(&self) -> bool {
         !self.cut && self.reading != Reading::Explained
@@ -348,6 +394,8 @@ pub struct Auditing {
     pub found: Vec<Candidate>,
     pub sheets: Vec<Sheeted>,
     pub leads: Vec<Lead>,
+    #[serde(skip_serializing_if = "Exploration::empty")]
+    pub exploration: Exploration,
     /// What the rules looked at and explained, and what they did not do.
     pub checks: Vec<String>,
     /// Leads past `PER_TABLE` or `MOST_LEADS` that are not kept.
@@ -407,6 +455,7 @@ pub struct Tabled {
     pub materials: Vec<Material>,
     pub sheets: Vec<Sheeted>,
     pub leads: Vec<Lead>,
+    pub exploration: Exploration,
     pub checks: Vec<String>,
     pub left_out: usize,
 }
@@ -513,12 +562,13 @@ impl Auditing {
 
     /// What was screened and read goes; what was struck out of it is remembered.
     fn put_away(&mut self) {
-        for lead in self.leads.iter().filter(|lead| lead.cut) {
+        for lead in self.leads.iter().chain(&self.exploration.leads).filter(|lead| lead.cut) {
             let key = lead.key(&self.materials);
             if !self.struck.contains(&key) { self.struck.push(key) }
         }
         self.steps.retain(|step| step.kind == Kind::Find);
         (self.sheets, self.leads, self.left_out, self.brief) = (vec![], vec![], 0, None);
+        self.exploration = Exploration::default();
         self.checks.retain(|check| check.contains("只读了前面这些"));
     }
 
@@ -561,7 +611,7 @@ impl Auditing {
 
     /// The person went to a lead.
     pub fn see(&mut self, id: usize) {
-        if let Some(lead) = self.leads.iter_mut().find(|lead| lead.id == id) { lead.seen = true }
+        if let Some(lead) = self.leads.iter_mut().chain(&mut self.exploration.leads).find(|lead| lead.id == id) { lead.seen = true }
     }
 
     /// The leads that still count and that the person did not go to.
@@ -570,7 +620,7 @@ impl Auditing {
     }
 
     pub fn lead(&self, id: usize) -> Option<&Lead> {
-        self.leads.iter().find(|lead| lead.id == id)
+        self.leads.iter().chain(&self.exploration.leads).find(|lead| lead.id == id)
     }
 
     pub fn sheet(&self, file: usize, name: &str) -> Option<&Sheeted> {
@@ -589,7 +639,7 @@ impl Auditing {
 
     /// Strike a lead out, or put it back.
     pub fn cut(&mut self, id: usize, cut: bool) {
-        if let Some(lead) = self.leads.iter_mut().find(|lead| lead.id == id) { lead.cut = cut }
+        if let Some(lead) = self.leads.iter_mut().chain(&mut self.exploration.leads).find(|lead| lead.id == id) { lead.cut = cut }
     }
 
     /// The leads that still count, those a model found explained, and those the person struck out.
@@ -618,7 +668,7 @@ impl Auditing {
     /// column's digits are spread, the strongest first, and those of one table together.
     pub fn parts(&self) -> Vec<Vec<usize>> {
         let mut asked: Vec<&Lead> = self.leads.iter().filter(|lead| !WEAK.contains(&lead.kind.as_str()) && lead.score >= REVIEW_FROM).collect();
-        asked.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
+        asked.sort_by(|a, b| a.priority().cmp(&b.priority()).then_with(|| b.score.total_cmp(&a.score)).then(a.id.cmp(&b.id)));
         asked.truncate(MOST_REVIEWED);
         // A table's leads in one request as far as they fit: its columns are said once, and one explanation
         // (a derived table) often holds for all of them.
@@ -626,7 +676,7 @@ impl Auditing {
         for lead in &asked {
             if !tables.contains(&(lead.file, lead.table.as_str())) { tables.push((lead.file, lead.table.as_str())) }
         }
-        asked.sort_by_key(|lead| tables.iter().position(|table| *table == (lead.file, lead.table.as_str())));
+        asked.sort_by_key(|lead| (lead.priority(), tables.iter().position(|table| *table == (lead.file, lead.table.as_str()))));
         asked.chunks(PER_REQUEST).map(|part| part.iter().map(|lead| lead.id).collect()).collect()
     }
 
@@ -686,8 +736,19 @@ impl Auditing {
         if let Some(step) = self.steps.get_mut(at).filter(|step| step.state == State::Working) { step.state = State::Waiting }
     }
 
+    /// Separate legacy records without renumbering a lead, losing cuts, or starting a new search.
+    pub fn separate_exploration(&mut self) {
+        if self.leads.iter().any(|l| l.priority() == Priority::Exploratory) {
+            let (ordinary, other): (Vec<_>, Vec<_>) = std::mem::take(&mut self.leads).into_iter().partition(|l| l.priority() != Priority::Exploratory);
+            self.leads = ordinary;
+            self.exploration.leads.extend(other);
+        }
+        self.leads.sort_by_key(Lead::priority);
+    }
+
     /// A record read back after the program was closed while it worked: what was being done waits again.
     pub fn resumed(mut self) -> Auditing {
+        self.separate_exploration();
         for step in self.steps.iter_mut().filter(|step| step.state == State::Working) { step.state = State::Waiting }
         self
     }
@@ -713,7 +774,8 @@ impl Auditing {
         let failed = match outcome.came {
             Came::Tables(Ok(tabled)) => {
                 (self.materials, self.sheets, self.leads, self.checks, self.left_out) = (tabled.materials, tabled.sheets, tabled.leads, tabled.checks, tabled.left_out);
-                for lead in self.leads.iter_mut() { lead.cut = self.struck.contains(&lead.key(&self.materials)) }
+                self.exploration = tabled.exploration;
+                for lead in self.leads.iter_mut().chain(&mut self.exploration.leads) { lead.cut = self.struck.contains(&lead.key(&self.materials)) }
                 self.struck.clear();
                 self.steps[at].state = State::Done;
                 self.plan_steps();
@@ -756,6 +818,9 @@ impl Auditing {
 
     /// One lead as lines of a record: what it is, where, the cells it marks, and how it was read.
     pub fn lead_in_words(&self, lead: &Lead) -> String {
+        if self.exploration.leads.iter().any(|item| item.id == lead.id) {
+            return format!("- T{} 〔探索性线索〕{}。{} {}", lead.id, lead.target, lead.detail, EXPLORATORY);
+        }
         let mut words = format!("- T{} 〔{} · {}〕{}：{}", lead.id, kind_label(&lead.kind), band_label(lead.score), lead.target, lead.detail);
         if !lead.evidence.is_empty() {
             const SAID: usize = 16;
@@ -792,14 +857,18 @@ impl Auditing {
         let kept: Vec<&Lead> = self.leads.iter().filter(|lead| !lead.cut).collect();
         let (open, explained, _) = self.counts();
         record.push_str(&format!("\n## 线索\n\n{}\n", if kept.is_empty() { "规则没有筛出线索。通过筛查不等于数据真实。".to_string() } else { format!("共 {} 条：{open} 条待核对，{explained} 条模型认为有合理解释。{}", kept.len(), screen::conclusion(self.score())) }));
-        let mut tables: Vec<(usize, &str)> = vec![];
+        let first = |l: &Lead| l.open() && l.priority() == Priority::Ordered;
+        let mut tables = vec![];
         for lead in &kept {
-            if !tables.contains(&(lead.file, lead.table.as_str())) { tables.push((lead.file, lead.table.as_str())) }
+            let key = (first(lead), lead.file, lead.table.as_str());
+            if !tables.contains(&key) { tables.push(key) }
         }
-        for (file, table) in tables {
+        tables.sort_by_key(|(ordered, _, _)| !ordered);
+        for (ordered, file, table) in tables {
             let place = self.sheet(file, table).map_or(String::new(), |sheet| format!("（工作表 {}，{}）", sheet.worksheet, sheet.range));
-            record.push_str(&format!("\n### {}{place}\n\n", self.table_name(file, table)));
-            for lead in kept.iter().filter(|lead| lead.file == file && lead.table == table) {
+            let prefix = if ordered { "优先核对原序重复 · " } else { "" };
+            record.push_str(&format!("\n### {prefix}{}{place}\n\n", self.table_name(file, table)));
+            for lead in kept.iter().filter(|lead| first(lead) == ordered && lead.file == file && lead.table == table) {
                 record.push_str(&self.lead_in_words(lead));
                 record.push('\n');
             }
@@ -820,8 +889,14 @@ impl Auditing {
 /// The marked cells of a finding in one table, for a lead.
 fn lead_of(finding: Finding, file: usize, table: &sheet::Table, labels: &[usize]) -> Lead {
     let (evidence, marked) = screen::evidence(&table.columns, &table.place, &finding.cells, &finding.whole, EVIDENCE);
-    let excerpt = (finding.block.is_none() && !(finding.cells.is_empty() && finding.whole.is_empty())).then(|| screen::excerpt(&table.columns, &table.place, &finding.cells, &finding.whole, labels));
-    Lead { kind: finding.kind, file, table: table.name.clone(), target: finding.target, score: finding.score, detail: finding.detail, excerpt, block: finding.block, evidence, marked, ..Default::default() }
+    let at = |(col, row): (usize, usize)| {
+        Some((table.place.cell(&table.columns, col, row), table.columns.get(col)?.cells.get(row)?.clone()))
+    };
+    let pairs = finding.pairs.iter().take(EVIDENCE / 2).filter_map(|[x, y]| Some([at(*x)?, at(*y)?])).collect();
+    // Preserve the unmatched column as context in the excerpt without calling its cells matches.
+    let context: Vec<_> = finding.pairs.iter().filter(|_| finding.stretches.is_empty()).map(|[a, _]| a.0).filter(|col| !finding.cells.iter().any(|c| c.0 == *col)).chain(labels.iter().copied()).collect();
+    let excerpt = (finding.block.is_none() && !(finding.cells.is_empty() && finding.whole.is_empty())).then(|| screen::excerpt(&table.columns, &table.place, &finding.cells, &finding.whole, &context));
+    Lead { kind: finding.kind, file, table: table.name.clone(), target: finding.target, score: finding.score, detail: finding.detail, excerpt, block: finding.block, evidence, marked, pairs, stretches: finding.stretches, digits: finding.digits, ..Default::default() }
 }
 
 /// Screen tables that are read already: each by itself, then against each other. `tables` are each with the
@@ -831,21 +906,37 @@ pub fn tabled(materials: Vec<Material>, tables: &[(usize, sheet::Table)], mut ch
     let several = materials.len() > 1;
     let named = |file: usize, table: &sheet::Table| if several { format!("{} · {}", materials.get(file).map_or("", |material| material.name.as_str()), table.name) } else { table.name.clone() };
     let (mut sheets, mut leads, mut left_out) = (vec![], vec![], 0);
+    let mut exploration = Exploration::default();
     for (n, (file, table)) in tables.iter().enumerate() {
         report(Progress::Table(n, tables.len()));
         let screened = screen::screen(table, &skip);
         checks.extend(screened.checks.iter().map(|check| if several { format!("{} · {check}", materials.get(*file).map_or("", |material| material.name.as_str())) } else { check.clone() }));
         sheets.push(Sheeted { file: *file, name: table.name.clone(), worksheet: table.worksheet.clone(), range: table.range.clone(), rows: screened.rows, columns: table.columns.iter().take(COLUMNS_NAMED).map(|column| column.name.clone()).collect(), width: table.columns.len(), numeric: screened.numeric, score: screened.score });
         let labels = screen::label_columns(&table.columns);
-        left_out += screened.findings.len().saturating_sub(PER_TABLE);
-        leads.extend(screened.findings.into_iter().take(PER_TABLE).map(|finding| lead_of(finding, *file, table, &labels)));
+        let mut findings = screened.findings;
+        findings.sort_by_cached_key(|f| priority(&f.kind, &f.target, &f.detail, &f.stretches));
+        let mut counts = [0; 2];
+        for finding in findings {
+            let search = priority(&finding.kind, &finding.target, &finding.detail, &finding.stretches) == Priority::Exploratory;
+            let (list, omitted) = if search { (&mut exploration.leads, &mut exploration.left_out) } else { (&mut leads, &mut left_out) };
+            counts[search as usize] += 1;
+            if counts[search as usize] > PER_TABLE { *omitted += 1; continue }
+            list.push(lead_of(finding, *file, table, &labels));
+        }
     }
     if tables.len() > 1 {
         report(Progress::Across);
         let names: Vec<String> = tables.iter().map(|(file, table)| named(*file, table)).collect();
         let read: Vec<across::Sheet> = tables.iter().zip(&names).map(|((_, table), label)| across::Sheet { label, columns: &table.columns, place: &table.place }).collect();
         for finding in across::cross_sheet_test(&read) {
-            let mut lead = Lead { kind: finding.kind, target: finding.target, score: finding.score, detail: finding.detail, ..Default::default() };
+            let mut lead = Lead { kind: finding.kind, stretches: finding.stretches, target: finding.target, score: finding.score, detail: finding.detail, ..Default::default() };
+            if lead.kind == "copied_across_sheets" && let [a, b] = finding.sides.as_slice() && a.cells.len() == b.cells.len() {
+                let at = |side: &cells::Side, &(col, row): &(usize, usize)| {
+                    let table = &tables.get(side.table)?.1;
+                    Some((table.place.cell(&table.columns, col, row), table.columns.get(col)?.cells.get(row)?.clone()))
+                };
+                lead.pairs = a.cells.iter().zip(&b.cells).take(EVIDENCE / 2).filter_map(|(x, y)| Some([at(a, x)?, at(b, y)?])).collect();
+            }
             for side in &finding.sides {
                 let Some((file, table)) = tables.get(side.table) else { continue };
                 let (cells, marked) = screen::evidence(&table.columns, &table.place, &side.cells, &side.whole, EVIDENCE / 2);
@@ -855,14 +946,17 @@ pub fn tabled(materials: Vec<Material>, tables: &[(usize, sheet::Table)], mut ch
             }
             // It is listed under the first table it names.
             if let Some(first) = lead.sides.first() { (lead.file, lead.table) = (first.file, first.table.clone()) }
-            leads.push(lead);
+            if lead.priority() == Priority::Exploratory { exploration.leads.push(lead) } else { leads.push(lead) }
         }
     }
-    leads.sort_by(|a, b| b.score.total_cmp(&a.score));
+    leads.sort_by(|a, b| a.priority().cmp(&b.priority()).then_with(|| b.score.total_cmp(&a.score)));
     left_out += leads.len().saturating_sub(MOST_LEADS);
     leads.truncate(MOST_LEADS);
-    for (n, lead) in leads.iter_mut().enumerate() { lead.id = n + 1 }
-    Tabled { materials, sheets, leads, checks, left_out }
+    exploration.left_out += exploration.leads.len().saturating_sub(MOST_LEADS);
+    exploration.leads.truncate(MOST_LEADS);
+    exploration::search(tables, &mut exploration);
+    for (n, lead) in leads.iter_mut().chain(&mut exploration.leads).enumerate() { lead.id = n + 1 }
+    Tabled { materials, sheets, leads, exploration, checks, left_out }
 }
 
 /// Every file read and cut into its tables, each with the place of its file. A file that cannot be read is said
@@ -1231,6 +1325,25 @@ mod tests {
     }
 
     #[test]
+    fn priority_precedes_the_review_cap_without_changing_scores_or_saved_ids() {
+        let mut run = Auditing { leads: (1..=MOST_REVIEWED).map(|id| lead(id, "stats_recompute", "S1", 90.)).collect(), ..Default::default() };
+        let ordered = MOST_REVIEWED + 1;
+        run.leads.push(lead(ordered, "copied_values", "S2", 45.));
+        run.leads.push(lead(ordered + 1, "fixed_relation", "S3", 99.));
+        let mut run = run.resumed();
+        assert_eq!((run.leads[0].id, run.score(), run.unseen()), (ordered, 90., ordered));
+        let parts: Vec<_> = run.parts().into_iter().flatten().collect();
+        assert_eq!((parts[0], parts.len()), (ordered, MOST_REVIEWED));
+        assert!(!parts.contains(&(ordered + 1)));
+        run.cut(ordered + 1, true);
+        let saved = serde_json::to_string(&run).unwrap();
+        let again = serde_json::from_str::<Auditing>(&saved).unwrap().resumed();
+        assert_eq!(again, run);
+        assert!(again.exploration.leads[0].cut && !again.record().contains("S3"));
+        assert_eq!(again.score(), 90.);
+    }
+
+    #[test]
     fn a_check_reads_the_paper_and_then_the_leads() {
         let script = script();
         let mut auditing = Auditing::new("data.xlsx", Some(&script), found().materials, Plan::default());
@@ -1356,19 +1469,24 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).ok();
         assert!(auditing.failed().is_empty() && auditing.done(), "{:?}", auditing.steps);
-        let kinds: Vec<&str> = auditing.leads.iter().map(|lead| lead.kind.as_str()).collect();
-        assert!(kinds.contains(&"copied_across_sheets") && kinds.contains(&"fixed_relation"), "{kinds:?}");
-        // The strongest first, numbered as they stand.
-        assert!(auditing.leads.windows(2).all(|pair| pair[0].score >= pair[1].score) && auditing.leads.iter().enumerate().all(|(n, lead)| lead.id == n + 1));
+        // The identical ordered column is reviewed. The fitted formula stays in exploration,
+        // even if its original rule assigned it a higher score.
+        assert_eq!(auditing.leads[0].priority(), Priority::Ordered);
+        assert!(auditing.leads.iter().all(|lead| lead.priority() != Priority::Exploratory));
+        assert!(auditing.leads.iter().chain(&auditing.exploration.leads).enumerate().all(|(n, lead)| lead.id == n + 1));
         // What stands in two files shows both, each cell where its file has it.
         let across = auditing.leads.iter().find(|lead| lead.kind == "copied_across_sheets").unwrap();
         assert_eq!(across.sides.iter().map(|side| (side.file, side.table.as_str())).collect::<Vec<_>>(), vec![(0, "fig2"), (1, "fig5")]);
         assert!(across.evidence.iter().any(|(at, value)| at == "fig2.csv · fig2!B2" && *value == wt[0]) && across.evidence.iter().any(|(at, value)| at == "fig5.csv · fig5!C2" && *value == wt[0]), "{:?}", &across.evidence[..4.min(across.evidence.len())]);
-        let relation = auditing.leads.iter().find(|lead| lead.kind == "fixed_relation").unwrap();
+        let relation = auditing.exploration.leads.iter().find(|lead| lead.kind == "fixed_relation").unwrap();
         assert!(relation.target.contains("WT") && relation.target.contains("KO") && relation.detail.contains("1.15"), "{relation:?}");
-        // A model was asked about them with the cells before it, and what it said is on the leads.
+        assert!(relation.score > across.score);
+        assert_eq!(auditing.score(), across.score);
+        assert!(!auditing.parts().iter().flatten().any(|id| *id == relation.id));
+        assert!(!auditing.record().contains("WT ↔ KO") && auditing.exploration.record().contains("WT ↔ KO"));
+        // A model was asked only about the ordinary check, with the cells before it.
         assert!(asked.borrow().iter().any(|prompt| prompt.contains(&wt[0]) && prompt.contains("fig5")));
-        assert_eq!((auditing.leads[0].reading, auditing.leads[1].reading), (Reading::Stands, Reading::Explained));
+        assert_eq!((across.reading, relation.reading), (Reading::Stands, Reading::Unread));
         let record = auditing.record();
         assert!(record.contains(DISCLAIMER) && record.contains("fig2.csv（1 张表）") && record.contains("核对两张图的原始记录。"), "{record}");
     }
