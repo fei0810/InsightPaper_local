@@ -3,6 +3,12 @@
 use crate::{app::{Cmd, Modal, Pick, Talk, Workspace}, i18n::t, input::TextInput, theme::{Theme, text_px}, ui};
 use gpui::{prelude::FluentBuilder, *};
 use serde_json::Value;
+mod vault;
+pub use vault::Action;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination { Notion, Obsidian, Local }
+
 use wisp_core::{notes::{self, Document, Questions, Saved, Selection}, store::Store};
 
 pub struct Choice {
@@ -25,7 +31,9 @@ pub struct Form {
     pending: Option<Saved>,
     pub busy: bool,
     preview: bool,
-    notion: bool,
+    dest: Destination,
+    vault: vault::Panel,
+    manage: bool,
     error: String,
     result: String,
     url: String,
@@ -43,13 +51,13 @@ impl Form {
 }
 
 impl Workspace {
-    pub fn open_note(&mut self, talk: Option<Talk>, notion: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_note(&mut self, talk: Option<Talk>, manage: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(talk) = talk {
             if self.lib.as_ref().is_some_and(|l| l.chat(talk).busy) { return self.fail(t("请等当前回答结束后再保存问答。"), cx) }
             self.save_chat(talk, cx);
         }
         let Some(lib) = self.lib.as_ref() else { return };
-        let subject = if talk == Some(Talk::Library) { String::new() } else {
+        let subject = if manage || talk == Some(Talk::Library) { String::new() } else {
             let Some(id) = lib.selected.clone() else { return };
             id
         };
@@ -70,14 +78,19 @@ impl Workspace {
         let parent_value = saves.first().map(|s| format!("https://www.notion.so/{}", s.parent)).unwrap_or_default();
         let pending = saves.into_iter().find(|s| s.status == "pending");
         let recovery = pending.as_ref().filter(|s| !s.page.is_empty()).map(Saved::url).unwrap_or_default();
+        let config = self.settings.obsidian.get(&wisp_core::obsidian::setting_key(&lib.info)).cloned();
+        let dest = if manage || config.is_some() { Destination::Obsidian } else { Destination::Notion };
+        let paper_title = lib.paper(&subject).map(|p| p.title.clone()).unwrap_or_else(|| format!("{} · {}", lib.info.name, t("文献库问答")));
         self.modal_subscriptions.clear();
+        let vault = vault::Panel::new(self, config.unwrap_or_default(), paper_title, window, cx);
         let title = self.modal_input("笔记标题", "", false, window, cx);
+        vault.watch_inputs(self, &title, cx);
         let parent = self.modal_input("Notion 父页面链接或 ID", &parent_value, false, window, cx);
         let recovery_page = self.modal_input("实际保存成功的 Notion 页面链接", &recovery, false, window, cx);
         self.modal_error.clear();
         self.modal = Some(Modal::ExportNote(Box::new(Form {
             token: wisp_core::model::new_id("draft"), subject, choices, from_chat: talk.is_some(), include_notes: talk.is_none(), title, parent, recovery_page,
-            document: None, pending, busy: false, preview: false, notion, error: String::new(), result: String::new(), url: String::new(),
+            document: None, pending, busy: false, preview: false, dest, vault, manage, error: String::new(), result: String::new(), url: String::new(),
         })));
         self.refresh_note(true, cx);
     }
@@ -96,6 +109,12 @@ impl Workspace {
         form.document = None;
         form.result.clear();
         form.url.clear();
+        form.vault.preview.clear();
+        if form.dest == Destination::Obsidian {
+            if set_title || form.title.read(cx).text().is_empty() { form.title.update(cx, |input, cx| input.set_text(&form.vault.paper_title, cx)) }
+            form.error.clear();
+            return cx.notify()
+        }
         match notes::prepare(&lib.store, &lib.info, &form.selection()) {
             Ok(doc) => {
                 // Selecting questions must not replace a title the person has edited.
@@ -108,14 +127,15 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn note_destination(&mut self, notion: bool, cx: &mut Context<Self>) {
+    pub fn note_destination(&mut self, dest: Destination, cx: &mut Context<Self>) {
         let Some(Modal::ExportNote(form)) = self.modal.as_mut() else { return };
         if form.busy { return }
-        form.notion = notion;
-        form.result.clear();
-        form.url.clear();
-        if form.document.is_some() { form.error.clear() }
-        cx.notify();
+        if form.dest == dest || form.manage { return }
+        let current = form.title.read(cx).text();
+        let set_title = current == form.vault.paper_title || form.document.as_ref().is_some_and(|doc| doc.title == current);
+        form.dest = dest;
+        form.preview = false;
+        self.refresh_note(set_title, cx);
     }
 
     pub fn preview_note(&mut self, cx: &mut Context<Self>) {
@@ -124,8 +144,12 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn save_note(&mut self, notion: bool, cx: &mut Context<Self>) {
+    pub fn save_note(&mut self, cx: &mut Context<Self>) {
+        if let Some(Modal::ExportNote(form)) = &self.modal && form.dest == Destination::Obsidian {
+            return self.save_vault(if form.manage { Action::Settings } else { Action::Save }, cx)
+        }
         let (Some(lib), Some(Modal::ExportNote(form))) = (self.lib.as_ref(), self.modal.as_mut()) else { return };
+        let notion = form.dest == Destination::Notion;
         if form.busy || (notion && form.pending.is_some()) { return }
         let Some(mut doc) = form.document.clone() else { return };
         doc.title = form.title.read(cx).text().trim().to_string();
@@ -204,16 +228,20 @@ impl Workspace {
 
     pub fn render_note_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let Some(Modal::ExportNote(form)) = self.modal.as_ref() else { return None };
-        let ready = !form.busy && form.document.is_some() && (!form.notion || form.pending.is_none());
+        let ready = !form.busy && match form.dest {
+            Destination::Obsidian => form.manage || !form.from_chat || form.include_notes || form.choices.iter().any(|q| q.chosen),
+            Destination::Notion => form.document.is_some() && form.pending.is_none(),
+            Destination::Local => form.document.is_some(),
+        };
         let destinations = div().flex().gap(px(4.)).p(px(4.)).rounded(px(9.)).bg(Theme::bg_sunken())
-            .children([(true, "Notion", "link"), (false, t("本地文件"), "file-text")].into_iter().enumerate().map(|(i, (notion, label, icon))| {
+            .children([(Destination::Notion, "Notion", "link"), (Destination::Obsidian, "Obsidian", "notebook-text"), (Destination::Local, t("本地文件"), "file-text")].into_iter().enumerate().map(|(i, (dest, label, icon))| {
                 ui::ghost_button(("note-destination", i), Some(icon), Some(label.into())).flex_1().h(text_px(34.))
-                    .when(form.notion == notion, |d| d.bg(Theme::bg_body()).text_color(Theme::accent()))
-                    .when(!form.busy, |d| d.on_click(self.on(Cmd::NoteDestination(notion), cx)))
+                    .when(form.dest == dest, |d| d.bg(Theme::bg_body()).text_color(Theme::accent()))
+                    .when(!form.busy, |d| d.on_click(self.on(Cmd::NoteDestination(dest), cx)))
             }));
         let mut body = div().id("note-save-body").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().p(px(20.)).gap(px(16.))
-            .child(ui::form_row(t("保存位置"), destinations).flex_none())
-            .child(ui::form_row(t("笔记标题"), ui::field(&form.title, window, cx)).flex_none());
+            .when(!form.manage, |d| d.child(ui::form_row(t("保存位置"), destinations).flex_none())
+                .child(ui::form_row(t("笔记标题"), ui::field(&form.title, window, cx)).flex_none()));
         if form.from_chat {
             let count = form.choices.iter().filter(|q| q.chosen).count();
             body = body.child(div().flex().flex_col().flex_none().gap(px(6.))
@@ -228,7 +256,9 @@ impl Workspace {
                 .when(!form.subject.is_empty(), |d| d.child(ui::menu_row("note-include-personal", t("包含我的笔记"), form.include_notes, None).flex_none()
                     .when(!form.busy, |d| d.on_click(self.on(Cmd::NotePick(usize::MAX), cx))))));
         }
-        if form.notion {
+        if form.dest == Destination::Obsidian {
+            body = body.child(self.vault_panel(form, window, cx));
+        } else if form.dest == Destination::Notion {
             body = body.child(ui::form_row(t("保存到此页面下"), ui::field(&form.parent, window, cx)).flex_none())
                 .child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t("首次保存会创建子页面，后续内容追加到同一页。相同内容不会重复保存。")));
             if let Some(pending) = &form.pending {
@@ -254,13 +284,13 @@ impl Workspace {
         }
         body = body.when(!form.error.is_empty(), |d| d.child(ui::error_line(&form.error).flex_none()))
             .when(!form.result.is_empty(), |d| d.child(div().flex_none().text_color(Theme::success()).child(form.result.clone())))
-            .when(!form.url.is_empty(), |d| d.child(div().flex().child(ui::ghost_button("note-result-link", Some("link"), Some(t("打开 Notion").into())).on_click(self.on(Cmd::OpenUrl(form.url.clone()), cx)))));
-        Some(ui::dialog(600.)
-            .child(ui::dialog_title(if form.from_chat { t("保存问答") } else { t("保存笔记") }).flex_none()).child(body)
+            .when(!form.url.is_empty(), |d| d.child(div().flex().child(ui::ghost_button("note-result-link", Some("link"), Some(if form.dest == Destination::Obsidian { t("在 Obsidian 中打开") } else { t("打开 Notion") }.into())).on_click(self.on(Cmd::OpenUrl(form.url.clone()), cx)))));
+        Some(ui::dialog(if form.dest == Destination::Obsidian { 660. } else { 600. })
+            .child(ui::dialog_title(if form.manage { t("Obsidian 导出与同步") } else if form.from_chat { t("保存问答") } else { t("保存笔记") }).flex_none()).child(body)
             .child(div().flex().flex_none().justify_end().gap(px(8.)).px(px(20.)).py(px(14.)).border_t_1().border_color(Theme::line())
-                .child(ui::secondary_button("note-close", if form.busy { t("收起") } else { t("关闭") }).on_click(self.on(Cmd::CloseModal, cx)))
-                .child(ui::primary_button("note-save", if form.busy { t("正在保存…") } else if form.notion { t("保存到 Notion") } else { t("导出到本地") })
+                .child(ui::secondary_button("note-close", if form.busy { t("收起") } else { crate::i18n::tc("dialog.close", "关闭") }).on_click(self.on(Cmd::CloseModal, cx)))
+                .child(ui::primary_button("note-save", if form.busy { t("正在保存…") } else if form.manage { t("保存设置") } else { match form.dest { Destination::Notion => t("保存到 Notion"), Destination::Obsidian => t("保存到 Obsidian"), Destination::Local => t("导出到本地") } })
                     .when(!ready, |d| d.opacity(0.45).cursor_default())
-                    .when(ready, |d| d.on_click(self.on(Cmd::NoteSave(form.notion), cx))))))
+                    .when(ready, |d| d.on_click(self.on(Cmd::NoteSave, cx))))))
     }
 }

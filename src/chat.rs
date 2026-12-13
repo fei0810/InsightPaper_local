@@ -1208,7 +1208,7 @@ impl Workspace {
                             })),
                     )
                     .children(self.render_float_switch(talk, window, cx))
-                    .when(talk != Talk::Write && !draft, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-export-{side}")), Some("file-text"), Some(t("保存 / 导出").into())).on_click(self.on(Cmd::NoteOpen(Some(talk), true), cx))))
+                    .when(talk != Talk::Write && !draft, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-export-{side}")), Some("file-text"), Some(t("保存 / 导出").into())).on_click(self.on(Cmd::NoteOpen(Some(talk)), cx))))
                     .when(listable, |d| d.child(ui::ghost_button("chat-materials", Some(if chat.materials_open { "chevron-up" } else { "list" }), Some(if chat.materials_open { t("收起").into() } else if draft { tf!("文献 {}", "Papers {}", lib.papers.len()).into() } else { t("文献").into() })).on_click(self.on(Cmd::ToggleMaterials, cx))))
                     // In a conversation not yet made a library, 历史 lists the other conversations and 新对话 is the assistant's empty page (`draft.rs`).
                     .when(!draft, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-history-{side}")), Some(if listing { "arrow-left" } else { "history" }), Some(if listing { t("返回").into() } else { t("历史").into() })).on_click(self.on(Cmd::ToggleHistory(talk), cx))))

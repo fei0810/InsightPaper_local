@@ -34,6 +34,7 @@ pub(crate) enum Pick {
     Figure,
     /// A note saved as Markdown.
     Note,
+    Obsidian,
     /// A paper's podcast, its sound or its script.
     Podcast,
     /// The translation of a paper's full text, as Word or Markdown.
@@ -77,6 +78,7 @@ impl Pick {
             Pick::Picture => "picture",
             Pick::Figure => "figure",
             Pick::Note => "note",
+            Pick::Obsidian => "obsidian",
             Pick::Podcast => "podcast",
             Pick::Translation => "translation",
             Pick::PdfPages => "pdfPages",

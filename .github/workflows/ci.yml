@@ -62,6 +62,9 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Tests
         run: cargo test
+      - name: Obsidian commands
+        if: runner.os == 'macOS'
+        run: node --test plugins/obsidian/test.cjs
 
   # The tutorials (site/tutorials/, site/en/tutorials/), compiled into wisp_core
   # as text: its tutorial tests, which read every page, on Linux alone and

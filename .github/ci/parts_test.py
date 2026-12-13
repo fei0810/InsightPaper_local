@@ -14,6 +14,7 @@ CASES = [
     ("ci", ["crates/core/src/store.rs", "Cargo.lock"], {"desktop"}),
     ("ci", ["vendor/gpui/src/window.rs"], {"desktop"}),
     ("ci", ["locales/en.json"], {"desktop"}),
+    ("ci", ["plugins/obsidian/main.js", "plugins/obsidian/manifest.json"], {"desktop"}),
     # The tutorials: their own tests, not the desktop's three builds.
     ("ci", ["site/tutorials/read.html"], {"tutorials", "docs"}),
     ("ci", ["site/en/tutorials/read.html", "docs/images/tutorials/read-15-textbox.jpg"], {"tutorials", "docs"}),

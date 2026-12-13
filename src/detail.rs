@@ -619,9 +619,13 @@ impl Workspace {
                     .tooltip(|_, cx| cx.new(|_| crate::write_assist::Tip(t("打开 Notion").into())).into())
                     .on_click(self.on(Cmd::OpenUrl(url), cx)),
             ))
+            .when_some(self.obsidian_url(&id), |d, url| d.child(
+                ui::icon_action("open-obsidian", "notebook-text", Theme::text_secondary(), t("在 Obsidian 中打开"))
+                    .on_click(self.on(Cmd::OpenUrl(url), cx)),
+            ))
             .child(ui::ghost_button("note-export", None, Some(t("保存 / 导出").into()))
                 .h(text_px(22.)).text_size(text_px(12.))
-                .on_click(self.on(Cmd::NoteOpen(None, true), cx)));
+                .on_click(self.on(Cmd::NoteOpen(None), cx)));
         // On 筛选's queue the panel is about the decision: the suggestion with its decisions, and the
         // abstract it was made from, come before what is kept of the paper (`render_screen_beside`).
         let screening = lib.page == Page::Screen && lib.screen.mode == ScreenMode::Batch;
