@@ -44,7 +44,7 @@ final class RelayPeer: Peer, @unchecked Sendable {
         }()
         let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
         let near = pairing.near.flatMap { RelayAddress.usable($0) && $0 != pairing.relay ? $0 : nil }
-        let link = Link(far: pairing.relay, near: near, keys: keys, session: session, device: ["id": .string(deviceId), "name": .string(deviceName ?? "iPhone"), "app": .string(app), "platform": "ios"], watchNetwork: watchNetwork, localNetwork: localNetwork, onNear: onNear, onRelay: onRelay)
+        let link = Link(far: pairing.relay, near: near, keys: keys, session: session, device: ["id": .string(deviceId), "name": .string(deviceName ?? "iPhone"), "app": .string(app), "platform": "ios", "reading": true], watchNetwork: watchNetwork, localNetwork: localNetwork, onNear: onNear, onRelay: onRelay)
         self.link = link
         if watchNetwork {
             foreground = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in
@@ -81,6 +81,15 @@ final class RelayPeer: Peer, @unchecked Sendable {
         let head: JSON = ["do": "signature", "width": .number(Double(ink.width)), "height": .number(Double(ink.height))]
         let frame = try await Link.whole(Link.answer(of: link.stream(head, body: ink.mask, silence: RelayPeer.answerWait)))
         if let error = Link.error(of: frame) { throw error }
+    }
+
+    /// The signature kept on the computer.
+    func takeSignature() async throws -> Ink {
+        let frame = try await Link.whole(Link.answer(of: link.stream(["do": "takeSignature"], silence: RelayPeer.answerWait)))
+        if let error = Link.error(of: frame) { throw error }
+        let ink = Ink(width: frame.head["ok"]["width"].int ?? 0, height: frame.head["ok"]["height"].int ?? 0, mask: frame.body)
+        guard ink.valid else { throw PeerError.broken() }
+        return ink
     }
 
     func file(library: String, paper: String, file: String, from: Int) -> AsyncThrowingStream<FilePart, Error> {

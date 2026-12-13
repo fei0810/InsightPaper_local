@@ -420,6 +420,9 @@ pub struct Phone {
     /// What the phone is, from its `hello` (`PLATFORMS`); empty when it did not say. Settings files of earlier builds have none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub platform: String,
+    /// It takes PDFs into its 待读, from its `hello` (`Device::reading`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
     /// The secret, base64url without padding.
     pub secret: String,
     /// The relay it was paired through: a pairing goes on through it whatever the setting says later.
@@ -487,6 +490,10 @@ pub struct Device {
     /// What the phone is: one of `PLATFORMS`. Any other word, or none, is passed over: the phone is then only a phone.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub platform: String,
+    /// The app keeps a 待读 and fetches what waits for it (`delivery`). One of an earlier build does not say so: a PDF
+    /// left for it would wait for ever.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
 }
 
 /// The platforms a phone may say it is in its `hello` (`Device::platform`).
@@ -561,6 +568,8 @@ pub enum Request {
     ReadingFile { id: String, file: String, from: u64 },
     Received { id: String, file: String },
     Signature { id: String, width: u64, height: u64, mask: InkMask },
+    /// The signature kept on the computer, for the phone to keep too (`takeSignature`).
+    TakeSignature { id: String },
     Call { id: String, tool: String, args: Value },
     File { id: String, library: String, paper: String, file: String, from: u64 },
     Ask(Ask),
@@ -602,7 +611,7 @@ pub struct Put {
 impl Request {
     pub fn id(&self) -> &str {
         match self {
-            Request::Reading { id } | Request::ReadingFile { id, .. } | Request::Received { id, .. } | Request::Signature { id, .. } | Request::Hello { id, .. } | Request::Call { id, .. } | Request::File { id, .. } | Request::Stop { id, .. } | Request::Add { id, .. } | Request::Podcast { id, .. } | Request::Screen { id, .. } | Request::Unscreen { id, .. } => id,
+            Request::Reading { id } | Request::ReadingFile { id, .. } | Request::Received { id, .. } | Request::Signature { id, .. } | Request::TakeSignature { id } | Request::Hello { id, .. } | Request::Call { id, .. } | Request::File { id, .. } | Request::Stop { id, .. } | Request::Add { id, .. } | Request::Podcast { id, .. } | Request::Screen { id, .. } | Request::Unscreen { id, .. } => id,
             Request::Ask(ask) => &ask.id,
             Request::Put(put) => &put.id,
         }
@@ -627,6 +636,7 @@ pub fn request(head: &Value) -> Result<Request, Option<Frame>> {
         "readingFile" => Request::ReadingFile { id, file: words("file"), from: head["from"].as_u64().unwrap_or(0) },
         "received" => Request::Received { id, file: words("file") },
         "signature" => Request::Signature { id, width: head["width"].as_u64().unwrap_or(0), height: head["height"].as_u64().unwrap_or(0), mask: InkMask::default() },
+        "takeSignature" => Request::TakeSignature { id },
         "file" => Request::File { library: words("library"), paper: words("paper"), file: words("file"), from: head["from"].as_u64().unwrap_or(0), id },
         "ask" => {
             let quotes = quotes(head).map_err(|sentence| Some(error(&id, REFUSED, &sentence)))?;
@@ -812,10 +822,10 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
                 return None;
             }
             let libraries = tools::call(desk.root, "list_libraries", &json!({}), desk.fetch, desk.download).map(|listed| listed["libraries"].clone()).unwrap_or_else(|_| json!([]));
-            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near_for(device), "relay": desk.far, "takes": takes(), "reading": true})));
+            send(ok(id, json!({"name": desk.name, "app": desk.app, "contract": crate::extension::CONTRACT, "libraries": libraries, "near": desk.near_for(device), "relay": desk.far, "takes": takes(), "reading": true, "signature": true})));
             Some(device.clone())
         }
-        Request::Reading { .. } | Request::ReadingFile { .. } | Request::Received { .. } | Request::Signature { .. } if desk.device.is_empty() => {
+        Request::Reading { .. } | Request::ReadingFile { .. } | Request::Received { .. } | Request::Signature { .. } | Request::TakeSignature { .. } if desk.device.is_empty() => {
             send(error(request.id(), REFUSED, "请先完成配对。"));
             None
         }
@@ -839,6 +849,16 @@ pub fn answer(request: &Request, desk: &Desk, send: &mut dyn FnMut(Frame) -> boo
         }
         Request::Signature { id, width, height, mask } => {
             send(written(id, crate::annotpdf::Signature::new(*width, *height, &mask.0).and_then(|ink| ink.save(desk.root))));
+            None
+        }
+        Request::TakeSignature { id } => {
+            match crate::annotpdf::Signature::load(desk.root) {
+                Ok(ink) => {
+                    let (width, height) = ink.size();
+                    whole_or_parts(id, Frame { body: ink.mask().to_vec(), ..ok(id, json!({"width": width, "height": height})) }, send);
+                }
+                Err(_) => { send(error(id, NOT_FOUND, "电脑上还没有签名。在电脑的「设置 › 手机」里选一张签名图片，再来取。")); }
+            }
             None
         }
         Request::Call { id, tool, args } => {
@@ -1615,7 +1635,7 @@ mod tests {
     #[test]
     fn a_request_is_read() {
         let hello = request(&json!({"v": 1, "id": "a1", "do": "hello", "device": {"id": "D", "name": "Pixel", "app": "1.0", "platform": "android"}})).unwrap();
-        assert_eq!(hello, Request::Hello { id: "a1".into(), device: Device { id: "D".into(), name: "Pixel".into(), app: "1.0".into(), platform: "android".into() } });
+        assert_eq!(hello, Request::Hello { id: "a1".into(), device: Device { id: "D".into(), name: "Pixel".into(), app: "1.0".into(), platform: "android".into(), ..Default::default() } });
         let Request::Hello { device, .. } = hello else { unreachable!() };
         assert_eq!(device.platform(), Some("android"));
         // A platform not known, or none, is passed over; the hello is read all the same.

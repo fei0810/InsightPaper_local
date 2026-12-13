@@ -6,6 +6,7 @@
 //! - `store`    one library on disk: a SQLite file plus `papers/`
 //! - `filter`   search, filters, sorting and the sidebar counts
 //! - `import`   readers of reference files (BibTeX, RIS, EndNote, PubMed and others)
+//! - `ink`      a handwritten signature taken off a photograph or a picture of it: the ink alone, nothing of the paper
 //! - `zotero`   read-only local Zotero import, with notes, tags and PDF copies
 //! - `export`   BibTeX and CSV writers
 //! - `archive`  a whole library in one `.wispstudy` file (a gzipped tar) for another Wisp Study, and taking one in
@@ -127,6 +128,7 @@ pub mod handles;
 pub mod headings;
 pub mod imagegen;
 pub mod import;
+pub mod ink;
 pub mod journals;
 pub mod judge;
 pub mod layouts;

@@ -1,7 +1,7 @@
 //! PDF 模式 (#514): files put together, their pages one sequence in a grid, which is taken out of, turned, put in
 //! another order and saved as a new file; the sheets on the home page open it. There is one surface and no list of
 //! functions: 合并 is several files put in, 删页 is taking pages out, 拆分 is saving the chosen ones or every few of them
-//! as a file, 压缩 is a tick at the export. The files put in are only read; a result is always a new file
+//! as a file, 压缩 is a tick at the export, 签名 puts the handwritten signature on the chosen pages. The files put in are only read; a result is always a new file
 //! (`wisp_core::pdfpages`, which writes them).
 //!
 //! The sequence (`PdfMode::pages`) is the whole of what is on the page: a file is in it while a page of it is, so taking
@@ -23,7 +23,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
-use wisp_core::pdfpages::{self, Packed, Pick, Sources};
+use wisp_core::annotpdf::Signature;
+use wisp_core::pdfpages::{self, Packed, Pick, Sign, Sources};
 
 /// A page's place in the grid: how wide it is, the room kept round the page in it, the line with its number, and the gap
 /// between two places.
@@ -59,6 +60,14 @@ pub enum Do {
     /// What the bar under the grid does with the chosen pages: 移出, 旋转.
     TakeOut,
     Turn,
+    /// 签名…: the dialog on the first of the chosen pages; what it does there, a size larger or smaller, 放上签名 (on all
+    /// the chosen ones) and 去掉签名.
+    Sign,
+    SignSize(f32),
+    PutSign,
+    NoSign,
+    /// 选择图片…: the signature taken off a picture of it, which becomes the one kept on this computer.
+    PickInk,
     /// ⌘Z, and ⇧⌘Z.
     Undo,
     Redo,
@@ -101,6 +110,15 @@ struct Held {
     to: Option<(usize, bool)>,
 }
 
+/// 签名's dialog: the first of the chosen pages, large, and where the signature stands on it as it is turned now.
+struct Signing {
+    pick: Pick,
+    sign: Sign,
+    /// The page's size as it is turned.
+    size: (f32, f32),
+    sheet: Option<Arc<RenderImage>>,
+}
+
 /// The page as the window holds it.
 pub struct PdfMode {
     /// On show; put away with something in it not yet saved, it is kept.
@@ -122,6 +140,11 @@ pub struct PdfMode {
     recent: VecDeque<(usize, usize, u8)>,
     pending: HashSet<(usize, usize)>,
     broken: HashSet<(usize, usize)>,
+    /// The signatures pages were given (`Pick::sign`), only added to like the files, and their pictures by how far they
+    /// are turned and how wide, in pixels: one drawn much smaller than it is comes out in pieces.
+    inks: Vec<Signature>,
+    ink_images: HashMap<(usize, u8, u32), Arc<RenderImage>>,
+    signing: Option<Signing>,
     /// 选页, and whether what is typed there is no place.
     places: Entity<TextInput>,
     wrong: bool,
@@ -153,9 +176,10 @@ fn landing(x: f32, y: f32, columns: usize, row: f32, count: usize) -> (usize, bo
 }
 
 /// What a result is called when nobody says: the first file's name, and what was done.
-fn result_name(files: &[(usize, &str)], whole: bool, chosen: bool, pack: bool) -> String {
+fn result_name(files: &[(usize, &str)], whole: bool, chosen: bool, signed: bool, pack: bool) -> String {
     use crate::i18n::tc;
     let suffix = match files {
+        _ if signed => tc("pdfmode.signed", "已签名"),
         _ if chosen => tc("pdfmode.pages", "选页"),
         [_, _, ..] => tc("pdfmode.merged", "合并"),
         _ if !whole => tc("pdfmode.edited", "整理"),
@@ -163,6 +187,39 @@ fn result_name(files: &[(usize, &str)], whole: bool, chosen: bool, pack: bool) -
         _ => tc("pdfmode.copy", "副本"),
     };
     format!("{}_{suffix}", files.first().map_or(String::new(), |(_, name)| stem(name)))
+}
+
+/// The signature on a picture: the way up it was taken, what is transparent in it as white paper.
+fn ink_of(path: &Path) -> anyhow::Result<Signature> {
+    use image::ImageDecoder;
+    let read = || -> anyhow::Result<image::RgbaImage> {
+        let mut decoder = image::ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
+        let turn = decoder.orientation()?;
+        let mut picture = image::DynamicImage::from_decoder(decoder)?;
+        picture.apply_orientation(turn);
+        Ok(picture.into_rgba8())
+    };
+    let picture = read().map_err(|_| anyhow::anyhow!("读不了这张图片，请换成 PNG 或 JPEG。"))?;
+    let bare = picture.pixels().filter(|pixel| pixel[3] < 128).count() * 10 > picture.len() / 4;
+    let gray: Vec<u8> = picture.pixels().map(|pixel| {
+        let light = (pixel[0] as u32 * 30 + pixel[1] as u32 * 59 + pixel[2] as u32 * 11) / 100;
+        (255 - (255 - light) * pixel[3] as u32 / 255) as u8
+    }).collect();
+    wisp_core::ink::taken(&gray, picture.width() as usize, picture.height() as usize, bare)
+}
+
+/// A box on something `w` by `h`, once that is turned by quarter turns clockwise.
+fn turned(turn: u8, (w, h): (f32, f32), [x, y, right, bottom]: [f32; 4]) -> [f32; 4] {
+    match turn % 4 { 0 => [x, y, right, bottom], 1 => [h - bottom, x, h - y, right], 2 => [w - right, h - bottom, w - x, h - y], _ => [y, w - right, bottom, w - x] }
+}
+
+/// A signature as it stands on a page of the size (`w`, `h`), shown with the page turned to `turn` now: upright there,
+/// its middle and its width where they are.
+fn upright(sign: Sign, turn: u8, (w, h): (f32, f32)) -> Sign {
+    let by = (turn + 4 - sign.turn % 4) % 4;
+    let was = if by % 2 == 1 { h } else { w };
+    let [x, y, ..] = turned(by, (1., 1.), [sign.x, sign.y, sign.x, sign.y]);
+    Sign { x, y, width: sign.width * was / w.max(1.), turn, ..sign }
 }
 
 fn stem(name: &str) -> String {
@@ -192,7 +249,7 @@ struct Reads {
 }
 
 /// Read the files, write the results. The sentence of what went wrong names what is already written.
-fn export(files: Vec<Reads>, jobs: Vec<(Target, Vec<Pick>)>, pack: bool) -> Result<Written, String> {
+fn export(files: Vec<Reads>, jobs: Vec<(Target, Vec<Pick>)>, inks: &[Signature], pack: bool) -> Result<Written, String> {
     let mut bytes = vec![];
     for file in &files { bytes.push(std::fs::read(&file.path).map_err(|err| tf!("读不到「{}」：{err}", "Cannot read “{}”: {err}", file.name))?) }
     let sources = Sources::read(bytes).map_err(|err| crate::i18n::phrase(&format!("{err:#}")))?;
@@ -202,7 +259,7 @@ fn export(files: Vec<Reads>, jobs: Vec<(Target, Vec<Pick>)>, pack: bool) -> Resu
     let mut written = Written { paths: vec![], before: 0, after: 0, packed: None };
     for (target, picks) in jobs {
         let one = || -> anyhow::Result<(PathBuf, usize, usize, Option<Packed>)> {
-            let bytes = sources.assemble(&picks)?;
+            let bytes = sources.signed(&picks, inks)?;
             let before = bytes.len();
             let (bytes, packed) = if pack { let (bytes, packed) = pdfpages::packed(bytes); (bytes, Some(packed)) } else { (bytes, None) };
             let path = match target {
@@ -244,7 +301,7 @@ impl PdfMode {
             }
             cx.notify();
         });
-        PdfMode { open: true, files: vec![], pages: vec![], chosen: BTreeSet::new(), anchor: 0, cursor: 0, undo: vec![], redo: vec![], saved: vec![], images: HashMap::new(), recent: VecDeque::new(), pending: HashSet::new(), broken: HashSet::new(), places, wrong: false, _typed: typed, scroll: UniformListScrollHandle::new(), columns: 1, press: None, held: None, taking: 0, exporting: false }
+        PdfMode { open: true, files: vec![], pages: vec![], chosen: BTreeSet::new(), anchor: 0, cursor: 0, undo: vec![], redo: vec![], saved: vec![], images: HashMap::new(), recent: VecDeque::new(), pending: HashSet::new(), broken: HashSet::new(), inks: vec![], ink_images: HashMap::new(), signing: None, places, wrong: false, _typed: typed, scroll: UniformListScrollHandle::new(), columns: 1, press: None, held: None, taking: 0, exporting: false }
     }
 
     /// The colour of a file: the libraries', one after another.
@@ -325,6 +382,39 @@ impl PdfMode {
         found
     }
 
+    /// Which of the signatures given to pages this is, from now on one of them.
+    fn ink_at(&mut self, ink: Signature) -> usize {
+        self.inks.iter().position(|known| *known == ink).unwrap_or_else(|| { self.inks.push(ink); self.inks.len() - 1 })
+    }
+
+    /// The signature on a page drawn `size` large, `device` pixels to a point, and its box there; none when it has none.
+    fn ink(&mut self, pick: &Pick, size: (f32, f32), device: f32) -> Option<(Arc<RenderImage>, [f32; 4])> {
+        let sign = pick.sign?;
+        let ink = self.inks.get(sign.ink)?;
+        let by = (pick.turn + 4 - sign.turn % 4) % 4;
+        let shown = if by % 2 == 1 { (size.1, size.0) } else { size };
+        let area = turned(by, shown, sign.rect(shown, ink.size()));
+        let (wide, high) = (((area[2] - area[0]) * device).round().max(1.) as u32, ((area[3] - area[1]) * device).round().max(1.) as u32);
+        let image = match self.ink_images.get(&(sign.ink, by, wide)) {
+            Some(image) => image.clone(),
+            None => {
+                let (width, height, bytes) = turn_pixels(by, ink.size().0, ink.size().1, ink.pixels());
+                let mut picture = image::RgbaImage::from_raw(width, height, bytes)?;
+                if wide < width { picture = image::imageops::resize(&picture, wide, high, image::imageops::FilterType::Triangle) }
+                let image = crate::loaded::render(picture);
+                self.ink_images.insert((sign.ink, by, wide), image.clone());
+                image
+            }
+        };
+        Some((image, area))
+    }
+
+    /// A page's picture `w` by `h` with what was put on it.
+    fn drawn(&mut self, pick: &Pick, image: Option<Arc<RenderImage>>, (w, h): (f32, f32), device: f32) -> Div {
+        let ink = self.ink(pick, (w, h), device).map(|(image, [x, y, right, bottom])| img(image).absolute().left(px(x)).top(px(y)).w(px(right - x)).h(px(bottom - y)));
+        div().relative().flex_none().w(px(w)).h(px(h)).children(image.map(|image| img(image).w(px(w)).h(px(h)))).children(ink)
+    }
+
     /// A picture came from the thread of a file.
     fn receive(&mut self, file: usize, reply: Reply, cx: &mut App) {
         match reply {
@@ -368,7 +458,8 @@ impl PdfMode {
 
     /// The pictures out of the window's atlas: the page is closed by a click, in the window's update (`ui::let_go`).
     fn let_go(&mut self, cx: &mut App) {
-        crate::ui::let_go(self.images.drain().map(|(_, image)| image), cx);
+        let signing = self.signing.take().and_then(|signing| signing.sheet);
+        crate::ui::let_go(self.images.drain().map(|(_, image)| image).chain(self.ink_images.drain().map(|(_, image)| image)).chain(signing), cx);
         self.recent.clear();
     }
 }
@@ -388,6 +479,10 @@ impl Workspace {
         match what {
             Do::Open => {
                 self.bell.open = false;
+                // From 设置, a toast or a card: the page is the home side's, over nothing else.
+                if self.settings_view.is_some() { self.close_settings(window, cx) }
+                if self.tutorials.is_some() { self.run(Cmd::Tutorial(crate::tutorial::Do::Close), window, cx) }
+                if self.lib.is_some() { self.run(Cmd::GoHome, window, cx) }
                 // One page over the home page at a time.
                 if self.collected.is_some() { self.run(Cmd::Collected(crate::collected::Do::Close), window, cx) }
                 if self.written.is_some() { self.run(Cmd::Written(crate::written::Do::Close), window, cx) }
@@ -437,6 +532,21 @@ impl Workspace {
                 let chosen = view.chosen.clone();
                 view.change(pages, chosen);
             }
+            Do::Sign => self.pdf_sign_open(cx),
+            Do::SignSize(by) => if let Some(signing) = self.pdf_mode.as_mut().and_then(|view| view.signing.as_mut()) { signing.sign.width = (signing.sign.width + by).clamp(0.05, 0.9) },
+            Do::PutSign | Do::NoSign => {
+                let Some(view) = self.pdf_mode.as_mut() else { return };
+                let Some(sign) = view.signing.as_ref().map(|signing| signing.sign) else { return };
+                let mut pages = view.pages.clone();
+                for at in &view.chosen {
+                    // On a page turned another way than the one looked at, in the same place as that one shows it.
+                    if let Some(pick) = pages.get_mut(*at) { pick.sign = (what == Do::PutSign).then_some(Sign { turn: pick.turn % 4, ..sign }) }
+                }
+                let chosen = view.chosen.clone();
+                view.change(pages, chosen);
+                self.run(Cmd::CloseModal, window, cx);
+            }
+            Do::PickInk => self.pick_ink(window, cx),
             Do::Undo | Do::Redo => {
                 let Some(view) = self.pdf_mode.as_mut() else { return };
                 if view.step(what == Do::Undo) { self.pdf_places_clear(cx) }
@@ -459,6 +569,134 @@ impl Workspace {
             Do::Export(way) => self.pdf_mode_ask_where(way, window, cx),
         }
         cx.notify();
+    }
+
+    /// 签名… of the chosen pages: the first of them, with the signature where it has one, or where and as large as the last
+    /// one put was.
+    fn pdf_sign_open(&mut self, cx: &mut Context<Self>) {
+        let kept = Signature::load(&self.root).ok();
+        let Some(view) = self.pdf_mode.as_mut().filter(|view| !view.exporting) else { return };
+        let Some(pick) = view.chosen.first().and_then(|at| view.pages.get(*at)).copied() else { return };
+        let ink = match (kept, pick.sign) {
+            // A phone may have sent another since the page was given this one.
+            (Some(kept), _) => view.ink_at(kept),
+            (None, Some(sign)) => sign.ink,
+            (None, None) => {
+                self.modal = Some(Modal::Confirm { title: t("还没有签名").into(), message: t("选一张签名的图片：透明底的，或者白纸上拍的都行。也可以在手机的「待读与签名」里扫描，再点「发到电脑」。").into(), action: t("选择图片…").into(), cmd: Cmd::PdfMode(Do::PickInk) });
+                return cx.notify();
+            }
+        };
+        let (w, h) = view.files[pick.source].sizes[pick.page];
+        let size = if pick.turn % 2 == 1 { (h, w) } else { (w, h) };
+        let sign = match pick.sign {
+            Some(sign) => upright(sign, pick.turn % 4, size),
+            None => view.pages.iter().rev().find_map(|pick| pick.sign).unwrap_or(Sign { ink, x: 0.7, y: 0.8, width: 0.22, turn: 0 }),
+        };
+        view.signing = Some(Signing { pick, sign: Sign { ink, turn: pick.turn % 4, ..sign }, size, sheet: None });
+        let path = view.files[pick.source].path.clone();
+        self.modal = Some(Modal::Sign);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let drawn = cx.background_executor().spawn(async move {
+                let mut sheet = None;
+                wisp_net::pages::draw(std::fs::read(&path).ok()?, |page| page == pick.page, 1, |w, h| 1600. / w.max(h).max(1.), &mut |_, pic| {
+                    let (width, height, bytes) = turn_pixels(pick.turn, pic.width, pic.height, pic.rgba);
+                    sheet = image::RgbaImage::from_raw(width, height, bytes);
+                    Ok(())
+                }).ok()?;
+                sheet
+            }).await;
+            this.update(cx, |this, cx| {
+                let Some(signing) = this.pdf_mode.as_mut().and_then(|view| view.signing.as_mut()).filter(|signing| signing.pick == pick && signing.sheet.is_none()) else { return };
+                match drawn {
+                    Some(mut sheet) => {
+                        for pixel in sheet.pixels_mut() { pixel.0.swap(0, 2) }
+                        signing.sheet = Some(crate::loaded::render(sheet));
+                    }
+                    None => {
+                        this.modal = None;
+                        this.fail(t("读不到这个 PDF。"), cx);
+                    }
+                }
+                cx.notify();
+            }).ok();
+        }).detach();
+    }
+
+    fn pick_ink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.modal, Some(Modal::Confirm { .. })) { self.run(Cmd::CloseModal, window, cx) }
+        let picked = self.pick_paths(Panel::Signature, Choose::File, t("选择图片"), Some(["png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"].map(SharedString::from).to_vec()), cx);
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            this.update(cx, |this, cx| this.take_ink(path, root, cx)).ok();
+        }).detach();
+    }
+
+    /// The signature on the picture at `path`, kept in `root` in the place of the one there.
+    pub(crate) fn take_ink(&mut self, path: PathBuf, root: PathBuf, cx: &mut Context<Self>) {
+        let work = cx.background_executor().spawn(async move { ink_of(&path).and_then(|ink| { ink.save(&root)?; Ok(ink) }) });
+        cx.spawn(async move |this, cx| {
+            let taken = work.await;
+            this.update(cx, |this, cx| {
+                let ink = match taken {
+                    Ok(ink) => ink,
+                    Err(err) => return this.fail(crate::i18n::phrase(&format!("{err:#}")), cx),
+                };
+                this.phone_files_read(cx);
+                let shown = this.pdf_mode_shown();
+                let Some(view) = this.pdf_mode.as_mut().filter(|view| shown && !view.chosen.is_empty()) else { return this.say(t("签名已存在这台电脑上。"), cx) };
+                // Where it stands on the page looked at is as it was.
+                let at = view.ink_at(ink);
+                match view.signing.as_mut() {
+                    Some(signing) => signing.sign.ink = at,
+                    None if this.modal.is_none() => this.pdf_sign_open(cx),
+                    None => {}
+                }
+                cx.notify();
+            }).ok();
+        }).detach();
+    }
+
+    /// The dialog went, by whatever way: its picture goes with it.
+    pub(crate) fn clear_signing(&mut self, cx: &mut App) {
+        if let Some(signing) = self.pdf_mode.as_mut().and_then(|view| view.signing.take()) { ui::let_go(signing.sheet, cx) }
+    }
+
+    /// 签名: the page as large as the window lets it be, the signature where a click puts it.
+    pub(crate) fn render_signing(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let view = self.pdf_mode.as_mut()?;
+        let count = view.chosen.len();
+        let signed = view.chosen.iter().any(|at| view.pages.get(*at).is_some_and(|pick| pick.sign.is_some()));
+        let Signing { pick, sign, size: (w, h), sheet } = view.signing.as_ref()?;
+        let (pick, sheet, (w, h)) = (Pick { sign: Some(*sign), ..*pick }, sheet.clone(), (*w, *h));
+        let room = window.viewport_size();
+        let scale = ((f32::from(room.width) * 0.9 - 40.).clamp(120., 700.) / w).min((f32::from(room.height) * 0.88 - f32::from(text_px(168.))).max(100.) / h);
+        let sheet = div().id("sign-page").bg(gpui::white()).cursor_crosshair().child(view.drawn(&pick, sheet, (w * scale, h * scale), window.scale_factor()))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                let area = event.bounds();
+                let at = event.position() - area.origin;
+                if let Some(signing) = this.pdf_mode.as_mut().and_then(|view| view.signing.as_mut()) {
+                    (signing.sign.x, signing.sign.y) = (at.x / area.size.width, at.y / area.size.height);
+                    cx.notify();
+                }
+            }));
+        let words = if count > 1 { tf!("点一下页面，签名就放到那里。选中的 {count} 页签在同一处。", "Click the page to put the signature there. It goes in the same place on all {count} chosen pages.") } else { t("点一下页面，签名就放到那里。").to_string() };
+        let mut button = |id, label, what| ui::secondary_button(id, label).on_click(self.on(Cmd::PdfMode(what), cx));
+        let buttons = div().flex().flex_wrap().items_center().gap(px(8.)).px(px(20.)).py(px(14.))
+            .child(button("sign-small", t("缩小签名"), Do::SignSize(-0.025)))
+            .child(button("sign-large", t("放大签名"), Do::SignSize(0.025)))
+            .child(button("sign-pick", t("换签名…"), Do::PickInk))
+            .when(signed, |d| d.child(button("sign-off", t("去掉签名"), Do::NoSign)))
+            .child(div().flex_1())
+            .child(ui::secondary_button("sign-cancel", t("取消")).on_click(self.on(Cmd::CloseModal, cx)))
+            .child(ui::primary_button("sign-put", t("放上签名")).on_click(self.on(Cmd::PdfMode(Do::PutSign), cx)));
+        Some(ui::dialog(740.)
+            .child(ui::dialog_title(t("手写签名")))
+            .child(div().px(px(20.)).text_color(Theme::text_secondary()).child(words))
+            .child(div().flex().justify_center().mt(px(10.)).py(px(10.)).bg(Theme::bg_sunken()).child(sheet))
+            .child(buttons))
     }
 
     fn pdf_places_clear(&mut self, cx: &mut Context<Self>) {
@@ -525,7 +763,7 @@ impl Workspace {
                         view.files.push(File { path, name, bytes, changed, sizes, requests });
                         at
                     });
-                    pages.extend((0..count).map(|page| Pick { source: file, page, turn: 0 }));
+                    pages.extend((0..count).map(|page| Pick { source: file, page, turn: 0, sign: None }));
                 }
                 let chosen = view.chosen.clone();
                 view.change(pages, chosen);
@@ -586,8 +824,8 @@ impl Workspace {
         for pick in picks {
             if !files.iter().any(|(file, _)| *file == pick.source) { files.push((pick.source, &view.files[pick.source].name)) }
         }
-        let whole = files.first().is_some_and(|(file, _)| picks.iter().copied().eq((0..view.files[*file].sizes.len()).map(|page| Pick { source: *file, page, turn: 0 })));
-        result_name(&files, whole, chosen, self.settings.pdf_pack)
+        let whole = files.first().is_some_and(|(file, _)| picks.iter().copied().eq((0..view.files[*file].sizes.len()).map(|page| Pick { source: *file, page, turn: 0, sign: None })));
+        result_name(&files, whole, chosen, picks.iter().any(|pick| pick.sign.is_some()), self.settings.pdf_pack)
     }
 
     /// Write what `way` says to `to`, a file's path or a folder, off the main thread; what came of it is said with the ways on from it.
@@ -614,10 +852,10 @@ impl Workspace {
         let place: HashMap<usize, usize> = used.iter().enumerate().map(|(at, file)| (*file, at)).collect();
         let files: Vec<Reads> = used.iter().map(|file| &view.files[*file]).map(|file| Reads { path: file.path.clone(), name: file.name.clone(), sizes: file.sizes.clone() }).collect();
         let jobs = jobs.into_iter().map(|(target, picks)| (target, picks.into_iter().map(|pick| Pick { source: place[&pick.source], ..pick }).collect())).collect();
-        let (pages, pack) = (view.pages.clone(), self.settings.pdf_pack);
+        let (pages, inks, pack) = (view.pages.clone(), view.inks.clone(), self.settings.pdf_pack);
         if let Some(view) = self.pdf_mode.as_mut() { view.exporting = true }
         cx.notify();
-        let work = cx.background_executor().spawn(async move { std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| export(files, jobs, pack))).unwrap_or_else(|_| Err(t("导出时出了错，没有存下来。").into())) });
+        let work = cx.background_executor().spawn(async move { std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| export(files, jobs, &inks, pack))).unwrap_or_else(|_| Err(t("导出时出了错，没有存下来。").into())) });
         cx.spawn(async move |this, cx| {
             let done = work.await;
             this.update(cx, |this, cx| {
@@ -673,7 +911,7 @@ impl Workspace {
                 let Some(path) = view.files.get(*file).map(|file| file.path.clone()) else { return (vec![], vec![]) };
                 (vec![item(crate::i18n::tc("pdfmode.read", "阅读").to_string().into(), Cmd::PdfMode(Do::Read(path.clone()))), item(ui::reveal_label().into(), Cmd::RevealPath(path)), item(t("移出").into(), Cmd::PdfMode(Do::Drop(*file)))], vec![2])
             }
-            _ => (vec![item(t("旋转").into(), Cmd::PdfMode(Do::Turn)), item(t("只导出这几页…").into(), Cmd::PdfMode(Do::Export(Way::Chosen))), item(t("移出").into(), Cmd::PdfMode(Do::TakeOut))], vec![2]),
+            _ => (vec![item(t("旋转").into(), Cmd::PdfMode(Do::Turn)), item(t("签名…").into(), Cmd::PdfMode(Do::Sign)), item(t("只导出这几页…").into(), Cmd::PdfMode(Do::Export(Way::Chosen))), item(t("移出").into(), Cmd::PdfMode(Do::TakeOut))], vec![3]),
         }
     }
 
@@ -827,7 +1065,7 @@ impl Workspace {
         let (w, h) = view.sheet(&pick, room);
         let image = view.image(&pick, room, device);
         let (w, h) = (w * 0.6, h * 0.6);
-        let sheet = div().absolute().left(at.x + px(10.)).top(at.y + px(12.)).w(px(w)).h(px(h)).opacity(0.9).bg(gpui::white()).border_1().border_color(Theme::accent()).shadow(crate::theme::shadow_panel()).children(image.map(|image| img(image).w(px(w - 2.)).h(px(h - 2.))));
+        let sheet = div().absolute().left(at.x + px(10.)).top(at.y + px(12.)).w(px(w)).h(px(h)).opacity(0.9).bg(gpui::white()).border_1().border_color(Theme::accent()).shadow(crate::theme::shadow_panel()).child(view.drawn(&pick, image, (w - 2., h - 2.), device));
         let badge = div().absolute().left(at.x + px(10. + w - 12.)).top(at.y + px(2.)).flex().items_center().justify_center().h(text_px(20.)).min_w(text_px(20.)).px(px(6.)).rounded_full().bg(Theme::accent()).text_color(Theme::on_accent()).text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).child(count.to_string());
         Some(
             div().id("pdf-page-layer").absolute().top_0().left_0().size_full().occlude().cursor(CursorStyle::ClosedHand)
@@ -904,6 +1142,7 @@ impl Workspace {
                     .child(entry("合并", "放进几个文件，排好顺序再导出。"))
                     .child(entry("拆分", "选中几页单独导出，或每几页一份。"))
                     .child(entry("删页、旋转", "选中页面移出或转正。"))
+                    .child(entry("签名", "把手写签名的图片放到页面上。"))
                     .child(entry("压缩", "导出时把过大的图片缩小。")),
             )
             .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("原文件不会被改动，结果总是另存为新文件。")))
@@ -982,6 +1221,7 @@ impl Workspace {
         let bar = div().flex().flex_none().items_center().gap(px(4.)).h(text_px(46.)).px(px(16.)).border_t_1().border_color(Theme::line()).when(chosen > 0, |d| {
             d.child(div().mr(px(10.)).font_weight(FontWeight::MEDIUM).child(tn!("已选 {n} 页", "{n} chosen", chosen, "page")))
                 .child(ui::ghost_button("pdf-turn", Some("rotate-cw-square"), Some(t("旋转").into())).tooltip(ui::tip(t("顺时针转 90°"))).on_click(self.on(Cmd::PdfMode(Do::Turn), cx)))
+                .child(ui::ghost_button("pdf-sign", Some("pen-line"), Some(t("签名…").into())).tooltip(ui::tip(t("把手写签名放到选中的页面上"))).on_click(self.on(Cmd::PdfMode(Do::Sign), cx)))
                 .child(ui::ghost_button("pdf-export-chosen", Some("export"), Some(t("只导出这几页…").into())).on_click(self.on(Cmd::PdfMode(Do::Export(Way::Chosen)), cx)))
                 .child(ui::ghost_button("pdf-take-out", None, Some(t("移出").into())).text_color(Theme::danger()).on_click(self.on(Cmd::PdfMode(Do::TakeOut), cx)))
                 .child(div().flex_1())
@@ -1008,8 +1248,8 @@ impl Workspace {
                 let name = view.files[pick.source].name.clone();
                 let line = |right: bool| div().absolute().top(px(0.)).when(right, |d| d.right(px(-GAP / 2. - 1.5))).when(!right, |d| d.left(px(-GAP / 2. - 1.5))).w(px(3.)).h(px(room + 2. * CELL_PAD)).rounded_full().bg(Theme::accent());
                 let sheet = div().flex().items_center().justify_center().w(px(w)).h(px(h)).bg(gpui::white()).border_1().border_color(if chosen { Theme::accent() } else { Theme::line_strong() }).overflow_hidden()
-                    .children(image.map(|image| img(image).w(px(w - 2.)).h(px(h - 2.))))
-                    .when(broken, |d| d.child(ui::icon("image-broken", 18., Theme::text_tertiary())));
+                    .when(broken, |d| d.child(ui::icon("image-broken", 18., Theme::text_tertiary())))
+                    .when(!broken, |d| d.child(view.drawn(&pick, image, (w - 2., h - 2.), device)));
                 cells.push(
                     div()
                         .id(("pdf-page", at))
@@ -1115,6 +1355,15 @@ impl Workspace {
             "out" => self.run(Cmd::PdfMode(Do::TakeOut), window, cx),
             "drop" => self.run(Cmd::PdfMode(Do::Drop(rest.parse().unwrap_or(0))), window, cx),
             "turn" => self.run(Cmd::PdfMode(Do::Turn), window, cx),
+            // The dialog; `sign=0.4;0.6` puts the signature there at once, its middle in parts of the page, `sign=off` takes it off.
+            "sign" => {
+                self.run(Cmd::PdfMode(Do::Sign), window, cx);
+                let place = rest.split_once(';').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+                if let Some(signing) = self.pdf_mode.as_mut().and_then(|view| view.signing.as_mut()) && let Some(place) = place { (signing.sign.x, signing.sign.y) = place }
+                if rest == "off" { self.run(Cmd::PdfMode(Do::NoSign), window, cx) } else if place.is_some() { self.run(Cmd::PdfMode(Do::PutSign), window, cx) }
+            }
+            // 选择图片… without the panel.
+            "ink" => self.take_ink(rest.into(), self.root.clone(), cx),
             "undo" => self.run(Cmd::PdfMode(Do::Undo), window, cx),
             "redo" => self.run(Cmd::PdfMode(Do::Redo), window, cx),
             "pack" => self.run(Cmd::PdfMode(Do::Pack), window, cx),
@@ -1138,7 +1387,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{CELL, GAP, columns, landing, result_name};
+    use super::{CELL, GAP, Sign, columns, landing, result_name, turned, upright};
 
     #[test]
     fn pages_land_before_the_place_the_pointer_is_at() {
@@ -1159,11 +1408,27 @@ mod tests {
     #[test]
     fn a_result_is_named_after_what_was_done() {
         let (one, two) = ([(0, "综述.pdf")], [(0, "综述.pdf"), (1, "附录.pdf")]);
-        assert_eq!(result_name(&two, false, false, true), "综述_合并");
-        assert_eq!(result_name(&two, false, true, false), "综述_选页");
-        assert_eq!(result_name(&one, false, false, true), "综述_整理");
-        assert_eq!(result_name(&one, true, false, true), "综述_压缩");
-        assert_eq!(result_name(&one, true, false, false), "综述_副本");
-        assert!(result_name(&[(0, &format!("{}.pdf", "长".repeat(200)))], false, false, false).chars().count() < 70);
+        assert_eq!(result_name(&two, false, false, false, true), "综述_合并");
+        assert_eq!(result_name(&two, false, true, false, false), "综述_选页");
+        assert_eq!(result_name(&one, false, false, false, true), "综述_整理");
+        assert_eq!(result_name(&one, true, false, false, true), "综述_压缩");
+        assert_eq!(result_name(&one, true, false, false, false), "综述_副本");
+        assert_eq!(result_name(&two, false, true, true, true), "综述_已签名");
+        assert!(result_name(&[(0, &format!("{}.pdf", "长".repeat(200)))], false, false, false, false).chars().count() < 70);
+    }
+
+    #[test]
+    fn a_signature_opened_on_a_page_turned_since_stands_where_it_was() {
+        // At the right of an upright page of 100 by 200, 20 points wide; the page turned a quarter, it is at the bottom.
+        let sign = Sign { ink: 0, x: 0.9, y: 0.25, width: 0.2, turn: 0 };
+        let now = upright(sign, 1, (200., 100.));
+        assert!((now.x - 0.75).abs() < 1e-5 && (now.y - 0.9).abs() < 1e-5 && (now.width - 0.1).abs() < 1e-5, "{now:?}");
+        assert_eq!(now.turn, 1);
+        assert_eq!(upright(sign, 0, (100., 200.)), sign);
+        // The box of it as drawn: four quarters are none.
+        let area = [80., 45., 100., 55.];
+        assert_eq!(turned(1, (100., 200.), area), [145., 80., 155., 100.]);
+        assert_eq!(turned(3, (200., 100.), turned(1, (100., 200.), area)), area);
+        assert_eq!(turned(2, (100., 200.), turned(2, (100., 200.), area)), area);
     }
 }

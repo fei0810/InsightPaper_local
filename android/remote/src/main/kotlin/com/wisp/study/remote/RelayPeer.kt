@@ -107,7 +107,7 @@ class RelayPeer(
     val keys = RemoteKeys(requireNotNull(pairing.secretBytes?.takeIf { it.size == 32 }) { "a pairing's secret is 32 bytes" })
     /** What this computer answered, kept on the phone for when it cannot be reached. */
     val shelf = OfflineShelf(offline ?: kotlin.io.path.createTempDirectory("offline").toFile(), keys.room)
-    private val device = jsonOf("id" to deviceId, "name" to deviceName, "app" to appVersion, "platform" to "android")
+    private val device = jsonOf("id" to deviceId, "name" to deviceName, "app" to appVersion, "platform" to "android", "reading" to true)
 
     /** One relay of the pairing as the phone reaches it: the room there, and the last frame read from it (under `lock`). */
     private inner class Way(val url: String) {
@@ -179,6 +179,13 @@ class RelayPeer(
     suspend fun received(id: String) { request(mapOf("do" to "received", "file" to id)) }
     suspend fun sendSignature(ink: Ink) {
         request(mapOf("do" to "signature", "width" to ink.width, "height" to ink.height), body = ink.mask)
+    }
+
+    /** The signature kept on the computer. */
+    suspend fun takeSignature(): Ink {
+        var body = ByteArray(0)
+        val said = request(mapOf("do" to "takeSignature"), read = { body = it.body }).json
+        return try { Ink(said.at("width").int ?: 0, said.at("height").int ?: 0, body) } catch (_: IllegalArgumentException) { throw PeerError(PeerError.Code.BROKEN) }
     }
 
     fun readingFile(file: String, from: Long) = parts(mapOf("do" to "readingFile", "file" to file, "from" to from))
@@ -448,7 +455,7 @@ class RelayPeer(
     // Requests
 
     /** Sends a request and waits for the one answer: a frame, or the parts of an answer too large for one. */
-    private suspend fun request(head: Map<String, Any?>, silenceMs: Long = timing.answerWaitMs, id: String = randomHex(), body: ByteArray = ByteArray(0)): CallAnswer {
+    private suspend fun request(head: Map<String, Any?>, silenceMs: Long = timing.answerWaitMs, id: String = randomHex(), body: ByteArray = ByteArray(0), read: (Frame) -> Unit = {}): CallAnswer {
         val frames = stream(head, id, silenceMs = silenceMs, body = body).transformWhile { frame ->
             emit(frame)
             val part = frame.head.at("part")
@@ -456,6 +463,7 @@ class RelayPeer(
         }.toList()
         val frame = whole(frames)
         error(frame)?.let { throw it }
+        read(frame)
         val image = frame.head.at("image")
         return if (!image.isNull) CallAnswer(frame.head.at("ok"), frame.body, image.at("mimeType").str) else CallAnswer(frame.head.at("ok"))
     }

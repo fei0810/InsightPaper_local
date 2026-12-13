@@ -137,6 +137,28 @@ class RelayPeerTest {
         assertEquals(Stamp(90f, 90f, 30f, 10f), ink.rect(120f,100f,1f,1f,0.25f))
     }
 
+    /** A sheet on a dark table, half of it in the shade: the frame drawn on it is all that is taken, as on the computer (`ink.rs`). */
+    @Test
+    fun inkIsTakenOffASheetOnATable() {
+        val w = 1800
+        val h = 1300
+        val ink = Ink.extract(w, h, IntArray(w*h) { at ->
+            val x = at%w
+            val y = at/w
+            val sheet = x in 150 until 1650 && y in 100 until 1200
+            val frame = x in 500 until 1300 && y in 500 until 700 && !(x in 512 until 1288 && y in 512 until 688)
+            val paper = 235 - ((x-700)/3).coerceIn(0, 120)
+            val g = if (!sheet) 60 else if (frame) paper/6 else paper
+            (255 shl 24) or (g shl 16) or (g shl 8) or g
+        })!!
+        assertEquals(620.0, ink.width.toDouble(), 12.0)
+        assertEquals(4.0, ink.width.toDouble()/ink.height, 0.1)
+        for (x in ink.width/10 until ink.width step ink.width/5) {
+            assertTrue("the line at $x", (ink.mask[ink.width*3+x].toInt() and 255) > 200)
+            assertEquals("the paper at $x", 0, ink.mask[ink.width*(ink.height/2)+x].toInt())
+        }
+    }
+
     @Test
     fun helloOpensTheRoomAndIsAnswered() = test {
         val hello = peer().hello()
@@ -151,6 +173,7 @@ class RelayPeerTest {
         assertEquals(32, head.at("id").text.length)
         assertEquals("a".repeat(32), head.at("device").at("id").text)
         assertEquals("android", head.at("device").at("platform").text)
+        assertEquals("or the computer offers it no PDF", true, head.at("device").at("reading").bool)
         assertFalse("every GET waits 25 seconds", relay.badWait)
     }
 

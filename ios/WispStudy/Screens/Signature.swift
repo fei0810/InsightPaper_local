@@ -3,8 +3,8 @@ import PhotosUI
 import VisionKit
 import PDFKit
 
-/// Only black ink coverage survives the scan. The background is estimated around each pixel so a
-/// shadow across the sheet doesn't turn into a rectangle around the signature.
+/// Only black ink coverage survives the scan: how much ink is where, nothing of the paper. `extract` is the computer's
+/// `wisp_core::ink::taken`, step for step and number for number; why each is there is said there.
 struct Ink: Codable, Sendable, Equatable {
     let width: Int
     let height: Int
@@ -14,50 +14,147 @@ struct Ink: Codable, Sendable, Equatable {
     }
 
     static func extract(_ photo: UIImage) -> Ink? {
-        let size = photo.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        let scale = min(640 / size.width, 360 / size.height)
-        let w = max(1, Int(size.width * scale)), h = max(1, Int(size.height * scale))
-        let rect = CGRect(x: 0, y: 0, width: w, height: h)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let upright = UIGraphicsImageRenderer(size: rect.size, format: format).image { _ in photo.draw(in: rect) }
+        let long = max(photo.size.width, photo.size.height) * photo.scale
+        guard long > 0 else { return nil }
+        let size = min(1, 3000 / long) * photo.scale
+        let w = max(1, Int(photo.size.width * size)), h = max(1, Int(photo.size.height * size))
         var gray = [UInt8](repeating: 255, count: w * h)
-        guard let image = upright.cgImage else { return nil }
         let drawn = gray.withUnsafeMutableBytes { buffer in
             guard let canvas = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-            canvas.draw(image, in: rect)
+            // UIKit draws the photo the way up it was taken, over what is there.
+            canvas.translateBy(x: 0, y: CGFloat(h))
+            canvas.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(canvas)
+            photo.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+            UIGraphicsPopContext()
             return true
         }
-        guard drawn else { return nil }
-        let stride = w + 1
-        var sum = [Int](repeating: 0, count: stride * (h + 1))
-        for y in 0..<h {
-            var line = 0
-            for x in 0..<w {
-                line += Int(gray[y*w+x])
-                sum[(y+1)*stride+x+1] = sum[y*stride+x+1] + line
+        return drawn ? extract(gray, w, h) : nil
+    }
+
+    private static let reach = 12, line: UInt8 = 41
+
+    static func extract(_ gray: [UInt8], _ width: Int, _ height: Int) -> Ink? {
+        guard width > 0, height > 0, gray.count == width * height else { return nil }
+        let scale = min(1, 800 / Double(max(width, height)))
+        let w = max(1, Int(Double(width) * scale)), h = max(1, Int(Double(height) * scale))
+        let seen = missing(shrunk(gray, width, (0, 0, Double(width), Double(height)), w, h), w, h, reach)
+        guard let box = found(seen, w, h, max(line, UInt8(0.35 * pen(seen)))) else { return nil }
+        let left = max(0, Double(box.left - 8) / scale), top = max(0, Double(box.top - 8) / scale)
+        let right = min(Double(width), Double(box.right + 8) / scale), bottom = min(Double(height), Double(box.bottom + 8) / scale)
+        let fit = min(1, 640 / (right - left), 360 / (bottom - top))
+        let across = min(640, max(1, Int((right - left) * fit))), down = min(360, max(1, Int((bottom - top) * fit)))
+        var ink = missing(shrunk(gray, width, (left, top, right, bottom), across, down), across, down, min(60, max(reach, Int((Double(reach) * fit / scale).rounded(.up)))))
+        let dark = pen(ink)
+        var edge = Box(left: across, top: down, right: 0, bottom: 0)
+        for i in ink.indices {
+            ink[i] = UInt8(min(255, max(0, (Double(ink[i]) - 0.35 * dark) / (0.4 * dark) * 255)))
+            if ink[i] > 76 { edge.take(i % across, i / across) }
+        }
+        guard edge.right > edge.left, edge.bottom > edge.top else { return nil }
+        var mask = Data()
+        for y in edge.top..<edge.bottom { mask.append(contentsOf: ink[(y * across + edge.left)..<(y * across + edge.right)]) }
+        return Ink(width: edge.right - edge.left, height: edge.bottom - edge.top, mask: mask)
+    }
+
+    private struct Box {
+        var left: Int, top: Int, right: Int, bottom: Int
+        mutating func take(_ x: Int, _ y: Int) {
+            left = min(left, x); top = min(top, y); right = max(right, x + 1); bottom = max(bottom, y + 1)
+        }
+    }
+
+    /// The value with `part` of them at or under it.
+    private static func share(_ values: some Sequence<UInt8>, _ part: Double) -> Double {
+        var counts = [Int](repeating: 0, count: 256)
+        for value in values { counts[Int(value)] += 1 }
+        var left = Int(Double(counts.reduce(0, +)) * part)
+        for (value, count) in counts.enumerated() where count > 0 {
+            if left <= count { return Double(value) }
+            left -= count
+        }
+        return 255
+    }
+
+    private static func pen(_ ink: [UInt8]) -> Double { share(ink.lazy.filter { $0 > line }, 0.95) }
+
+    /// A piece of a picture at `w` by `h`, each pixel the mean of what it stands for.
+    private static func shrunk(_ gray: [UInt8], _ width: Int, _ area: (Double, Double, Double, Double), _ w: Int, _ h: Int) -> [UInt8] {
+        func cut(_ from: Double, _ to: Double, _ n: Int, _ most: Int) -> [(Int, Int)] {
+            let step = (to - from) / Double(n)
+            return (0..<n).map { i in
+                let a = min(most - 1, Int((from + Double(i) * step).rounded()))
+                return (a, min(most, max(a + 1, Int((from + Double(i + 1) * step).rounded()))))
             }
         }
-        var left = w, right = 0, top = h, bottom = 0, dark = 0
-        for y in 0..<h {
-            let a = max(0, y-14), b = min(h, y+15)
-            for x in 0..<w {
-                let l = max(0, x-14), r = min(w, x+15)
-                let area = sum[b*stride+r] - sum[a*stride+r] - sum[b*stride+l] + sum[a*stride+l]
-                let contrast = area / ((r-l)*(b-a)) - Int(gray[y*w+x])
-                gray[y*w+x] = UInt8(clamping: (contrast - 18) * 5)
-                if contrast > 40 {
-                    dark += 1
-                    left = min(left, x); right = max(right, x)
-                    top = min(top, y); bottom = max(bottom, y)
+        let columns = cut(area.0, area.2, w, width), rows = cut(area.1, area.3, h, gray.count / width)
+        var out = [UInt8](repeating: 0, count: w * h)
+        gray.withUnsafeBufferPointer { gray in
+            for (y, row) in rows.enumerated() {
+                for (x, column) in columns.enumerated() {
+                    var sum = 0
+                    for v in row.0..<row.1 { for u in column.0..<column.1 { sum += Int(gray[v * width + u]) } }
+                    out[y * w + x] = UInt8(sum / ((row.1 - row.0) * (column.1 - column.0)))
                 }
             }
         }
-        guard dark > 24, right > left, bottom > top else { return nil }
-        var data = Data()
-        for y in top...bottom { data.append(contentsOf: gray[(y*w+left)...(y*w+right)]) }
-        return Ink(width: right-left+1, height: bottom-top+1, mask: data)
+        return out
+    }
+
+    /// The part of the paper's light missing at each pixel, of 255.
+    private static func missing(_ gray: [UInt8], _ w: Int, _ h: Int, _ reach: Int) -> [UInt8] {
+        let light = across(across(gray, w, reach, true), h, reach, true)
+        let paper = across(across(light, w + 2 * reach, reach, false), h + 2 * reach, reach, false)
+        let lit = share(paper, 0.95)
+        return zip(gray, paper).map { g, p in Double(p) < 0.3 * lit || g >= p ? 0 : UInt8(Int(p - g) * 255 / Int(p)) }
+    }
+
+    /// Along each row the brightest within `reach` (longer by `reach` at both ends), or the darkest of those (shorter by
+    /// as much), the rows written as columns.
+    private static func across(_ gray: [UInt8], _ w: Int, _ reach: Int, _ light: Bool) -> [UInt8] {
+        let h = gray.count / w, window = 2 * reach + 1, pad = light ? 2 * reach : 0
+        let length = w + 2 * pad + 1 - window
+        var out = [UInt8](repeating: 0, count: length * h)
+        var best = [Int](repeating: 0, count: w + 2 * pad)
+        gray.withUnsafeBufferPointer { gray in
+            for y in 0..<h {
+                var first = 0, last = 0
+                func at(_ i: Int) -> UInt8 { gray[y * w + min(w - 1, max(0, i - pad))] }
+                for i in 0..<(w + 2 * pad) {
+                    let here = at(i)
+                    while last > first, light ? at(best[last - 1]) <= here : at(best[last - 1]) >= here { last -= 1 }
+                    best[last] = i
+                    last += 1
+                    if best[first] + window <= i { first += 1 }
+                    if i + 1 >= window { out[(i + 1 - window) * h + y] = at(best[first]) }
+                }
+            }
+        }
+        return out
+    }
+
+    /// The box round every line in it, specks left out; nil when there is too little to be a signature.
+    private static func found(_ ink: [UInt8], _ w: Int, _ h: Int, _ line: UInt8) -> Box? {
+        var seen = [Bool](repeating: false, count: ink.count)
+        var box = Box(left: w, top: h, right: 0, bottom: 0), all = 0
+        for start in ink.indices where !seen[start] && ink[start] > line {
+            seen[start] = true
+            var piece = [start], next = 0
+            while next < piece.count {
+                let at = piece[next]
+                next += 1
+                for y in max(0, at / w - 1)..<min(h, at / w + 2) {
+                    for x in max(0, at % w - 1)..<min(w, at % w + 2) where !seen[y * w + x] && ink[y * w + x] > line {
+                        seen[y * w + x] = true
+                        piece.append(y * w + x)
+                    }
+                }
+            }
+            guard piece.count >= 12 else { continue }
+            all += piece.count
+            for at in piece { box.take(at % w, at / w) }
+        }
+        return all > 24 ? box : nil
     }
 
     var image: UIImage {
@@ -118,6 +215,9 @@ struct SignatureManager: View {
                         Button { scanning = true } label: { Label("扫描签名", systemImage: "camera") }
                     }
                     PhotosPicker(selection: $selected, matching: .images) { Label("从照片提取", systemImage: "photo") }
+                    if model.hello?.signature == true, model.peer is RelayPeer {
+                        Button { take() } label: { Label("从电脑取", systemImage: "desktopcomputer") }.disabled(sending)
+                    }
                 } footer: {
                     Text("在白纸上用深色笔签名，取景时只保留签名。只保存确认后的笔迹。")
                 }
@@ -133,7 +233,7 @@ struct SignatureManager: View {
                                     if placing { dismiss() }
                                 } catch { message = error.localizedDescription }
                             }
-                            Button("放弃这次扫描") { draft = nil }
+                            Button("放弃") { draft = nil }
                         } else {
                             if model.peer is RelayPeer {
                                 Button("发到电脑") { confirm = true }.disabled(sending)
@@ -174,6 +274,17 @@ struct SignatureManager: View {
                 extract(data.flatMap { UIImage(data: $0) })
                 self.selected = nil
             }
+        }
+    }
+
+    /// The computer's, looked at before it takes the place of the one here.
+    private func take() {
+        guard let peer = model.peer as? RelayPeer else { return }
+        sending = true
+        Task {
+            defer { sending = false }
+            do { draft = try await peer.takeSignature(); message = nil }
+            catch { message = error.localizedDescription }
         }
     }
 

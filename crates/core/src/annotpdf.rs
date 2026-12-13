@@ -83,7 +83,7 @@ pub fn marked(data: &[u8], marks: &[Annotation]) -> Result<Marked> {
     let mut doc = Document::load_mem(data).map_err(|err| anyhow!("无法解析这个 PDF 的结构（{err}）。"))?;
     if crate::shrink::guarded(&doc) { bail!("这个 PDF 带有密码或权限保护，另存一份会去掉它的保护，所以没有导出。") }
     let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
-    let places = places(data)?;
+    let places = places(&Pdf::new(data.to_vec()).map_err(|_| anyhow!("无法解析这个 PDF 的结构。"))?);
     if pages.is_empty() { bail!("这个 PDF 里找不到页面。") }
     if places.len() != pages.len() { bail!("这个 PDF 的页面结构不完整，两种读法得到的页数不一样（{} 和 {}），没有导出。", pages.len(), places.len()) }
     let mut shared = Shared::default();
@@ -101,7 +101,7 @@ pub fn marked(data: &[u8], marks: &[Annotation]) -> Result<Marked> {
 }
 
 /// Ink photographed on a phone. No photo metadata, file name or image decoder crosses the link.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Signature {
     width: u32,
     height: u32,
@@ -117,6 +117,8 @@ impl Signature {
     }
 
     pub fn size(&self) -> (u32, u32) { (self.width, self.height) }
+    /// How much ink is at each pixel, rows from the top.
+    pub fn mask(&self) -> &[u8] { &self.alpha }
     pub fn pixels(&self) -> Vec<u8> { self.alpha.iter().flat_map(|&a| [0, 0, 0, a]).collect() }
 
     pub fn save(&self, root: &Path) -> Result<()> {
@@ -152,32 +154,68 @@ impl Signature {
         Ok(std::fs::remove_file(root.join(".phone/signature"))?)
     }
 
-    /// A printable stamp with its own transparent appearance, independent of the page's resources.
-    /// The rectangle is in points on the displayed crop box, from its top left.
-    pub fn signed(&self, data: &[u8], number: usize, rect: [f32; 4]) -> Result<Vec<u8>> {
-        let mut doc = Document::load_mem(data)?;
-        if crate::shrink::guarded(&doc) { bail!("无法给受保护的 PDF 签名。") }
-        let pages = doc.get_pages();
-        let places = places(data)?;
-        let Some((&page, place)) = pages.get(&(number as u32)).zip(number.checked_sub(1).and_then(|i| places.get(i))) else { bail!("找不到这一页。") };
-        let [x, y, right, bottom] = rect;
-        if pages.len() != places.len() || !rect.iter().all(|p| p.is_finite()) || right <= x || bottom <= y { bail!("签名位置无效。") }
-        let bbox: Vec<Object> = bounds(place, &[rect]).into_iter().map(Object::Real).collect();
-        let image = dictionary! {"Type"=>"XObject", "Subtype"=>"Image", "Width"=>self.width as i64, "Height"=>self.height as i64, "ColorSpace"=>"DeviceGray", "BitsPerComponent"=>8};
+    /// The ink as a picture of a PDF: black, as opaque as it was written.
+    fn written(&self, doc: &mut Document) -> Result<ObjectId> {
+        let image = dictionary! {"Type" => "XObject", "Subtype" => "Image", "Width" => self.width as i64, "Height" => self.height as i64, "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8};
         let mut alpha = Stream::new(image.clone(), self.alpha.clone());
         alpha.compress()?;
         let mut black = Stream::new(image, vec![0; self.alpha.len()]);
         black.dict.set("SMask", doc.add_object(alpha));
         black.compress()?;
-        let resources = dictionary! {"XObject"=>dictionary!{"Ink"=>doc.add_object(black)}};
-        let draw = format!("{}{} 0 0 {} {} {} cm /Ink Do", cm(place.to_pdf), n(right-x), n(y-bottom), n(x), n(bottom));
-        let look = doc.add_object(Stream::new(dictionary! {"Type"=>"XObject", "Subtype"=>"Form", "BBox"=>bbox.clone(), "Resources"=>resources}, draw.into_bytes()));
-        let stamp = doc.add_object(dictionary! {"Type"=>"Annot", "Subtype"=>"Stamp", "P"=>page, "F"=>4, "Rect"=>bbox, "AP"=>dictionary!{"N"=>look}});
-        add_to_page(&mut doc, page, stamp)?;
-        let mut bytes = Vec::new();
-        doc.save_to(&mut bytes)?;
-        Ok(bytes)
+        Ok(doc.add_object(black))
     }
+}
+
+/// A signature on a page: where it stands on the page as it was shown when it was put there, in points from the top left
+/// of the displayed crop box, and how far the page has been turned since, in quarter turns clockwise.
+pub struct Stamp<'a> {
+    /// The page of the file, from 0.
+    pub page: usize,
+    pub ink: &'a Signature,
+    pub rect: [f32; 4],
+    pub turned: u8,
+}
+
+/// The file with the signatures on its pages, each a printable stamp with its own transparent appearance, independent of
+/// the page's resources. Ink put on several pages is in the file once.
+pub fn stamped(data: &[u8], stamps: &[Stamp]) -> Result<Vec<u8>> {
+    let mut doc = Document::load_mem(data)?;
+    if crate::shrink::guarded(&doc) { bail!("无法给受保护的 PDF 签名。") }
+    let pages: Vec<ObjectId> = doc.page_iter().collect();
+    let pdf = Pdf::new(data.to_vec()).map_err(|_| anyhow!("无法解析这个 PDF 的结构。"))?;
+    let shown = places(&pdf);
+    let sizes: Vec<(f32, f32)> = pdf.pages().iter().map(|page| page.render_dimensions()).collect();
+    if pages.len() != shown.len() { bail!("找不到这一页。") }
+    let mut inks: Vec<(&Signature, ObjectId)> = vec![];
+    for stamp in stamps {
+        let Some(((&page, place), &(w, h))) = pages.get(stamp.page).zip(shown.get(stamp.page)).zip(sizes.get(stamp.page)) else { bail!("找不到这一页。") };
+        let [x, y, right, bottom] = stamp.rect;
+        if !stamp.rect.iter().all(|p| p.is_finite()) || right <= x || bottom <= y { bail!("签名位置无效。") }
+        // A point of the page as it was shown comes to this one of the page turned, which is `w` by `h`.
+        let turn = match stamp.turned % 4 {
+            0 => Affine::IDENTITY,
+            1 => Affine::new([0., 1., -1., 0., w as f64, 0.]),
+            2 => Affine::new([-1., 0., 0., -1., w as f64, h as f64]),
+            _ => Affine::new([0., -1., 1., 0., 0., h as f64]),
+        };
+        let place = Place { to_pdf: place.to_pdf * turn, rotate: place.rotate };
+        let ink = match inks.iter().find(|(ink, _)| std::ptr::eq(*ink, stamp.ink)) {
+            Some((_, id)) => *id,
+            None => {
+                let id = stamp.ink.written(&mut doc)?;
+                inks.push((stamp.ink, id));
+                id
+            }
+        };
+        let bbox: Vec<Object> = bounds(&place, &[stamp.rect]).into_iter().map(Object::Real).collect();
+        let draw = format!("{}{} 0 0 {} {} {} cm /Ink Do", cm(place.to_pdf), n(right - x), n(y - bottom), n(x), n(bottom));
+        let look = doc.add_object(Stream::new(dictionary! {"Type" => "XObject", "Subtype" => "Form", "BBox" => bbox.clone(), "Resources" => dictionary! {"XObject" => dictionary! {"Ink" => ink}}}, draw.into_bytes()));
+        let annotation = doc.add_object(dictionary! {"Type" => "Annot", "Subtype" => "Stamp", "P" => page, "F" => 4, "Rect" => bbox, "AP" => dictionary! {"N" => look}});
+        add_to_page(&mut doc, page, annotation)?;
+    }
+    let mut bytes = vec![];
+    doc.save_to(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Where a page as the window draws it lies in the PDF's space.
@@ -189,12 +227,11 @@ struct Place {
 }
 
 /// Each page's place, read by hayro as the window reads it.
-fn places(data: &[u8]) -> Result<Vec<Place>> {
-    let pdf = Pdf::new(data.to_vec()).map_err(|_| anyhow!("无法解析这个 PDF 的结构。"))?;
-    Ok(pdf.pages().iter().map(|page| {
+fn places(pdf: &Pdf) -> Vec<Place> {
+    pdf.pages().iter().map(|page| {
         let rotate = match page.rotation() { Rotation::None => 0, Rotation::Horizontal => 90, Rotation::Flipped => 180, Rotation::FlippedHorizontal => 270 };
         Place { to_pdf: page.initial_transform(true).to_kurbo().inverse(), rotate }
-    }).collect())
+    }).collect()
 }
 
 /// Objects the annotations share: the graphics state that multiplies a highlight in, and the two fonts.
@@ -744,12 +781,18 @@ mod tests {
         assert!(Signature::new(640, 360, &[1]).is_err());
         let ink = Signature::new(2, 1, &[255, 0]).unwrap();
         let source = file(&Geometry { crop: Some([50, 60, 550, 700]), ..letter() }, &Geometry::default(), 1, true);
-        assert!(ink.signed(&source, 0, [0., 0., 10., 5.]).is_err());
-        let bytes = ink.signed(&source, 1, [10., 20., 110., 70.]).unwrap();
+        let stamp = |page: usize, rect: [f32; 4]| Stamp { page, ink: &ink, rect, turned: 0 };
+        assert!(stamped(&source, &[stamp(1, [0., 0., 10., 5.])]).is_err());
+        assert!(stamped(&source, &[stamp(0, [10., 0., 10., 5.])]).is_err());
+        let bytes = stamped(&source, &[stamp(0, [10., 20., 110., 70.]), stamp(0, [10., 120., 110., 170.])]).unwrap();
         let stamps = annots(&bytes);
-        assert_eq!(stamps.len(), 2);
+        assert_eq!(stamps.len(), 3);
         assert!(close(&numbers(&stamps[1], b"Rect"), &[60., 630., 160., 680.]));
+        assert!(close(&numbers(&stamps[2], b"Rect"), &[60., 530., 160., 580.]));
         assert_eq!(stamps[1].get(b"Subtype").unwrap().as_name().unwrap(), b"Stamp");
+        // The ink is in the file once, with its opacities.
+        let pictures = Document::load_mem(&bytes).unwrap().objects.values().filter(|object| object.as_stream().is_ok_and(|s| s.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|name| name == b"Image"))).count();
+        assert_eq!(pictures, 2);
     }
 
     #[test]
@@ -811,7 +854,7 @@ mod tests {
     }
 
     fn place_point(data: &[u8], (x, y): (f32, f32)) -> (f32, f32) {
-        let p = places(data).unwrap()[0].to_pdf * Point::new(x as f64, y as f64);
+        let p = places(&Pdf::new(data.to_vec()).unwrap())[0].to_pdf * Point::new(x as f64, y as f64);
         (p.x as f32, p.y as f32)
     }
 
