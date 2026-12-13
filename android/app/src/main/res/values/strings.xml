@@ -28,6 +28,9 @@
     <string name="nothing_open">在左边选一篇文献，它会在这里打开。</string>
     <string name="hide_list">收起列表</string>
     <string name="show_list">显示列表</string>
+    <string name="hide_pane">收起这一栏</string>
+    <string name="show_left_pane">显示左边一栏</string>
+    <string name="show_right_pane">显示右边一栏</string>
     <string name="swap_panes">左右交换</string>
     <string name="presence_here">在线</string>
     <string name="presence_connecting">连接中</string>

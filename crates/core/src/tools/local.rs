@@ -243,8 +243,8 @@ struct ManuscriptFile {
     draft: crate::manuscript::Draft,
     kind: &'static str,
     bytes: Option<Vec<u8>>,
-    /// The pictures a Markdown file shows from files beside it, read (`manuscript::read_pictures`): they come
-    /// into the figure library with it.
+    /// The pictures a Markdown file shows from files beside it (`manuscript::read_pictures`), and those a Word file
+    /// holds (`read_word_pictures`): they come into the figure library with it.
     pictures: Vec<crate::manuscript::Picture>,
 }
 
@@ -282,7 +282,9 @@ fn manuscript_file(args: &Value) -> Result<ManuscriptFile> {
     let bytes = std::fs::read(&path).with_context(|| format!("无法读取 {}", path.display()))?;
     if extension == "docx" {
         let read = crate::docx::read(&bytes)?;
-        return Ok(ManuscriptFile { draft: crate::manuscript::from_word_file(&bytes, &read, &name, None), name, kind: "docx", bytes: Some(bytes), pictures: vec![] });
+        let draft = crate::manuscript::from_word_file(&bytes, &read, &name, None);
+        let pictures = crate::manuscript::read_word_pictures(&bytes, &read, &draft, &|_| None);
+        return Ok(ManuscriptFile { draft, name, kind: "docx", bytes: Some(bytes), pictures });
     }
     let draft = crate::manuscript::from_markdown(&String::from_utf8_lossy(&bytes), &name);
     // No picture is written anew here: a kind that is not kept stays a line of the file's.
@@ -301,7 +303,7 @@ impl ManuscriptFile {
         let draft = &self.draft;
         let mut lines = vec![];
         let coming = self.pictures.iter().filter(|picture| picture.bytes.is_ok()).count();
-        if coming > 0 { lines.push(format!("文件旁边的 {coming} 张图一起收进图片库，稿件里还在原处。")) }
+        if coming > 0 { lines.push(format!("{}的 {coming} 张图一起收进图片库，稿件里还在原处。", if self.kind == "docx" { "文件里" } else { "文件旁边" })) }
         // Each reason once, with the pictures it is said of. One the library's own export wrote is here already.
         let mut left: Vec<(crate::manuscript::Left, Vec<&str>)> = vec![];
         for picture in &self.pictures {
@@ -316,7 +318,7 @@ impl ManuscriptFile {
             lines.push(format!("{} 张图没有带进来（{}）：{}{}", addresses.len(), why.said(), addresses.iter().take(6).copied().collect::<Vec<_>>().join("、"), if addresses.len() > 6 { "…" } else { "" }));
         }
         if !draft.comments.is_empty() { lines.push(format!("文件里的 {} 条批注一起带进来。", draft.comments.len())) }
-        let kept: Vec<String> = [(draft.tables, "个表格"), (draft.pictures, "张图")].iter().filter(|(count, _)| *count > 0).map(|(count, what)| format!("{count} {what}")).collect();
+        let kept: Vec<String> = [(draft.tables, "个表格"), (draft.pictures_in_file(&self.pictures), "张图")].iter().filter(|(count, _)| *count > 0).map(|(count, what)| format!("{count} {what}")).collect();
         if !kept.is_empty() { lines.push(format!("{}留在 Word 文件里，导出时还在原处。", kept.join("、"))) }
         if draft.tracked { lines.push("文件里未接受的修订按接受后的文字读入。".to_string()) }
         // What becomes of the file's citations: taken over with their works, or seen and left as words.
@@ -380,6 +382,7 @@ fn typed_said(typed: &crate::manuscript::TypedCites) -> String {
 /// not changed, and one that already is a manuscript is not taken in again.
 pub(super) fn import_manuscript(store: &mut Store, args: &Value) -> Result<Value> {
     let mut file = manuscript_file(args)?;
+    let in_file = file.draft.pictures_in_file(&file.pictures);
     if let Some(manuscript) = file.already(store)? {
         return Ok(json!({"already": true, "file": file.name, "manuscript": manuscript_json(&manuscript), "next": "这个文件已经是写作页的稿件，没有再导入一份。告诉用户它在写作页；要读它用 read_manuscript，要留审阅意见用 comment_manuscript。"}));
     }
@@ -397,7 +400,7 @@ pub(super) fn import_manuscript(store: &mut Store, args: &Value) -> Result<Value
     Ok(json!({
         "file": file.name,
         "manuscript": manuscript_json(&made),
-        "comments": draft.comments.len(), "tables": draft.tables, "pictures": draft.pictures, "trackedChanges": draft.tracked,
+        "comments": draft.comments.len(), "tables": draft.tables, "pictures": in_file, "trackedChanges": draft.tracked,
         "figures": {"added": brought.added, "known": brought.known, "left": brought.left.iter().map(|(address, why)| json!({"address": address, "reason": why.said()})).collect::<Vec<_>>()},
         "guessedHeadings": file.guessed(),
         "retiredBlank": retired.len(),

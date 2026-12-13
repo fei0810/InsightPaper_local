@@ -277,7 +277,7 @@ private fun ShelfSearch(s: Screen, libraries: List<JsonElement>, query: String) 
             for (library in hits) {
                 item(key = "head-" + library.id) { SectionHead(library.name) }
                 items(library.papers, key = { library.id + "/" + it.at("id").text }) { paper ->
-                    PaperRow(paper, hold = { held.value = library.id to paper }) { s.open(Route.Paper(library.id, paper.at("id").text, paper.at("title").text)) }
+                    PaperRow(paper, hold = { held.value = library.id to paper }) { s.open(Route.Paper(library.id, paper.at("id").text, paper.at("title").text), pdf = paper.hasPdf) }
                     HorizontalDivider(Modifier.padding(start = 16.dp), color = wisp.line, thickness = 0.5.dp)
                 }
                 if (library.total > library.papers.size) item(key = "more-" + library.id) {

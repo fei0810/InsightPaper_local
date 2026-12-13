@@ -7,14 +7,19 @@
 //! says the same is left as it is to the byte, with its formatting, fields
 //! and pictures; one that changed is changed inside the runs it has
 //! (`Para::edited`), so the words that stayed keep their formatting and
-//! what was put in takes that of the words before it. Tables, pictures,
-//! footnotes, headers and everything else the manuscript does not hold stay
+//! what was put in takes that of the words before it. Tables, footnotes,
+//! headers and everything else the manuscript does not hold stay
 //! where they were. With `Options::track` the changes are written as Word's
 //! revisions (`w:ins`, `w:del`), for the reader to accept or reject.
 //!
 //! A table written in the manuscript (`Wanted::table`) is matched with
 //! nothing the file has: it is put in after the paragraph before it, as
 //! Word's own table (`Table::xml`).
+//!
+//! A picture of the body is one the manuscript shows (`ReadPicture`), by a
+//! key that names it in the file. Written again, it stays where it is while
+//! the manuscript has it there, goes along to where it is shown now, and
+//! goes when it is shown no more (`pictures_settled`).
 //!
 //! A comment is Word's own (`word/comments.xml`, with the range it is about
 //! marked in the text); those the file came with are never touched.
@@ -163,6 +168,17 @@ fn relationships(xml: &str) -> Vec<(String, String)> {
         at = end;
     }
     out
+}
+
+/// What the relationship `id` of a part leads to; nothing for one that leads out of the file (a picture only linked).
+fn related(xml: &str, id: &str) -> Option<String> {
+    let mut at = 0;
+    while let Some(found) = xml[at..].find("<Relationship ") {
+        let Some((Node::Open(_, tag) | Node::Empty(_, tag), end)) = node(xml, at + found) else { break };
+        if attr(tag, "Id").as_deref() == Some(id) { return attr(tag, "Target").filter(|_| attr(tag, "TargetMode").as_deref() != Some("External")) }
+        at = end;
+    }
+    None
 }
 
 /// Where a part's relationships are kept.
@@ -1048,6 +1064,220 @@ fn new_para(ppr: &str, rpr: &str, text: &str, track: Option<&mut Track>) -> Stri
     }
 }
 
+// ---- the pictures of the body
+
+/// Where a picture stands by the words of its paragraph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stand {
+    /// Its paragraph says nothing.
+    #[default]
+    Alone,
+    /// Before the paragraph's words.
+    Over,
+    /// After them, between them, or floating by them.
+    Under,
+}
+
+/// A picture of the body that a manuscript can show: a drawing that is one picture and nothing else.
+struct Drawing {
+    /// What names it in the file, the same after the paragraphs were written anew: the relationship that leads to
+    /// its part, and for a part shown again which time it is (`rId7`, `rId7#2`).
+    key: String,
+    rel: String,
+    block: usize,
+    /// The drawing as written.
+    xml: String,
+    stand: Stand,
+    /// Set beside the text and not in a line of it.
+    floats: bool,
+    /// How tall it is set, in EMU; 0 when it does not say.
+    height: u64,
+    /// What is cut off at the left, the top, the right and the bottom, each a share of the picture.
+    crop: [f32; 4],
+}
+
+/// A picture in a line of words no taller than this (half an inch, in EMU) is one of its signs: an icon, a formula
+/// kept as a picture. It is not shown apart from the line it is read in.
+const SIGN_HEIGHT: u64 = 457_200;
+
+/// How often an element of this name opens in `xml`.
+fn opens(xml: &str, name: &str) -> usize {
+    let open = format!("<{name}");
+    xml.match_indices(&open).filter(|(at, _)| xml[at + open.len()..].starts_with(|c: char| c.is_whitespace() || c == '/' || c == '>')).count()
+}
+
+/// The tag that opens the first element of this name.
+fn tag_of<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}");
+    xml.match_indices(&open).find(|(at, _)| xml[at + open.len()..].starts_with(|c: char| c.is_whitespace() || c == '/' || c == '>')).map(|(at, _)| open_tag(&xml[at..]))
+}
+
+/// What a drawing (`w:drawing`, or an older `w:pict`) shows when it is one picture: (relationship, floats, height,
+/// crop). Nothing for a group, a shape, a chart or a text box, whose pictures are only parts of what a reader sees.
+fn one_picture(xml: &str) -> Option<(String, bool, u64, [f32; 4])> {
+    if xml.starts_with("<w:drawing") {
+        if opens(xml, "a:blip") != 1 || ["<wpg:", "<wps:", "<wpc:", "<c:chart", "<w:txbxContent"].iter().any(|other| xml.contains(other)) { return None }
+        if tag_of(xml, "wp:docPr").and_then(|tag| attr(tag, "hidden")).is_some_and(|hidden| matches!(hidden.as_str(), "1" | "true")) { return None }
+        let rel = attr(tag_of(xml, "a:blip")?, "r:embed").filter(|rel| !rel.is_empty())?;
+        let height = tag_of(xml, "wp:extent").and_then(|tag| attr(tag, "cy")?.parse().ok()).unwrap_or(0);
+        // In thousandths of a percent, or (the strict form of the format) as `12.5%`. One below 0 adds a margin.
+        let share = |name: &str| tag_of(xml, "a:srcRect").and_then(|tag| attr(tag, name)).and_then(|said| match said.strip_suffix('%') {
+            Some(percent) => percent.parse::<f32>().ok().map(|n| n / 100.),
+            None => said.parse::<f32>().ok().map(|n| n / 100_000.),
+        }).unwrap_or(0.).clamp(0., 1.);
+        return Some((rel, xml.contains("<wp:anchor"), height, [share("l"), share("t"), share("r"), share("b")]));
+    }
+    if !xml.starts_with("<w:pict") || opens(xml, "v:imagedata") != 1 || ["<v:group", "<v:textbox", "<w:txbxContent"].iter().any(|other| xml.contains(other)) { return None }
+    let rel = attr(tag_of(xml, "v:imagedata")?, "r:id").filter(|rel| !rel.is_empty())?;
+    let style = tag_of(xml, "v:shape").and_then(|tag| attr(tag, "style")).unwrap_or_default();
+    let said = |name: &str| style.split(';').find_map(|one| one.split_once(':').filter(|(key, _)| key.trim() == name).map(|(_, value)| value.trim().to_string()));
+    let height = said("height").and_then(|height| {
+        let (number, unit) = height.split_at(height.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(height.len()));
+        let points = number.parse::<f32>().ok()? * match unit { "in" => 72., "cm" => 28.35, "mm" => 2.835, "px" => 0.75, _ => 1. };
+        Some((points * 12_700.) as u64)
+    }).unwrap_or(0);
+    Some((rel, said("position").as_deref() == Some("absolute"), height, [0.; 4]))
+}
+
+/// Take the drawing written as `xml` out of these items: gone, or with `track` struck as a revision, but for one that
+/// is itself another's insertion. Whether it was there.
+fn cut_picture(items: &mut Vec<Item>, xml: &str, track: &mut Option<&mut Track>, in_ins: bool) -> bool {
+    for n in 0..items.len() {
+        let at = match &mut items[n] {
+            Item::Wrap { items, ins, .. } => {
+                if cut_picture(items, xml, track, in_ins || *ins) { return true }
+                None
+            }
+            Item::Run(run) => run.parts.iter().position(|part| matches!(part, Part::Raw(written) if written == xml)),
+            Item::Raw(_) => None,
+        };
+        let (Some(at), Item::Run(run)) = (at, &mut items[n]) else { continue };
+        let after = Run { open: run.open.clone(), rpr: run.rpr.clone(), parts: run.parts.split_off(at + 1) };
+        run.parts.pop();
+        let mut put = vec![];
+        if let Some(track) = track.as_mut().filter(|_| !in_ins) { put.push(Item::Raw(format!("<w:del{}>{}{}{xml}</w:r></w:del>", track.attrs(), run.open, run.rpr))) }
+        if !after.parts.is_empty() { put.push(Item::Run(after)) }
+        let from = if run.parts.is_empty() { n } else { n + 1 };
+        items.splice(from..n + 1, put);
+        return true;
+    }
+    false
+}
+
+/// A paragraph as written without the drawing `xml`; none when nothing is left of it.
+fn without_picture(para: &str, xml: &str, track: Option<&mut Track>) -> Option<String> {
+    let mut para = Para::parse(para);
+    let mut bare = para.clone();
+    cut_picture(&mut bare.items, xml, &mut None, false);
+    let empty = bare.text().trim().is_empty() && !bare.must_stay();
+    let Some(track) = track else { return (!empty).then(|| bare.xml()) };
+    cut_picture(&mut para.items, xml, &mut Some(&mut *track), false);
+    if empty { para.ppr = marked(&para.ppr, &format!("<w:del{}/>", track.attrs())) }
+    Some(para.xml())
+}
+
+/// A picture the manuscript has by a paragraph.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Art {
+    /// One the file has not.
+    New(Picture),
+    /// One of the file's own, by its key (`ReadPicture::key`).
+    Own(String),
+}
+
+/// A piece of the body as it is written again.
+struct Piece {
+    /// The block of the file it was made of or put in after; none for what stands before every paragraph.
+    block: Option<usize>,
+    xml: String,
+    what: What,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum What {
+    /// The file's, and nothing the manuscript says: a table, an empty paragraph, a paragraph taken out.
+    File,
+    /// A paragraph of the manuscript.
+    Said,
+    /// A table of the manuscript's.
+    Table,
+    /// A picture put in.
+    New,
+    /// Where the manuscript shows the picture of the file with this key. It is written nowhere.
+    Own(String),
+}
+
+/// The pictures of the file that the manuscript took over (`own`), each where the manuscript shows it. One that
+/// stands there already, between the same two paragraphs, is not touched: what the file has around it (an empty
+/// paragraph, a table of its own) stays as it is. One shown elsewhere now is taken there as the file sets it, its
+/// size and its crop with it; one shown no more is taken out, with `track` as a revision. How many went.
+fn pictures_settled(mut flow: Vec<Piece>, doc: &Document, own: &[String], mut track: Option<&mut Track>) -> (Vec<Piece>, usize) {
+    if own.is_empty() { return (flow, 0) }
+    let sights: Vec<Drawing> = doc.pictures().into_iter().filter(|sight| own.contains(&sight.key)).collect();
+    // How many pieces the manuscript says up to each: pieces with one number and said by nobody stand between the same two.
+    let mut said = 0;
+    let gaps: Vec<usize> = flow.iter().map(|piece| {
+        said += usize::from(matches!(piece.what, What::Said | What::Table));
+        said
+    }).collect();
+    let spoken = |flow: &[Piece], at: usize| matches!(flow[at].what, What::Said | What::Table);
+    let origins: Vec<Option<usize>> = sights.iter().map(|sight| flow.iter().position(|piece| piece.block == Some(sight.block) && piece.xml.contains(&sight.xml))).collect();
+    let shown: Vec<(usize, usize)> = flow.iter().enumerate().filter_map(|(at, piece)| {
+        let What::Own(key) = &piece.what else { return None };
+        Some((at, sights.iter().position(|sight| sight.key == *key)?))
+    }).collect();
+    let mut moves: Vec<(usize, String)> = vec![];
+    let mut leaving: Vec<usize> = vec![];
+    for gap in 0..=said {
+        // A picture in the paragraph before the place it is shown at, or in the one after, is there.
+        let within = |at: usize| spoken(&flow, at) && (gaps[at] == gap || gaps[at] == gap + 1);
+        let here: Vec<(usize, Option<usize>)> = (0..flow.len()).filter(|&at| gaps[at] == gap && matches!(flow[at].what, What::New | What::Own(_))).filter_map(|at| match &flow[at].what {
+            What::New => Some((at, None)),
+            _ => shown.iter().find(|(place, _)| *place == at).map(|(_, n)| (at, Some(*n))),
+        }).filter(|(_, n)| !n.and_then(|n| origins[n]).is_some_and(within)).collect();
+        let stays = |n: usize| origins[n].filter(|&at| gaps[at] == gap && !spoken(&flow, at));
+        let standing: Vec<(usize, usize)> = here.iter().filter_map(|(_, n)| n.and_then(|n| Some((stays(n)?, n)))).collect();
+        let in_order = standing.windows(2).all(|pair| pair[0] < pair[1]);
+        let mut after = 0;
+        let mut taken: Vec<usize> = vec![];
+        for (at, n) in here {
+            match n {
+                Some(n) if in_order && stays(n).is_some() => after = after.max(stays(n).unwrap_or(0)),
+                Some(n) => {
+                    let para = doc.para(sights[n].block);
+                    let ppr = if sights[n].stand == Stand::Alone { para.template().0 } else { CENTRED.to_string() };
+                    moves.push((at.max(after), format!("<w:p>{ppr}<w:r>{}</w:r></w:p>", sights[n].xml)));
+                    leaving.push(n);
+                }
+                // One put in after a picture that stays goes after it.
+                None if after > at => {
+                    moves.push((after, flow[at].xml.clone()));
+                    taken.push(at);
+                }
+                None => {}
+            }
+        }
+        for at in taken { flow[at].xml.clear() }
+    }
+    for n in leaving {
+        if let Some(at) = origins[n] { flow[at].xml = without_picture(&flow[at].xml, &sights[n].xml, None).unwrap_or_default() }
+    }
+    let mut gone = 0;
+    for (n, sight) in sights.iter().enumerate() {
+        if shown.iter().any(|(_, shown)| *shown == n) { continue }
+        let Some(at) = origins[n] else { continue };
+        flow[at].xml = without_picture(&flow[at].xml, &sight.xml, track.as_deref_mut()).unwrap_or_default();
+        gone += 1;
+    }
+    let mut out = Vec::with_capacity(flow.len() + moves.len());
+    for (at, piece) in flow.into_iter().enumerate() {
+        let block = piece.block;
+        out.push(piece);
+        out.extend(moves.iter().filter(|(after, _)| *after == at).map(|(_, xml)| Piece { block, xml: xml.clone(), what: What::New }));
+    }
+    (out, gone)
+}
+
 // ---- changing a paragraph's text
 
 /// One change to a text: at byte `at`, `del` bytes go and `ins` comes.
@@ -1419,6 +1649,26 @@ impl Document {
         self.blocks.iter().enumerate().filter(|(_, block)| matches!(block, Block::Para(_, para) if !reading.text(para).trim().is_empty() && !styles.named(&para.style(), "toc"))).map(|(n, _)| n).collect()
     }
 
+    /// The pictures of the body, in order: those in its paragraphs, not those in its tables.
+    fn pictures(&self) -> Vec<Drawing> {
+        let mut out: Vec<Drawing> = vec![];
+        for (block, para) in self.blocks.iter().enumerate().filter_map(|(n, block)| match block { Block::Para(_, para) => Some((n, para)), Block::Other(_) => None }) {
+            let silent = para.text().trim().is_empty();
+            let mut words = false;
+            leaves(&para.items, &mut |leaf| match leaf {
+                Leaf::Text(text) => words |= !text.trim().is_empty(),
+                Leaf::Raw(xml) => {
+                    let Some((rel, floats, height, crop)) = one_picture(xml) else { return };
+                    let before = out.iter().filter(|sight| sight.rel == rel).count();
+                    let key = if before == 0 { rel.clone() } else { format!("{rel}#{}", before + 1) };
+                    let stand = if silent { Stand::Alone } else if words || floats { Stand::Under } else { Stand::Over };
+                    out.push(Drawing { key, rel, block, xml: xml.to_string(), stand, floats, height, crop });
+                }
+            });
+        }
+        out
+    }
+
     fn para(&self, block: usize) -> &Para {
         match &self.blocks[block] {
             Block::Para(_, para) => para,
@@ -1560,6 +1810,25 @@ pub struct ReadPara {
     pub bold: bool,
     /// Who inserted it as a tracked change not accepted yet (`Para::inserted_by`); empty when nobody did.
     pub inserted_by: String,
+    /// It is set as a caption (Word's style of that name).
+    pub caption: bool,
+}
+
+/// A picture of the body that a manuscript made of the file shows (`Drawing`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReadPicture {
+    /// What names it in the file.
+    pub key: String,
+    /// The part it is kept in: `word/media/image1.png`.
+    pub part: String,
+    /// The paragraph it is in, by its place in `Read::paragraphs`; for one whose paragraph says nothing the one
+    /// before it, none when it stands before them all.
+    pub paragraph: Option<usize>,
+    pub stand: Stand,
+    /// Set beside the text and not in a line of it.
+    pub floats: bool,
+    /// What is cut off at the left, the top, the right and the bottom, each a share of the picture.
+    pub crop: [f32; 4],
 }
 
 /// A comment a Word file came with.
@@ -1580,9 +1849,12 @@ pub struct ReadComment {
 pub struct Read {
     pub paragraphs: Vec<ReadPara>,
     pub comments: Vec<ReadComment>,
-    /// Tables and pictures: not in the manuscript, kept in the file.
+    /// Its tables, which are not in the manuscript: they are kept in the file.
     pub tables: usize,
+    /// All its pictures, those in tables too.
     pub pictures: usize,
+    /// The ones of them a manuscript shows, in order.
+    pub shown: Vec<ReadPicture>,
     /// The file has changes that were tracked and not accepted yet: it is read as if they were.
     pub tracked: bool,
 }
@@ -1615,7 +1887,7 @@ pub fn read(bytes: &[u8]) -> Result<Read> {
         .map(|&block| {
             let para = doc.para(block);
             let style = para.style();
-            ReadPara { text: para.text().trim().to_string(), raised: para.set_so(&is_raised), lowered: para.set_so(&is_lowered), struck: para.set_so(&is_struck), set: para.set(), level: para.outline().or_else(|| styles.level(&style)), title: styles.named(&style, "title"), bold: para.bold(), inserted_by: para.inserted_by() }
+            ReadPara { text: para.text().trim().to_string(), raised: para.set_so(&is_raised), lowered: para.set_so(&is_lowered), struck: para.set_so(&is_struck), set: para.set(), level: para.outline().or_else(|| styles.level(&style)), title: styles.named(&style, "title"), bold: para.bold(), inserted_by: para.inserted_by(), caption: styles.named(&style, "caption") }
         })
         .collect();
     // Where each comment's range starts and ends: the words between, as far as they are in the paragraph it starts in.
@@ -1663,10 +1935,30 @@ pub fn read(bytes: &[u8]) -> Result<Read> {
             comments.push(ReadComment { author: attr(tag, "w:author").unwrap_or_default(), date: attr(tag, "w:date").unwrap_or_default(), body: body.join("\n"), paragraph, quote });
         }
     }
+    let rels = zip.text(&rels_of(&main))?;
+    let shown = doc.pictures().into_iter().filter_map(|sight| {
+        // A sign in a line of words stays in it (`SIGN_HEIGHT`).
+        if sight.stand != Stand::Alone && !sight.floats && (1..SIGN_HEIGHT).contains(&sight.height) { return None }
+        let part = beside(&main, &related(&rels, &sight.rel)?);
+        let paragraph = if sight.stand == Stand::Alone { readable.iter().filter(|block| **block < sight.block).count().checked_sub(1) } else { Some(readable.iter().position(|block| *block == sight.block)?) };
+        zip.has(&part).then_some(ReadPicture { key: sight.key, part, paragraph, stand: sight.stand, floats: sight.floats, crop: sight.crop })
+    }).collect();
     let body: String = doc.blocks.iter().map(|block| match block {
         Block::Para(xml, _) | Block::Other(xml) => xml.as_str(),
     }).collect();
-    Ok(Read { paragraphs, comments, tables: doc.blocks.iter().filter(|block| matches!(block, Block::Other(xml) if xml.starts_with("<w:tbl"))).count(), pictures: body.matches("<w:drawing").count() + body.matches("<w:pict>").count() + body.matches("<w:pict ").count(), tracked: body.contains("<w:ins ") || body.contains("<w:del ") })
+    Ok(Read { shown, paragraphs, comments, tables: doc.blocks.iter().filter(|block| matches!(block, Block::Other(xml) if xml.starts_with("<w:tbl"))).count(), pictures: body.matches("<w:drawing").count() + body.matches("<w:pict>").count() + body.matches("<w:pict ").count(), tracked: body.contains("<w:ins ") || body.contains("<w:del ") })
+}
+
+/// The files of these pictures, as the Word file keeps them; none for one it does not hold whole.
+pub fn picture_files(bytes: &[u8], pictures: &[ReadPicture]) -> Result<Vec<Option<Vec<u8>>>> {
+    let zip = Zip::read(bytes)?;
+    Ok(pictures.iter().map(|picture| zip.get(&picture.part).ok().flatten()).collect())
+}
+
+/// The keys of the pictures the body has (`ReadPicture::key`).
+pub fn picture_keys(bytes: &[u8]) -> Result<Vec<String>> {
+    let zip = Zip::read(bytes)?;
+    Ok(Document::parse(&zip.text(&zip.main()?)?)?.pictures().into_iter().map(|sight| sight.key).collect())
 }
 
 // ---- fields
@@ -2420,10 +2712,11 @@ pub struct Wanted {
     /// Never one of the file's paragraphs changed: written anew, set like the nearest of its kind. An entry of a
     /// reference list in another style, which would else keep the italics of the words it shares with the old one.
     pub fresh: bool,
-    /// Pictures the manuscript has by this paragraph and the file has not: each a paragraph of its own, over it (a
-    /// figure over its caption) or under it (one without a caption, after the paragraph before it).
-    pub above: Vec<Picture>,
-    pub below: Vec<Picture>,
+    /// The pictures the manuscript has by this paragraph, over it (a figure over its caption) or under it (one
+    /// without a caption, after the paragraph before it): one the file has not is put in as a paragraph of its own,
+    /// one of the file's stays where it is when it is there already (`pictures_settled`).
+    pub above: Vec<Art>,
+    pub below: Vec<Art>,
     /// This is no paragraph but a table the manuscript has and the file has not: `text` says nothing, it is matched
     /// with no paragraph of the file, and it is written after the paragraph before it. Its pictures stand over and
     /// under it as they do by a paragraph.
@@ -2533,6 +2826,9 @@ pub struct Options {
     pub date: String,
     /// A value an add-in keeps with the document, by its name (`keep_property`).
     pub property: Option<(String, String)>,
+    /// The file's pictures that the manuscript took over, by their keys (`ReadPicture::key`): each stands where a
+    /// `Wanted` has it (`Art::Own`), and one that none has goes. Any other picture of the file stays where it is.
+    pub own: Vec<String>,
 }
 
 /// A Word file written again, and what was done to it.
@@ -2546,8 +2842,9 @@ pub struct Rewritten {
     pub removed: usize,
     /// Comments put in.
     pub comments: usize,
-    /// Pictures put in.
+    /// Pictures put in, and those of the file taken out (`Options::own`).
     pub pictures: usize,
+    pub pictures_gone: usize,
     /// Tables put in.
     pub tables: usize,
     /// The pictures the manuscript names that were not put in, by their addresses: said by whoever read them
@@ -2562,6 +2859,10 @@ pub struct Rewritten {
 const PICTURE_MOST: (u64, u64) = (5_486_400, 7_315_200);
 /// A pixel of a picture, at the 96 to the inch a screen has.
 const EMU_PER_PIXEL: u64 = 9525;
+
+/// How a paragraph that is a picture is set: in the middle of the line, as the manuscript shows it; a first-line
+/// indent of the file's style would push it off.
+const CENTRED: &str = "<w:pPr><w:ind w:firstLineChars=\"0\" w:firstLine=\"0\"/><w:jc w:val=\"center\"/></w:pPr>";
 
 /// The size a picture of so many pixels is set at, in EMU: its own, or the largest that fits a page.
 fn picture_extent(width: u32, height: u32) -> (u64, u64) {
@@ -2600,8 +2901,7 @@ impl Media {
         if picture.kind == "png" { self.png = true } else { self.jpeg = true }
         self.drawing += 1;
         let (number, (cx, cy)) = (self.drawing, picture_extent(picture.width, picture.height));
-        // In the middle of the line, as the manuscript shows it; a first-line indent of the file's style would push it off.
-        let ppr = format!("<w:pPr>{}<w:ind w:firstLineChars=\"0\" w:firstLine=\"0\"/><w:jc w:val=\"center\"/></w:pPr>", if keep { "<w:keepNext/>" } else { "" });
+        let ppr = if keep { CENTRED.replacen("<w:pPr>", "<w:pPr><w:keepNext/>", 1) } else { CENTRED.to_string() };
         // The names are said on the elements that use them: the document's root may not have them.
         format!(
             "<w:p>{ppr}<w:r><w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{number}\" name=\"Picture {number}\"/>\
@@ -3004,23 +3304,24 @@ fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Read
     let main_rels = zip.text(&rels_of(&main))?;
     let drawings = xml.match_indices("<wp:docPr ").filter_map(|(at, _)| attr(open_tag(&xml[at..]), "id")?.parse::<u32>().ok()).max().unwrap_or(0);
     let mut media = Media { files: vec![], added: String::new(), drawing: drawings, jpeg: false, png: false };
-    let mut with_pictures = |para: String, wanted: &Wanted| -> Vec<String> {
-        if wanted.above.is_empty() && wanted.below.is_empty() { return vec![para] }
-        let mut paras: Vec<String> = wanted.above.iter().map(|picture| media.para(picture, true, &zip, &main, &main_rels)).collect();
-        paras.push(para);
-        paras.extend(wanted.below.iter().map(|picture| media.para(picture, false, &zip, &main, &main_rels)));
-        paras
+    let mut with_pictures = |xml: String, wanted: &Wanted, block: Option<usize>| -> Vec<Piece> {
+        let mut drawn = |art: &Art, keep: bool| match art {
+            Art::New(picture) => Piece { block, xml: media.para(picture, keep, &zip, &main, &main_rels), what: What::New },
+            Art::Own(key) => Piece { block, xml: String::new(), what: What::Own(key.clone()) },
+        };
+        let mut pieces: Vec<Piece> = wanted.above.iter().map(|art| drawn(art, true)).collect();
+        pieces.push(Piece { block, xml, what: if wanted.table.is_some() { What::Table } else { What::Said } });
+        pieces.extend(wanted.below.iter().map(|art| drawn(art, false)));
+        pieces
     };
 
-    let mut out: Vec<Vec<String>> = doc.blocks.iter().map(|block| match block {
-        Block::Para(xml, _) | Block::Other(xml) => vec![xml.clone()],
+    let mut out: Vec<Vec<Piece>> = doc.blocks.iter().enumerate().map(|(n, block)| match block {
+        Block::Para(xml, _) | Block::Other(xml) => vec![Piece { block: Some(n), xml: xml.clone(), what: What::File }],
     }).collect();
-    let mut front: Vec<String> = vec![];
+    let mut front: Vec<Piece> = vec![];
     // The paragraph of the file last gone past: among the blocks, and among the paragraphs.
     let (mut last, mut last_old): (Option<usize>, Option<usize>) = (None, None);
     let mut done = Rewritten::default();
-    // The tables made here, by where each is: the block it stands after (none: in `front`) and its place there.
-    let mut made: Vec<(Option<usize>, usize)> = vec![];
     let width = text_width(&xml);
     // Before the first step: the tables that stand before every paragraph of the manuscript.
     for step in std::iter::once(None).chain(steps.iter().copied().map(Some)) {
@@ -3029,14 +3330,14 @@ fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Read
             None => 0,
             Some(Step::Same(o, w)) => {
                 let block = readable[o];
-                let written = std::mem::take(&mut out[block][0]);
-                out[block] = with_pictures(dressed(noted(written, &wanted[w].notes, &mut comments), &wanted[w], &anchors), &wanted[w]);
+                let written = std::mem::take(&mut out[block][0].xml);
+                out[block] = with_pictures(dressed(noted(written, &wanted[w].notes, &mut comments), &wanted[w], &anchors), &wanted[w], Some(block));
                 (last, last_old, done.kept) = (Some(block), Some(o), done.kept + 1);
                 w + 1
             }
             Some(Step::Changed(o, w)) => {
                 let block = readable[o];
-                out[block] = with_pictures(dressed(noted(doc.para(block).edited_by(&wanted[w].text, &wanted[w].edits, track.as_mut()), &wanted[w].notes, &mut comments), &wanted[w], &anchors), &wanted[w]);
+                out[block] = with_pictures(dressed(noted(doc.para(block).edited_by(&wanted[w].text, &wanted[w].edits, track.as_mut()), &wanted[w].notes, &mut comments), &wanted[w], &anchors), &wanted[w], Some(block));
                 (last, last_old, done.changed) = (Some(block), Some(o), done.changed + 1);
                 w + 1
             }
@@ -3047,13 +3348,13 @@ fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Read
                     Some(track) => vec![para.struck(track)],
                     None if para.must_stay() => vec![para.edited("", None)],
                     None => vec![],
-                };
+                }.into_iter().map(|xml| Piece { block: Some(block), xml, what: What::File }).collect();
                 (last, last_old, done.removed) = (Some(block), Some(o), done.removed + 1);
                 continue;
             }
             Some(Step::Added(w)) => {
                 let (ppr, rpr) = template(w, last_old);
-                let paras = with_pictures(dressed(noted(new_para(&ppr, &rpr, wanted[w].text.trim(), track.as_mut()), &wanted[w].notes, &mut comments), &wanted[w], &anchors), &wanted[w]);
+                let paras = with_pictures(dressed(noted(new_para(&ppr, &rpr, wanted[w].text.trim(), track.as_mut()), &wanted[w].notes, &mut comments), &wanted[w], &anchors), &wanted[w], last);
                 match last {
                     Some(block) => out[block].extend(paras),
                     None => front.extend(paras),
@@ -3066,18 +3367,24 @@ fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Read
             // Its words are set like the text around it.
             let (_, rpr) = template(w, last_old);
             let xml = table.xml(width, &rpr, track.as_mut(), &mut |para, cell| dressed(noted(para, &cell.notes, &mut comments), cell, &anchors));
-            let pieces = with_pictures(xml, &wanted[w]);
-            let into = match last {
-                Some(block) => &mut out[block],
-                None => &mut front,
-            };
-            made.push((last, into.len() + wanted[w].above.len()));
-            into.extend(pieces);
+            let pieces = with_pictures(xml, &wanted[w], last);
+            match last {
+                Some(block) => out[block].extend(pieces),
+                None => front.extend(pieces),
+            }
             done.tables += 1;
         }
     }
     // What comes before every paragraph of the file stands before the first of them; in a file without any, before the page's properties at the end.
     let front_at = readable.first().copied().or_else(|| doc.blocks.iter().rposition(|block| matches!(block, Block::Other(xml) if xml.starts_with("<w:sectPr")))).unwrap_or(doc.blocks.len());
+    let mut flow: Vec<Piece> = vec![];
+    for (n, pieces) in out.into_iter().enumerate() {
+        if n == front_at { flow.append(&mut front) }
+        flow.extend(pieces);
+    }
+    flow.append(&mut front);
+    let (flow, gone) = pictures_settled(flow, &doc, &options.own, track.as_mut());
+    done.pictures_gone = gone;
     let mut body = String::with_capacity(xml.len() + 1024);
     // Two tables that touch are one table to Word, and a document does not end in a table: an empty paragraph keeps
     // a table made here apart from the table before or after it and from the page's properties at the end.
@@ -3094,11 +3401,7 @@ fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Read
         body.push_str(piece);
         before = is_table(piece).then_some(here);
     };
-    for (n, pieces) in out.iter().enumerate() {
-        if n == front_at { front.iter().enumerate().for_each(|(k, para)| put(&mut body, para, made.contains(&(None, k)))) }
-        pieces.iter().enumerate().for_each(|(k, piece)| put(&mut body, piece, made.contains(&(Some(n), k))));
-    }
-    if front_at >= out.len() { front.iter().enumerate().for_each(|(k, para)| put(&mut body, para, made.contains(&(None, k)))) }
+    for piece in &flow { put(&mut body, &piece.xml, piece.what == What::Table) }
     if before == Some(true) { body.push_str("<w:p/>") }
     zip.set(&main, format!("{}{body}{}", doc.head, doc.tail).as_bytes());
     done.pictures = media.write(&mut zip, &main)?;
