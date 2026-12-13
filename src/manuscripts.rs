@@ -830,6 +830,7 @@ impl Workspace {
         if !from_file && track && lib.store.tracking(&manuscript.id).unwrap_or(false) { said.push(t("修订模式的改动记为修订").to_string()) }
         if done.comments > 0 { said.push(tf!("批注 {} 条", "{} comments", done.comments)) }
         if done.pictures > 0 { said.push(tf!("图片 {} 张", "{} pictures", done.pictures)) }
+        if done.pictures_gone > 0 { said.push(tn!("删去图片 {n} 张", "{n} removed", done.pictures_gone, "picture")) }
         // A picture whose file is gone, or a WebP, which Word does not read: its caption stands alone.
         if !done.left_out.is_empty() { said.push(tf!("{} 张图片没有放进去（文件不在了，或是 Word 读不了的 WebP）", "{} pictures left out (file missing, or a WebP, which Word cannot read)", done.left_out.len())) }
         Ok((done.bytes, if said.is_empty() { String::new() } else { tf!("（{}）", " ({})", said.join(if crate::i18n::is_english() { ", " } else { "，" })) }))

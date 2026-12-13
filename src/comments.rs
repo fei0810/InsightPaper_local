@@ -131,7 +131,7 @@ pub(crate) struct Taken {
     bytes: Option<Vec<u8>>,
     /// What was read of a Word file, to make the draft again at the headings the person chose.
     read: Option<docx::Read>,
-    /// The pictures a Markdown file shows from files beside it: they come into the figure library with it.
+    /// The pictures a Markdown file shows from files beside it, or a Word file holds: they come into the figure library with it.
     pictures: Vec<manuscript::Picture>,
 }
 
@@ -187,7 +187,10 @@ fn take_file(path: &Path) -> Result<Taken, String> {
     if is_word(path) {
         let read = wisp_core::docx::read(&bytes).map_err(|err| format!("{err:#}"))?;
         // The citations it keeps as EndNote's or Zotero's fields are the manuscript's own (`manuscript::word_cites`).
-        return Ok(Taken { draft: manuscript::from_word_file(&bytes, &read, &name, None), kind: "docx", bytes: Some(bytes), read: Some(read), pictures: vec![] });
+        let draft = manuscript::from_word_file(&bytes, &read, &name, None);
+        // Read here, off the main thread. Cut at other headings (`from_word_file` again), the draft shows the same ones.
+        let pictures = manuscript::read_word_pictures(&bytes, &read, &draft, &crate::write_figures::as_kept);
+        return Ok(Taken { draft, kind: "docx", bytes: Some(bytes), read: Some(read), pictures });
     }
     let draft = manuscript::from_markdown(&String::from_utf8_lossy(&bytes), &name);
     // Read here, off the main thread, and written as a PNG where the kind is not one kept, as a picture brought into 资料库 is.
@@ -649,6 +652,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
         // The file's pictures first: the manuscript is written with their addresses in the figure library.
         let pictures = std::mem::take(&mut taken.pictures);
+        let in_file = taken.draft.pictures_in_file(&pictures);
         // How many of the works the file's citations name are new to the library: they come in with it.
         let new_papers = taken.draft.cites.as_ref().map_or(0, |cites| lib.store.word_cites_new(cites));
         let made = lib.store.bring_pictures(&mut taken.draft, pictures).and_then(|brought| Ok((lib.store.import_manuscript(&taken.draft, taken.kind, &name, taken.bytes.as_deref())?, brought)));
@@ -671,7 +675,7 @@ impl Workspace {
         // What became of the file's citations is more than a line that goes in seconds can say: it stands over the
         // manuscript until it is put away (cite_note.rs).
         if let Some(note) = crate::cite_note::CiteNote::of(draft, new_papers) { lib.writing.cite_notes.insert(made.id.clone(), note); }
-        if draft.tables + draft.pictures > 0 { said.push_str(&tf!("。{} 个表格、{} 张图留在 Word 文件里，导出时还在原处", ". {} tables and {} pictures stay in the Word file and return on export", draft.tables, draft.pictures)) }
+        if draft.tables + in_file > 0 { said.push_str(&tf!("。{} 个表格、{} 张图留在 Word 文件里，导出时还在原处", ". {} tables and {} pictures stay in the Word file and return on export", draft.tables, in_file)) }
         // Revisions not accepted yet stay open: the manuscript opens in 修订模式, each to accept or reject (tracking.rs).
         if draft.tracked {
             match taken.bytes.as_deref().map(|bytes| lib.store.track_from_word(&made, bytes, &name)) {

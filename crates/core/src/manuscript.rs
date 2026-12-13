@@ -964,6 +964,10 @@ pub struct Draft {
     /// What a Word file holds besides: kept in the file, not in the manuscript.
     pub tables: usize,
     pub pictures: usize,
+    /// The pictures of a Word file that the text shows, each on a line with the address given here. It is one of
+    /// the draft's own until `Store::bring_pictures` keeps the picture in the library (`read_word_pictures`); a
+    /// line whose picture did not come is taken out by `import_manuscript`, its caption staying.
+    pub drawn: Vec<Drawn>,
     /// The Word file had tracked changes: it was read as if they were accepted.
     pub tracked: bool,
     /// A Word file without heading styles: the paragraphs that look like headings, for the person to confirm (`from_word_with`).
@@ -978,6 +982,15 @@ pub struct Draft {
     /// What the words of a Word file without such fields look to cite by (`word_typed`): counted, for the person
     /// to be told and asked, and left as the file wrote it.
     pub typed: Option<TypedCites>,
+}
+
+/// A picture of the Word file a manuscript was made of, and where the manuscript shows it from.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Drawn {
+    /// What names it in the file (`docx::ReadPicture::key`).
+    pub key: String,
+    pub address: String,
 }
 
 /// What a Word file's own citations give the manuscript made of it. The fields of EndNote, Zotero and
@@ -1163,6 +1176,7 @@ pub struct DraftComment {
 }
 
 /// A paragraph of a file, as far as the outline goes.
+#[derive(Default)]
 struct Line {
     /// What it says; for a heading, its words alone.
     text: String,
@@ -1174,6 +1188,9 @@ struct Line {
     block: bool,
     /// Not part of the manuscript: a paragraph of the reference list a Word file's reference manager wrote (`WordCites::list`).
     gone: bool,
+    /// The lines of the pictures a Word file has before this paragraph and after it.
+    over: Vec<String>,
+    under: Vec<String>,
 }
 
 /// A title is short and is not a sentence.
@@ -1219,8 +1236,26 @@ fn outline(mut lines: Vec<Line>, file_name: &str, by_name: bool) -> (Draft, Vec<
     let mut draft = Draft { title: title.map_or(stem.to_string(), |n| lines[n].text.clone()), titled: title.is_some(), language, ..Default::default() };
     let chinese = draft.language == "zh";
     let mut places = vec![];
+    // The section what stands before every heading is in, made when something does.
+    let open = |draft: &mut Draft| {
+        if !draft.sections.is_empty() { return }
+        let name = match (top.is_some(), chinese) {
+            (true, true) => "开头",
+            (true, false) => "Front matter",
+            (false, true) => "正文",
+            (false, false) => "Text",
+        };
+        draft.sections.push(DraftSection { name: name.to_string(), kind: "other".to_string(), bare: true, ..Default::default() });
+    };
+    let draw = |draft: &mut Draft, pictures: &[String]| {
+        if pictures.is_empty() { return }
+        open(draft);
+        if let Some(section) = draft.sections.last_mut() { section.paragraphs.extend(pictures.iter().cloned()) }
+    };
     for (n, line) in lines.iter().enumerate() {
+        draw(&mut draft, &line.over);
         if Some(n) == title || line.gone {
+            draw(&mut draft, &line.under);
             places.push(None);
             continue;
         }
@@ -1235,15 +1270,7 @@ fn outline(mut lines: Vec<Line>, file_name: &str, by_name: bool) -> (Draft, Vec<
             let kind = structure::canonical(&line.text).filter(|kind| is_kind(kind)).map(str::to_string).or(over).unwrap_or_else(|| "other".to_string());
             draft.sections.push(DraftSection { name: line.text.clone(), kind, bare: false, paragraphs: vec![], level });
         } else {
-            if draft.sections.is_empty() {
-                let name = match (top.is_some(), chinese) {
-                    (true, true) => "开头",
-                    (true, false) => "Front matter",
-                    (false, true) => "正文",
-                    (false, false) => "Text",
-                };
-                draft.sections.push(DraftSection { name: name.to_string(), kind: "other".to_string(), bare: true, ..Default::default() });
-            }
+            open(&mut draft);
             if let Some(section) = draft.sections.last_mut() {
                 // A heading of a Markdown file deeper than the outline goes: its marks say how far under the section it is, the section's own name being the `#` (`heading_down`).
                 let kept = match (line.level, top) {
@@ -1254,6 +1281,7 @@ fn outline(mut lines: Vec<Line>, file_name: &str, by_name: bool) -> (Draft, Vec<
             }
         }
         places.push(Some(draft.sections.len() - 1));
+        draw(&mut draft, &line.under);
     }
     if draft.sections.is_empty() { draft.sections.push(DraftSection { name: if chinese { "正文" } else { "Text" }.to_string(), kind: "other".to_string(), bare: true, ..Default::default() }) }
     (draft, places)
@@ -1391,6 +1419,73 @@ impl Marked {
     }
 }
 
+/// Whether a paragraph of a Word file beside a picture is its caption: set as one, or opening with a figure's number
+/// as a caption does (`Figure 2. Root length`, `图 2 根长`) and not as a sentence (`Figure 2 shows`, `图2显示`). A
+/// table's is none.
+fn captions_picture(para: &docx::ReadPara) -> bool {
+    if crate::figref::key_of(&para.text).is_some_and(|key| key.kind == crate::figref::Kind::Table) { return false }
+    if para.caption { return true }
+    if para.text.starts_with(['表', '표']) || !(structure::looks_like_caption(&para.text) || crate::figref::key_of(&para.text).is_some()) { return false }
+    let Some(at) = para.text.find(|c: char| c.is_ascii_digit()) else { return false };
+    let tail = &para.text[at..];
+    let end = tail.find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '.' | '-' | '–' | ',')).unwrap_or(tail.len());
+    let rest = &tail[end..];
+    if tail[..end].ends_with('.') { return true }
+    match rest.trim_start().chars().next() {
+        None => true,
+        Some(':' | '：' | '.' | '。' | '|' | '｜' | '、' | '，' | ';' | '；' | '(' | '（' | ')' | '—' | '–') => true,
+        Some(c) => rest.starts_with(char::is_whitespace) && !c.is_lowercase(),
+    }
+}
+
+/// Write the pictures of a Word file among its paragraphs (`Line::over`, `Line::under`), each a line of its own where
+/// the file has it. The caption under a picture is that picture's: the paragraph becomes the picture's line. One over
+/// its picture stays a paragraph, and so do the captions of a file that has its pictures after a list of them. Which
+/// line is which picture of the file.
+fn draw_pictures(read: &docx::Read, lines: &mut [Line]) -> Vec<Drawn> {
+    let mut drawn: Vec<Drawn> = vec![];
+    for picture in &read.shown {
+        // By the name of its file, without what would end an address early, and which time when it is shown again.
+        let file: String = picture.part.rsplit('/').next().unwrap_or_default().chars().map(|c| if c.is_whitespace() || "()[]<>".contains(c) { '_' } else { c }).collect();
+        let free = (1..).map(|n| if n == 1 { file.clone() } else { format!("{file}#{n}") }).find(|address| !drawn.iter().any(|known| known.address == *address));
+        drawn.push(Drawn { key: picture.key.clone(), address: free.unwrap_or_default() });
+    }
+    let title = title_of(lines);
+    let bare = |list: &[usize]| list.iter().map(|&k| picture_markdown("", &drawn[k].address)).collect::<Vec<_>>();
+    let standing = |stand: docx::Stand, paragraph: Option<usize>| -> Vec<usize> { (0..drawn.len()).filter(|&k| read.shown[k].stand == stand && read.shown[k].paragraph == paragraph).collect() };
+    // The caption before was not taken by a picture: the pictures after it are that caption's, not the next one's.
+    let mut waiting = false;
+    for (n, line) in lines.iter_mut().enumerate() {
+        let mut over = if waiting { vec![] } else { standing(docx::Stand::Alone, n.checked_sub(1)) };
+        let others = if waiting { standing(docx::Stand::Alone, n.checked_sub(1)) } else { vec![] };
+        over.extend(standing(docx::Stand::Over, Some(n)));
+        let mut under = standing(docx::Stand::Under, Some(n));
+        let captions = line.level.is_none() && !line.gone && Some(n) != title && read.paragraphs.get(n).is_some_and(captions_picture);
+        waiting = captions;
+        // The nearest before it; with none, the one that floats by it.
+        let floating = over.is_empty() && under.len() == 1 && read.shown[under[0]].floats;
+        let list = if floating { &mut under } else { &mut over };
+        if let Some(&k) = list.last().filter(|_| captions) {
+            let (kept, address) = (line.kept.as_str(), drawn[k].address.as_str());
+            let written = format!("![{kept}]({address})");
+            // Only a line that reads back so. A citation's mark before a bracket would read as a link's once it is written (`cite_mark`).
+            if markdown::picture_line(&written).is_some_and(|(caption, place)| written[caption] == *kept && written[place] == *address) && !kept.contains("\u{e001}(") {
+                list.pop();
+                line.kept = written;
+                waiting = false;
+            }
+        }
+        (line.over, line.under) = (bare(&[others, over].concat()), bare(&under));
+    }
+    if let Some(last) = lines.len().checked_sub(1) {
+        lines[last].under.extend(bare(&standing(docx::Stand::Alone, Some(last))));
+    } else {
+        // A file of pictures alone has no paragraph to write them by: they stay in it.
+        drawn.clear();
+    }
+    drawn
+}
+
 fn from_word_cited(read: &docx::Read, file_name: &str, chosen: Option<&[usize]>, cites: Option<WordCites>) -> Draft {
     // A paragraph with each citation taken over as its mark: (what it says, as it stays in a section's text).
     let marked = |n: usize, para: &docx::ReadPara| -> (String, String) {
@@ -1418,7 +1513,7 @@ fn from_word_cited(read: &docx::Read, file_name: &str, chosen: Option<&[usize]>,
     let listed = |n: usize| cites.as_ref().and_then(|cites| cites.list.as_ref()).is_some_and(|list| list.contains(&n));
     let mut lines: Vec<Line> = read.paragraphs.iter().enumerate().map(|(n, para)| {
         let (text, kept) = marked(n, para);
-        Line { text, kept, level: if listed(n) { None } else { para.level }, title: para.title && !listed(n), block: false, gone: listed(n) }
+        Line { text, kept, level: if listed(n) { None } else { para.level }, title: para.title && !listed(n), block: false, gone: listed(n), ..Default::default() }
     }).collect();
     let mut guesses = vec![];
     if lines.iter().all(|line| line.level.is_none()) {
@@ -1434,10 +1529,13 @@ fn from_word_cited(read: &docx::Read, file_name: &str, chosen: Option<&[usize]>,
             if Some(n) != title && let Some(line) = lines.get_mut(n) { line.level = Some(1) }
         }
     }
+    let drawn = draw_pictures(read, &mut lines);
+    let kept: Vec<String> = lines.iter().map(|line| line.kept.clone()).collect();
     let (mut draft, places) = outline(lines, file_name, false);
     draft.headings = guesses;
-    (draft.tables, draft.pictures, draft.tracked) = (read.tables, read.pictures, read.tracked);
-    draft.inserted = read.paragraphs.iter().enumerate().filter(|(_, para)| !para.inserted_by.is_empty() && para.level.is_none()).filter_map(|(n, para)| Some((places.get(n).copied().flatten()?, marked(n, para).1, para.inserted_by.clone()))).collect();
+    (draft.tables, draft.pictures, draft.tracked) = (read.tables, read.pictures.saturating_sub(drawn.len()), read.tracked);
+    draft.drawn = drawn;
+    draft.inserted = read.paragraphs.iter().enumerate().filter(|(_, para)| !para.inserted_by.is_empty() && para.level.is_none()).filter_map(|(n, para)| Some((places.get(n).copied().flatten()?, kept[n].clone(), para.inserted_by.clone()))).collect();
     draft.cites = cites;
     draft.comments = read.comments.iter().filter(|comment| !comment.body.trim().is_empty()).map(|comment| DraftComment { section: comment.paragraph.and_then(|n| places[n]).unwrap_or(0), quote: comment.quote.clone(), author: comment.author.clone(), date: comment.date.clone(), body: comment.body.clone() }).collect();
     draft
@@ -1488,7 +1586,7 @@ pub fn from_markdown(text: &str, file_name: &str) -> Draft {
             continue;
         }
         if let Some((block, took)) = kept_together(&read, &written, at) {
-            lines.push(Line { text: block.clone(), kept: block, level: None, title: false, block: true, gone: false });
+            lines.push(Line { text: block.clone(), kept: block, level: None, title: false, block: true, ..Default::default() });
             (joining, taken) = (false, took - 1);
             continue;
         }
@@ -1499,7 +1597,7 @@ pub fn from_markdown(text: &str, file_name: &str) -> Draft {
         }
         let marks = trimmed.chars().take_while(|c| *c == '#').count();
         if (1..=6).contains(&marks) && trimmed[marks..].starts_with(' ') {
-            lines.push(Line { text: trimmed[marks..].trim().trim_end_matches('#').trim().to_string(), kept: trimmed.to_string(), level: Some(marks as u8), title: false, block: false, gone: false });
+            lines.push(Line { text: trimmed[marks..].trim().trim_end_matches('#').trim().to_string(), kept: trimmed.to_string(), level: Some(marks as u8), title: false, block: false, ..Default::default() });
             joining = false;
             continue;
         }
@@ -1517,7 +1615,7 @@ pub fn from_markdown(text: &str, file_name: &str) -> Draft {
                 last.text.push_str(trimmed);
                 last.kept = last.text.clone();
             }
-            None => lines.push(Line { text: trimmed.to_string(), kept: trimmed.to_string(), level: None, title: false, block: false, gone: false }),
+            None => lines.push(Line { text: trimmed.to_string(), kept: trimmed.to_string(), level: None, title: false, block: false, ..Default::default() }),
         }
         joining = !own;
     }
@@ -1529,7 +1627,7 @@ pub fn from_markdown(text: &str, file_name: &str) -> Draft {
     }
     // With a title from the header, no line is taken for one.
     let guard = named.is_some();
-    if guard { lines.insert(0, Line { text: named.unwrap_or_default(), kept: String::new(), level: None, title: true, block: false, gone: false }) }
+    if guard { lines.insert(0, Line { text: named.unwrap_or_default(), kept: String::new(), level: None, title: true, block: false, ..Default::default() }) }
     let (mut draft, _) = outline(lines, file_name, true);
     draft.titled = false;
     draft
@@ -1620,6 +1718,100 @@ pub fn read_pictures(draft: &Draft, folder: &Path, anew: &dyn Fn(&[u8]) -> Optio
         .collect()
 }
 
+/// The pictures a draft shows of the Word file it was made of (`Draft::drawn`), read from the file and cropped as it
+/// crops them: what `Store::bring_pictures` keeps. `anew` is `read_pictures`'s. One of a kind nothing here draws (an
+/// EMF, a WMF) stays in the file alone.
+pub fn read_word_pictures(bytes: &[u8], read: &docx::Read, draft: &Draft, anew: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Vec<Picture> {
+    let shown: Vec<(&Drawn, docx::ReadPicture)> = draft.drawn.iter().filter_map(|one| Some((one, read.shown.iter().find(|picture| picture.key == one.key)?.clone()))).collect();
+    let pictures: Vec<docx::ReadPicture> = shown.iter().map(|(_, picture)| picture.clone()).collect();
+    let files = docx::picture_files(bytes, &pictures).unwrap_or_else(|_| vec![None; pictures.len()]);
+    let captions: Vec<PictureLine> = draft.sections.iter().flat_map(|section| &section.paragraphs).flat_map(|paragraph| picture_lines(paragraph)).collect();
+    shown.into_iter().zip(files).map(|((one, picture), file)| {
+        let kept = file.ok_or(Left::Unread).and_then(|bytes| match crate::figure::picture_kind(&bytes) {
+            Some("png" | "jpg") => Ok(bytes),
+            kind => anew(&bytes).or(kind.map(|_| bytes)).ok_or(Left::Kind),
+        }).map(|bytes| cropped(&bytes, picture.crop).unwrap_or(bytes));
+        // A citation in the caption is a mark still (`cite_mark`), which says nothing to a reader.
+        let caption = captions.iter().find(|line| line.address == one.address).map(|line| without_marks(&markdown::plain(&line.caption))).unwrap_or_default();
+        let name = picture.part.rsplit('/').next().unwrap_or_default().to_string();
+        Picture { address: one.address.clone(), caption, name, bytes: kept.and_then(|bytes| if bytes.len() > crate::figure::MAX_BYTES { Err(Left::Large) } else { Ok(bytes) }) }
+    }).collect()
+}
+
+/// A text without the marks its citations stand as (`cite_mark`).
+fn without_marks(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('\u{e000}') {
+        out.push_str(rest[..at].trim_end());
+        rest = rest[at..].split_once('\u{e001}').map_or("", |(_, after)| after);
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+/// A PNG or a JPEG without what is cut off at its left, top, right and bottom (shares of it), in the kind it was.
+/// Nothing when next to nothing is cut off, or the picture cannot be read.
+fn cropped(bytes: &[u8], [left, top, right, bottom]: [f32; 4]) -> Option<Vec<u8>> {
+    if [left, top, right, bottom].iter().all(|share| *share < 0.002) { return None }
+    let format = match crate::figure::picture_kind(bytes)? {
+        "png" => image::ImageFormat::Png,
+        "jpg" => image::ImageFormat::Jpeg,
+        _ => return None,
+    };
+    let picture = image::load_from_memory_with_format(bytes, format).ok()?;
+    let (w, h) = (picture.width() as f32, picture.height() as f32);
+    let (x, y) = ((w * left).round(), (h * top).round());
+    let (width, height) = ((w - (w * right).round() - x).round(), (h - (h * bottom).round() - y).round());
+    if width < 1. || height < 1. { return None }
+    let piece = picture.crop_imm(x as u32, y as u32, width as u32, height as u32);
+    let mut out = std::io::Cursor::new(vec![]);
+    match format {
+        image::ImageFormat::Jpeg => piece.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95)).ok()?,
+        _ => piece.write_to(&mut out, format).ok()?,
+    }
+    Some(out.into_inner())
+}
+
+impl Draft {
+    /// How many pictures of a Word file are in the file and not in the text, once `pictures` were brought in: those
+    /// the text has no line for, and those that could not be read.
+    pub fn pictures_in_file(&self, pictures: &[Picture]) -> usize {
+        self.pictures + pictures.iter().filter(|picture| picture.bytes.is_err() && self.drawn.iter().any(|one| one.address == picture.address)).count()
+    }
+
+    /// The texts of the draft that are written into sections.
+    fn texts(&mut self) -> impl Iterator<Item = &mut String> {
+        self.sections.iter_mut().flat_map(|section| &mut section.paragraphs).chain(self.inserted.iter_mut().map(|(_, text, _)| text))
+    }
+
+    /// Write the addresses (first what the draft has, then what it is to have) of the pictures its lines show.
+    fn readdress(&mut self, now: &[(String, String)]) {
+        let held = |address: &str| now.iter().find(|(was, _)| was == address).map(|(_, now)| now.as_str());
+        for text in self.texts() {
+            for line in picture_lines(text).into_iter().rev() {
+                if let Some(now) = held(&line.address) { text.replace_range(line.place, now) }
+            }
+        }
+        for one in &mut self.drawn {
+            if let Some(now) = held(&one.address) { one.address = now.to_string() }
+        }
+    }
+
+    /// Take out the lines of a Word file's pictures that are not in the library: the caption stays a paragraph.
+    fn settle_drawn(&mut self) {
+        let (drawn, left): (Vec<Drawn>, Vec<Drawn>) = std::mem::take(&mut self.drawn).into_iter().partition(|one| library_picture(&one.address));
+        self.drawn = drawn;
+        if left.is_empty() { return }
+        for text in self.texts() {
+            let Some((caption, address)) = markdown::picture_line(text) else { continue };
+            if left.iter().any(|one| one.address == text[address.clone()]) { *text = text[caption].to_string() }
+        }
+        for section in &mut self.sections { section.paragraphs.retain(|paragraph| !paragraph.is_empty()) }
+        self.inserted.retain(|(_, text, _)| !text.is_empty());
+    }
+}
+
 /// What became of the pictures a file shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Brought {
@@ -1664,6 +1856,10 @@ pub struct Source {
     /// (`WordCites`): whose they were, the fields its own citations and list stand for, whether the file's
     /// list had no heading, and how many citation fields stay as the file has them.
     pub cited: Cited,
+    /// The pictures of a Word file that the manuscript shows, or showed when it was made of it: they are the
+    /// manuscript's to move and to take out (`docx::Options::own`). None for a manuscript of an earlier build, whose
+    /// file keeps all of its pictures.
+    pub pictures: Vec<Drawn>,
 }
 
 /// `Source::cited`, as kept with the manuscript.
@@ -1725,17 +1921,17 @@ impl Cites<'_> {
 /// The lines of a table (`table_rows`) are no paragraphs but one table
 /// (`docx::Wanted::table`, `word_table`), which neither file has yet: it
 /// is put in after the paragraph before it.
-pub fn wanted(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comment], cites: Option<&Cites>, pictures: &dyn Fn(&str) -> Option<docx::Picture>) -> Vec<docx::Wanted> {
+pub fn wanted(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comment], cites: Option<&Cites>, pictures: &dyn Fn(&str) -> Option<docx::Art>) -> Vec<docx::Wanted> {
     wanted_placed(manuscript, source, comments, cites, pictures).0
 }
 
 /// `wanted`, and where each section's paragraphs are among them: by the section's id, its heading and its lines.
-fn wanted_placed(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comment], cites: Option<&Cites>, pictures: &dyn Fn(&str) -> Option<docx::Picture>) -> (Vec<docx::Wanted>, Vec<(String, Option<usize>, Range<usize>)>) {
+fn wanted_placed(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comment], cites: Option<&Cites>, pictures: &dyn Fn(&str) -> Option<docx::Art>) -> (Vec<docx::Wanted>, Vec<(String, Option<usize>, Range<usize>)>) {
     let mut out: Vec<docx::Wanted> = vec![];
     // Where each section's paragraphs are in `out`: its heading, and its lines.
     let mut places: Vec<(&str, Option<usize>, Range<usize>)> = vec![];
     // Pictures without a caption met before any paragraph: they go over the first one.
-    let mut waiting: Vec<docx::Picture> = vec![];
+    let mut waiting: Vec<docx::Art> = vec![];
     let paragraph = |text: &str, role: docx::Role| docx::Wanted { text: text.to_string(), role, ..Default::default() };
     match source {
         Some(source) => {
@@ -1849,6 +2045,9 @@ impl Store {
         // The citations the file kept as a reference manager's fields are the manuscript's own from here: their works
         // papers of the library, the marks in the text their keys.
         let keyed;
+        let mut settled = draft.clone();
+        settled.settle_drawn();
+        let draft = &settled;
         let draft = match &draft.cites {
             Some(_) => {
                 keyed = self.take_word_cites(draft, file_name)?;
@@ -1880,7 +2079,7 @@ impl Store {
             let made = Comment { id: new_id("C"), manuscript_id: id.clone(), section_id: section.clone(), quote: theirs.quote.trim().to_string(), body: theirs.body.trim().to_string(), author: theirs.author.trim().to_string(), origin: comment::FILE.into(), state: comment::OPEN.into(), created_at: if theirs.date.is_empty() { format!("{now}{n:04}") } else { theirs.date.clone() }, ..Default::default() };
             comment::insert_comment(&tx, &made)?;
         }
-        tx.execute("INSERT INTO manuscript_sources(manuscript_id, kind, name, path, titled, imported_at, cited, reading) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![id, kind, file_name, path, draft.titled, now, cited, docx::READING])?;
+        tx.execute("INSERT INTO manuscript_sources(manuscript_id, kind, name, path, titled, imported_at, cited, reading, pictures) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", params![id, kind, file_name, path, draft.titled, now, cited, docx::READING, if draft.drawn.is_empty() { String::new() } else { serde_json::to_string(&draft.drawn)? }])?;
         if let Some(bytes) = bytes {
             std::fs::create_dir_all(&folder).with_context(|| format!("无法创建稿件文件夹 {}", folder.display()))?;
             std::fs::write(&file, bytes).with_context(|| format!("无法保存 {}", file.display()))?;
@@ -1969,7 +2168,7 @@ impl Store {
         Ok(keyed)
     }
 
-    /// Keep the pictures a file shows (`read_pictures`) as figures of the library, the person's own (`UPLOADED`),
+    /// Keep the pictures a file shows (`read_pictures`, `read_word_pictures`) as figures of the library, the person's own (`UPLOADED`),
     /// and write the draft's lines to show them from there: `![caption](figures/G….png)`. One the library holds
     /// already, to the byte, is not kept twice. A picture that did not come leaves its line as the file has it.
     /// Done before `import_manuscript`; a figure kept stays one should that fail.
@@ -2000,11 +2199,7 @@ impl Store {
             };
             now.push((picture.address, held));
         }
-        for paragraph in draft.sections.iter_mut().flat_map(|section| &mut section.paragraphs) {
-            for line in picture_lines(paragraph).into_iter().rev() {
-                if let Some((_, held)) = now.iter().find(|(address, _)| *address == line.address) { paragraph.replace_range(line.place, held) }
-            }
-        }
+        draft.readdress(&now);
         Ok(brought)
     }
 
@@ -2020,7 +2215,12 @@ impl Store {
         // A file without heading styles is cut where the manuscript was: at the paragraphs its sections are named by.
         let chosen: Vec<usize> = read.paragraphs.iter().enumerate().filter(|(_, para)| manuscript.sections.iter().any(|section| !section.bare && section.name.trim() == para.text.trim())).map(|(n, _)| n).collect();
         // Its citations as the manuscript has them: the keys of the papers they became when it was taken in.
-        let draft = self.word_cites_keyed(&from_word_file(&before, &read, file_name, Some(&chosen)), file_name)?.0;
+        let mut draft = self.word_cites_keyed(&from_word_file(&before, &read, file_name, Some(&chosen)), file_name)?.0;
+        // Its pictures as the manuscript has them: those that came into the library with it.
+        let held = self.manuscript_source(&manuscript.id)?.map(|source| source.pictures).unwrap_or_default();
+        let now: Vec<(String, String)> = draft.drawn.iter().filter_map(|one| Some((one.address.clone(), held.iter().find(|held| held.key == one.key)?.address.clone()))).collect();
+        draft.readdress(&now);
+        draft.settle_drawn();
         let mut used = vec![false; draft.sections.len()];
         let baselines: Vec<(String, String)> = manuscript.sections.iter().enumerate().map(|(n, section)| {
             let found = if draft.sections.len() == manuscript.sections.len() { Some(n) } else { draft.sections.iter().enumerate().position(|(k, drafted)| !used[k] && drafted.name.trim() == section.name.trim()) };
@@ -2033,7 +2233,7 @@ impl Store {
 
     /// The file a manuscript was started from, when it was.
     pub fn manuscript_source(&self, manuscript_id: &str) -> Result<Option<Source>> {
-        Ok(self.db.query_row("SELECT kind, name, path, titled, imported_at, cited, reading FROM manuscript_sources WHERE manuscript_id = ?1", [manuscript_id], |r| Ok(Source { kind: r.get(0)?, name: r.get(1)?, path: r.get(2)?, titled: r.get(3)?, imported_at: r.get(4)?, reading: r.get(6)?, cited: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default() })).optional()?)
+        Ok(self.db.query_row("SELECT kind, name, path, titled, imported_at, cited, reading, pictures FROM manuscript_sources WHERE manuscript_id = ?1", [manuscript_id], |r| Ok(Source { kind: r.get(0)?, name: r.get(1)?, path: r.get(2)?, titled: r.get(3)?, imported_at: r.get(4)?, reading: r.get(6)?, cited: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(), pictures: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or_default() })).optional()?)
     }
 
     /// Where the copy of a manuscript's Word file is.
@@ -2118,12 +2318,45 @@ impl Store {
     }
 
     fn word_file(&self, manuscript: &Manuscript, comments: &[Comment], track: bool, author: &str, style: cite::Style, manager: Manager) -> Result<(docx::Rewritten, bool)> {
+        let source = self.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty());
+        // The file says what it said when the manuscript was made of it: read the way that build read it.
+        let _reading = source.as_ref().map(|source| docx::reading(source.reading));
+        // The file as it is written from: the citations the manuscript took over are its own now, so the fields the
+        // file showed them by go first, their words left for the paragraph to be changed from (`docx::unfielded`);
+        // a field left would write the old words back. So do EndNote's fields it cannot read itself
+        // (`restyle::unreadable_fields`): the manuscript took their words for typed ones, and a citation of its own
+        // written over those words would stand inside the broken field, which EndNote then calls invalid.
+        let source_bytes = source.as_ref().and_then(|source| {
+            let bytes = std::fs::read(self.source_file(source)).ok()?;
+            let mut fields = source.cited.fields.clone();
+            fields.extend(restyle::unreadable_fields(&bytes).unwrap_or_default());
+            if fields.is_empty() { return Some(bytes) }
+            Some(docx::unfielded(&bytes, &fields).unwrap_or(bytes))
+        });
+        // The pictures of the file the manuscript took over: it has them already, as its author set them.
+        let own: Vec<&Drawn> = match (&source, &source_bytes) {
+            (Some(source), Some(bytes)) if !source.pictures.is_empty() => {
+                let there = docx::picture_keys(bytes)?;
+                source.pictures.iter().filter(|one| there.contains(&one.key)).collect()
+            }
+            _ => vec![],
+        };
+        let own_keys: Vec<String> = own.iter().map(|one| one.key.clone()).collect();
         let held: std::collections::HashMap<String, Option<docx::Picture>> = pictures_used(manuscript).into_iter().map(|address| {
             let read = std::fs::read(self.root().join(address.replace('/', std::path::MAIN_SEPARATOR_STR))).ok().and_then(|bytes| docx::Picture::read(bytes).ok());
             (address, read)
         }).collect();
-        let pictures = |address: &str| held.get(address).cloned().flatten();
-        let left_out: Vec<String> = pictures_used(manuscript).into_iter().filter(|address| pictures(address).is_none()).collect();
+        // Each of the file's once, in the order the manuscript shows them; one shown more often than the file has it is put in.
+        let given = std::cell::RefCell::new(std::collections::HashSet::new());
+        let pictures = |address: &str| {
+            let mut given = given.borrow_mut();
+            if let Some(one) = own.iter().find(|one| one.address == address && !given.contains(&one.key)) {
+                given.insert(one.key.clone());
+                return Some(docx::Art::Own(one.key.clone()));
+            }
+            held.get(address).cloned().flatten().map(docx::Art::New)
+        };
+        let left_out: Vec<String> = pictures_used(manuscript).into_iter().filter(|address| held.get(address).is_none_or(Option::is_none) && !own.iter().any(|one| one.address == *address)).collect();
         let (papers, trash, kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
         let index = cite::Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
         let bodies: Vec<&str> = manuscript.sections.iter().map(|section| section.body.as_str()).collect();
@@ -2135,21 +2368,6 @@ impl Store {
         };
         let zotero = manager == Manager::Zotero;
         let cites = Cites { format: &format, index: &index, zotero, endnote: known.as_ref() };
-        let source = self.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty());
-        // The file says what it said when the manuscript was made of it: read the way that build read it.
-        let _reading = source.as_ref().map(|source| docx::reading(source.reading));
-        // The file as it is written from: the citations the manuscript took over are its own now, so the fields the
-        // file showed them by go first, their words left for the paragraph to be changed from (`docx::unfielded`);
-        // a field left would write the old words back. So do EndNote's fields it cannot read itself
-        // (`restyle::unreadable_fields`): the manuscript took their words for typed ones, and a citation of its own
-        // written over those words would stand inside the broken field, which EndNote then calls invalid.
-        let source_bytes = |source: &Source| -> Option<Vec<u8>> {
-            let bytes = std::fs::read(self.source_file(source)).ok()?;
-            let mut fields = source.cited.fields.clone();
-            fields.extend(restyle::unreadable_fields(&bytes).unwrap_or_default());
-            if fields.is_empty() { return Some(bytes) }
-            Some(docx::unfielded(&bytes, &fields).unwrap_or(bytes))
-        };
         // In 修订模式 the revisions are what changed since the baseline, whatever the file it came from (`docx::revised`).
         if track && self.tracking(&manuscript.id)? {
             let baselines = self.baselines(&manuscript.id)?;
@@ -2160,10 +2378,10 @@ impl Store {
             let base_format = cite::Formatter::new(&base_bodies, &index, &style, &manuscript.language);
             let base_cites = Cites { format: &base_format, index: &index, zotero: false, endnote: None };
             let options = docx::Options { track: true, author: author.to_string(), date: word_date(&now_iso()), ..Default::default() };
-            if let Some(source) = &source && let Some(bytes) = source_bytes(source) {
+            if let Some(source) = &source && let Some(bytes) = &source_bytes {
                 let before = wanted(&base, Some(source), &[], Some(&base_cites), &|_| None);
                 let after = wanted(manuscript, Some(source), comments, Some(&cites), &pictures);
-                return Ok((docx::Rewritten { left_out, ..docx::revised(&bytes, &before, &after, &options)? }, true));
+                return Ok((docx::Rewritten { left_out, ..docx::revised(bytes, &before, &after, &docx::Options { own: own_keys, ..options })? }, true));
             }
             // Made here: the baseline as a document of its own, then the text written over it as revisions.
             for section in &mut base.sections { section.body = base_format.apply(&section.body, &index) }
@@ -2176,10 +2394,10 @@ impl Store {
         // For Zotero the document says which style it is in, where Zotero can know the style.
         let property = if zotero { citefields::preferences(&style, &manuscript.language).map(|value| (citefields::PREFERENCES.to_string(), value)) } else { None };
         let fielded = |wanted: &[docx::Wanted]| wanted.iter().map(|one| one.fields.len() + one.table.as_ref().map_or(0, |table| table.rows.iter().flatten().flatten().map(|cell| cell.fields.len()).sum())).sum::<usize>();
-        if let Some(source) = &source && let Some(bytes) = source_bytes(source) {
-            let options = docx::Options { track, author: author.to_string(), date: word_date(&now_iso()), property };
+        if let Some(source) = &source && let Some(bytes) = &source_bytes {
+            let options = docx::Options { track, author: author.to_string(), date: word_date(&now_iso()), property, own: own_keys };
             let wanted = wanted(manuscript, Some(source), comments, Some(&cites), &pictures);
-            return Ok((docx::Rewritten { left_out, fields: fielded(&wanted), ..docx::rewrite(&bytes, &wanted, &options)? }, true));
+            return Ok((docx::Rewritten { left_out, fields: fielded(&wanted), ..docx::rewrite(bytes, &wanted, &options)? }, true));
         }
         // The document made here says what `wanted` says, the list included: what is written into it is the fields and the looks.
         let mut said = manuscript.clone();
@@ -3886,6 +4104,167 @@ mod tests {
         assert!(from_file && (out.pictures, out.added, out.changed, out.removed) == (1, 1, 0, 0) && out.left_out.is_empty());
         let xml = docx::Zip::read(&out.bytes).unwrap().text("word/document.xml").unwrap();
         assert!(xml.find("into the soil").unwrap() < xml.find("<w:drawing>").unwrap() && xml.find("<w:drawing>").unwrap() < xml.find("Our roots.").unwrap() && xml.find("Our roots.").unwrap() < xml.find("They take up water.").unwrap(), "{xml}");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A drawing as Word writes one: the relationship, how tall it is set (EMU), and what more is in its fill.
+    fn drawing(rel: &str, height: u32, fill: &str) -> String {
+        format!("<w:drawing><wp:inline><wp:extent cx=\"2000000\" cy=\"{height}\"/><wp:docPr id=\"1\" name=\"{rel}\"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed=\"{rel}\"/>{fill}<a:stretch/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>")
+    }
+
+    /// A PNG of this size, its left half of one shade and its right of another.
+    fn drawn_png(width: u32, height: u32, shade: u8) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(vec![]);
+        image::RgbImage::from_fn(width, height, |x, _| image::Rgb(if x < width / 2 { [shade; 3] } else { [255 - shade; 3] })).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    /// A Word file with this body and these pictures: (relationship, file name, bytes).
+    fn pictured(body: &str, pictures: &[(&str, &str, &[u8])]) -> Vec<u8> {
+        let mut zip = docx::Zip::read(&docx::tests::file(body, "")).unwrap();
+        let rels = zip.text("word/_rels/document.xml.rels").unwrap();
+        let added: String = pictures.iter().map(|(rel, name, _)| format!("<Relationship Id=\"{rel}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/{name}\"/>")).collect();
+        zip.set("word/_rels/document.xml.rels", rels.replace("</Relationships>", &format!("{added}</Relationships>")).as_bytes());
+        for (_, name, bytes) in pictures { zip.set(&format!("word/media/{name}"), bytes) }
+        zip.write()
+    }
+
+    fn taken(store: &mut Store, bytes: &[u8]) -> (Manuscript, Brought) {
+        let read = docx::read(bytes).unwrap();
+        let mut draft = from_word_file(bytes, &read, "Roots.docx", None);
+        let pictures = read_word_pictures(bytes, &read, &draft, &|_| None);
+        let brought = store.bring_pictures(&mut draft, pictures).unwrap();
+        (store.import_manuscript(&draft, "docx", "Roots.docx", Some(bytes)).unwrap(), brought)
+    }
+
+    #[test]
+    fn a_word_files_pictures_are_shown_and_stay_where_they_are() {
+        let root = std::env::temp_dir().join(format!("wisp-manuscript-drawn-{}", new_id("T")));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = Store::in_memory(&root).unwrap();
+        let heading = |text: &str| format!("<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>");
+        let para = |text: &str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+        let alone = |xml: &str| format!("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:rPr><w:noProof/></w:rPr>{xml}</w:r></w:p>");
+        let body = [
+            heading("Introduction"),
+            para("Roots grow."),
+            "<w:p/>".to_string(),
+            // Two panels over one caption; the second is the one the caption goes with.
+            alone(&drawing("rId10", 1_000_000, "")),
+            alone(&drawing("rId11", 1_000_000, "<a:srcRect r=\"50000\"/>")),
+            "<w:p><w:r><w:t xml:space=\"preserve\">Figure 1. The gene </w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>MYB28</w:t></w:r><w:r><w:t>.</w:t></w:r></w:p>".to_string(),
+            heading("Results"),
+            // A sign in a line of words is no picture of its own; a large one after the words is.
+            format!("<w:p><w:r><w:t>Press </w:t></w:r><w:r>{}</w:r><w:r><w:t> to go on.</w:t></w:r><w:r>{}</w:r></w:p>", drawing("rId10", 150_000, ""), drawing("rId12", 900_000, "")),
+            // What is in a table stays in it; a kind that is not kept stays in the file, its caption in the text.
+            format!("<w:tbl><w:tr><w:tc><w:p><w:r>{}</w:r></w:p></w:tc></w:tr></w:tbl>", drawing("rId12", 900_000, "")),
+            alone(&drawing("rId13", 900_000, "")),
+            para("图 2 根长"),
+            alone(&drawing("rId11", 900_000, "")),
+            para("Figure 3 shows that they branch."),
+        ].concat();
+        let (one, two, three) = (drawn_png(40, 20, 10), drawn_png(60, 20, 50), drawn_png(30, 30, 90));
+        let bytes = pictured(&body, &[("rId10", "image1.png", &one), ("rId11", "image 2.png", &two), ("rId12", "image3.png", &three), ("rId13", "image4.emf", b"\x01\0\0\0 EMF")]);
+        let read = docx::read(&bytes).unwrap();
+        assert_eq!(read.shown.iter().map(|p| (p.key.as_str(), p.paragraph, p.stand)).collect::<Vec<_>>(), [("rId10", Some(1), docx::Stand::Alone), ("rId11", Some(1), docx::Stand::Alone), ("rId12", Some(4), docx::Stand::Under), ("rId13", Some(4), docx::Stand::Alone), ("rId11#2", Some(5), docx::Stand::Alone)]);
+
+        let (made, brought) = taken(&mut store, &bytes);
+        assert_eq!((brought.added, brought.known, brought.left.clone()), (4, 0, vec![("image4.emf".to_string(), Left::Kind)]));
+        let source = store.manuscript_source(&made.id).unwrap().unwrap();
+        let at = |key: &str| source.pictures.iter().find(|one| one.key == key).unwrap().address.clone();
+        assert_eq!(made.sections[0].body, format!("Roots grow.\n\n![]({})\n\n![Figure 1. The gene *MYB28*.]({})", at("rId10"), at("rId11")));
+        assert_eq!(made.sections[1].body, format!("Press  to go on.\n\n![]({})\n\n图 2 根长\n\n![]({})\n\nFigure 3 shows that they branch.", at("rId12"), at("rId11#2")));
+        // Kept as the file shows it: the half that is not cropped away. The same picture whole is another one.
+        let kept = |key: &str| std::fs::read(root.join(at(key))).unwrap();
+        assert_eq!((kept("rId10"), kept("rId11#2")), (one.clone(), two.clone()));
+        let half = image::load_from_memory_with_format(&kept("rId11"), image::ImageFormat::Png).unwrap().to_rgb8();
+        assert_eq!((half.dimensions(), half.get_pixel(29, 5).0), ((30, 20), [50; 3]));
+
+        let word = |store: &Store, track: bool| {
+            let now = store.manuscript(&made.id).unwrap().unwrap();
+            let (out, from_file) = store.manuscript_word(&now, &[], track, "Xu", cite::Style::AuthorYear).unwrap();
+            assert!(from_file && out.left_out.is_empty());
+            (docx::tests::body_of(&out.bytes), out)
+        };
+        // Written back untouched, the file is as it was: no picture twice, none moved.
+        let (same, out) = word(&store, false);
+        assert_eq!((same.as_str(), out.pictures, out.pictures_gone), (body.as_str(), 0, 0));
+
+        // A paragraph after the first picture, one picture taken out, one taken elsewhere, one of the library's put in.
+        let mut own = crate::figure::Figure { origin: crate::figure::UPLOADED.into(), ..Default::default() };
+        store.add_figure(&mut own, &drawn_png(10, 10, 0)).unwrap();
+        store.save_section_body(&made.sections[0].id, &format!("Roots grow.\n\n![]({})\n\n![]({})\n\nThey are white.\n\n![Figure 1. The gene *MYB28*.]({})", at("rId10"), own.local_path, at("rId11"))).unwrap();
+        store.save_section_body(&made.sections[1].id, &format!("![]({})\n\nPress  to go on.\n\n图 2 根长\n\nFigure 3 shows that they branch.", at("rId11#2"))).unwrap();
+        let (changed, out) = word(&store, false);
+        assert_eq!((out.pictures, out.pictures_gone, out.added, out.changed, out.removed), (1, 1, 1, 0, 0));
+        let order = ["Introduction", "Roots grow.", "r:embed=\"rId10\"", "r:embed=\"rIdWisp1\"", "They are white.", "r:embed=\"rId11\"", "Figure 1.", "Results", "r:embed=\"rId11\"", "Press ", "r:embed=\"rId10\"", " to go on.", "<w:tbl>", "r:embed=\"rId12\"", "</w:tbl>", "r:embed=\"rId13\"", "图 2", "Figure 3"];
+        let mut from = 0;
+        for piece in order { from += changed[from..].find(piece).unwrap_or_else(|| panic!("{piece} after {from}: {changed}")) + piece.len() }
+        assert_eq!((changed.matches("<w:drawing>").count(), changed.matches("r:embed=\"rId12\"").count()), (7, 1), "{changed}");
+        // The crop goes along, and so does the size.
+        assert!(changed.contains("<a:srcRect r=\"50000\"/>") && changed.contains("cy=\"1000000\""));
+
+        // As revisions, a picture taken out is struck, not gone.
+        let (tracked, _) = word(&store, true);
+        assert!(tracked.contains(&format!("<w:r>{}</w:r></w:del>", drawing("rId12", 900_000, ""))), "{tracked}");
+        // A figure that left the library is in the file still.
+        std::fs::remove_file(root.join(at("rId10"))).unwrap();
+        assert_eq!(word(&store, false).0, changed);
+
+        // A manuscript of a build before: what it does not show stays in its file.
+        store.db.execute("UPDATE manuscript_sources SET pictures = ''", []).unwrap();
+        store.save_section_body(&made.sections[0].id, "Roots grow.\n\nFigure 1. The gene *MYB28*.").unwrap();
+        store.save_section_body(&made.sections[1].id, "Press  to go on.\n\n图 2 根长\n\nFigure 3 shows that they branch.").unwrap();
+        assert_eq!(word(&store, false).0, body);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_word_files_captions_go_with_their_pictures() {
+        let para = |text: &str| docx::ReadPara { text: text.into(), ..Default::default() };
+        let said = |text: &str| captions_picture(&para(text));
+        assert!(["Figure 1", "Figure 1. Roots grow", "Fig. 2a–c: Roots", "Figure S3 | Roots", "Fig. 4 Root length", "图 1 根长", "图1：根长", "Supplementary Figure 2. Roots"].iter().all(|text| said(text)));
+        assert!(["Figure 1 shows that roots grow.", "图1显示根在生长。", "Table 1. Roots", "表 1 根长", "Roots grow."].iter().all(|text| !said(text)));
+        assert!(captions_picture(&docx::ReadPara { caption: true, ..para("图 1-1 根长") }) && !captions_picture(&docx::ReadPara { caption: true, ..para("表 1 根长") }));
+
+        let picture = |key: &str, paragraph: Option<usize>| docx::ReadPicture { key: key.into(), part: format!("word/media/{key}.png"), paragraph, ..Default::default() };
+        let bodies = |paragraphs: &[&str], shown: Vec<docx::ReadPicture>| {
+            let read = docx::Read { paragraphs: paragraphs.iter().map(|text| docx::ReadPara { level: (*text == "Results").then_some(1), ..para(text) }).collect(), pictures: shown.len(), shown, ..Default::default() };
+            from_word(&read, "a.docx").sections.into_iter().flat_map(|section| section.paragraphs).collect::<Vec<_>>()
+        };
+        // Under each picture, its caption.
+        assert_eq!(bodies(&["Results", "Figure 1. A", "Figure 2. B"], vec![picture("a", Some(0)), picture("b", Some(1))]), ["![Figure 1. A](a.png)", "![Figure 2. B](b.png)"]);
+        // Over each picture, its caption: the next one's is not taken for it.
+        assert_eq!(bodies(&["Results", "Figure 1. A", "Figure 2. B"], vec![picture("a", Some(1)), picture("b", Some(2))]), ["Figure 1. A", "![](a.png)", "Figure 2. B", "![](b.png)"]);
+        // The pictures before every heading have a section to stand in.
+        assert_eq!(bodies(&["Results", "Roots grow."], vec![picture("a", None)]), ["![](a.png)", "Roots grow."]);
+        // Taken in without its pictures, the text has the captions and no line that shows nothing.
+        let mut draft = Draft { drawn: vec![Drawn { key: "a".into(), address: "a.png".into() }], sections: vec![DraftSection { paragraphs: vec!["![](a.png)".into(), "![Figure 1. A](a.png)".into(), "![Mine](b.png)".into()], ..Default::default() }], ..Default::default() };
+        draft.settle_drawn();
+        assert_eq!((draft.sections[0].paragraphs.clone(), draft.drawn.len()), (vec!["Figure 1. A".to_string(), "![Mine](b.png)".to_string()], 0));
+    }
+
+    #[test]
+    fn a_picture_put_in_as_a_revision_is_a_change_of_the_manuscript() {
+        let root = std::env::temp_dir().join(format!("wisp-manuscript-drawn-tracked-{}", new_id("T")));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = Store::in_memory(&root).unwrap();
+        let who = "w:author=\"Li\" w:date=\"2026-01-01T00:00:00Z\"";
+        let body = format!("<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>Results</w:t></w:r></w:p><w:p><w:r><w:t>Roots grow.</w:t></w:r></w:p><w:p><w:r>{}</w:r></w:p><w:p><w:ins w:id=\"1\" {who}><w:r>{}</w:r></w:ins></w:p><w:p><w:r><w:t>They branch.</w:t></w:r></w:p>", drawing("rId10", 900_000, ""), drawing("rId11", 900_000, ""));
+        let bytes = pictured(&body, &[("rId10", "image1.png", &drawn_png(40, 20, 10)), ("rId11", "image2.png", &drawn_png(60, 20, 50))]);
+        let (made, _) = taken(&mut store, &bytes);
+        assert!(store.track_from_word(&made, &bytes, "Roots.docx").unwrap());
+        let pictures = store.manuscript_source(&made.id).unwrap().unwrap().pictures;
+        let base = store.baselines(&made.id).unwrap()[&made.sections[0].id].clone();
+        assert_eq!(base, format!("Roots grow.\n\n![]({})\n\nThey branch.", pictures[0].address));
+        assert_eq!(made.sections[0].body, format!("Roots grow.\n\n![]({})\n\n![]({})\n\nThey branch.", pictures[0].address, pictures[1].address));
+        // Left as it is, the file comes back with its revision open; the picture refused is gone from it.
+        let (out, _) = store.manuscript_word(&made, &[], true, "Xu", cite::Style::AuthorYear).unwrap();
+        assert_eq!(docx::tests::body_of(&out.bytes), body);
+        store.save_section_body(&made.sections[0].id, &base).unwrap();
+        let (out, _) = store.manuscript_word(&store.manuscript(&made.id).unwrap().unwrap(), &[], true, "Xu", cite::Style::AuthorYear).unwrap();
+        let now = docx::tests::body_of(&out.bytes);
+        assert!(out.pictures_gone == 1 && now.contains("rId10") && !docx::tests::body_of(&docx::rejected(&out.bytes).unwrap()).contains("rId11"), "{now}");
         std::fs::remove_dir_all(root).ok();
     }
 
