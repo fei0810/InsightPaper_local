@@ -23,7 +23,8 @@ func openPaperTalk(_ router: Router, library: String, paper: String, title: Stri
     }
     guard let last = path.last, case .pdf = last else { router.path.append(talk); return }
     if path.count >= 2, ofPaper(path[path.count - 2]) {
-        if !router.beside(in: router.panes) { router.path.removeLast() }
+        // Beside the PDF it is there already, or put away: it comes back.
+        if router.beside(in: router.panes) { router.bring(.opened) } else { router.path.removeLast() }
         return
     }
     if router.panes == .wide, path.count - 1 > router.split {

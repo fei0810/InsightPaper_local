@@ -1459,6 +1459,16 @@
         }
       }
     },
+    "收起这一栏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide this column"
+          }
+        }
+      }
+    },
     "收起列表": {
       "localizations": {
         "en": {
@@ -1565,6 +1575,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Methods and Data"
+          }
+        }
+      }
+    },
+    "显示右边一栏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the column on the right"
+          }
+        }
+      }
+    },
+    "显示左边一栏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the column on the left"
           }
         }
       }
@@ -2107,6 +2137,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Notes, marked text, paper titles"
+          }
+        }
+      }
+    },
+    "第 %lld–%lld / %lld 页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pages %1$lld–%2$lld of %3$lld"
           }
         }
       }
@@ -3431,6 +3471,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Read by column"
+          }
+        }
+      }
+    },
+    "并排下一页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next page beside"
           }
         }
       }

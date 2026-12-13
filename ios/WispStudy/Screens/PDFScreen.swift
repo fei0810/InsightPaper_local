@@ -8,34 +8,11 @@ import SwiftUI
 /// tap on a citation's number or a figure's name shows a card of it.
 struct PDFScreen: View {
     let target: PDFTarget
-    @Environment(\.peer) private var peer
-    @Environment(Router.self) private var router
-    @State private var state: Fetch = .starting
-    @State private var foundQuote: Bool?
-    @State private var page = 0
-    @State private var pages = 0
-    @State private var reader = PDFReader()
-    @State private var outlineShown = false
-    @State private var asking = PDFAsk()
-    @State private var said: String?
-    @State private var tooOld = false
-    @State private var source: URL?
-    @Environment(AppModel.self) private var model
-    @AppStorage(PageTint.key) private var tintKey = PageTint.off.rawValue
-    /// What the computer read of the PDF's pages; nil from a computer that sends none, and then nothing of it is offered.
-    @State private var layout: PDFLayout?
-    /// Column-follow, from the piece it began at; nil while the pages are shown.
-    @State private var following: Follow?
-    /// The piece at the top of column-follow.
-    @State private var top: Int?
-    @State private var tapped: PDFLayout.Tap?
 
     struct Follow: Equatable {
         let index: Int
         let at: CGFloat
     }
-
-    private var tint: PageTint { PageTint(rawValue: tintKey) ?? .off }
 
     enum Fetch {
         case starting
@@ -44,6 +21,89 @@ struct PDFScreen: View {
         case ready(PDFDocument, file: String)
         case failed(PeerError)
     }
+
+    static let spreadKey = "pdfSpread"
+    /// The least width two pages are offered at: each then as wide as a small phone.
+    static let spreadWidth: CGFloat = 700
+
+    var body: some View {
+        OnStack(.pdf(target)) { PDFSession() } content: { PDFOpen(target: target, session: $0) }
+    }
+}
+
+/// The place read in a PDF: the page (from 0) at the top of what is seen, and how far down it and across it that
+/// corner stands, in shares of the page, so it is the same line at any width.
+struct PDFPlace: Equatable {
+    var page: Int
+    var down: CGFloat
+    var across: CGFloat
+}
+
+/// What a PDF's screen holds: the file open, the place read in it, how it is read. The stack keeps it for the screen's
+/// route (`Router.keep`): a phone folded or opened, or the PDF's column put away and brought back, makes the view
+/// anew, and it shows the same line of the same file, not the top of the page after a wait.
+@MainActor
+@Observable
+final class PDFSession: Stacked {
+    var state = PDFScreen.Fetch.starting
+    var source: URL?
+    var page = 0
+    var pages = 0
+    /// What the computer read of the PDF's pages; nil from a computer that sends none, and then nothing of it is offered.
+    var layout: PDFLayout?
+    /// Column-follow, from the piece it began at; nil while the pages are shown.
+    var following: PDFScreen.Follow?
+    /// The piece at the top of column-follow.
+    var top: Int?
+    let asking = PDFAsk()
+    /// Told by the view as the pages are scrolled; where a view made anew goes.
+    @ObservationIgnored var place: PDFPlace?
+
+    func left() {}
+}
+
+private struct PDFOpen: View {
+    let target: PDFTarget
+    @Bindable var session: PDFSession
+    @Environment(\.peer) private var peer
+    @Environment(Router.self) private var router
+    @State private var foundQuote: Bool?
+    @State private var reader = PDFReader()
+    @State private var outlineShown = false
+    @State private var said: String?
+    @State private var tooOld = false
+    @Environment(AppModel.self) private var model
+    @AppStorage(PageTint.key) private var tintKey = PageTint.off.rawValue
+    @State private var tapped: PDFLayout.Tap?
+    /// 并排下一页, the page and the next beside it: -1 by the screen (on where it folds, a page to each half), 0 off, 1 on.
+    @AppStorage(PDFScreen.spreadKey) private var spreadChoice = -1
+    /// Where the pages stand in the width laid out (`ShellView.space`).
+    @State private var frame = CGRect.zero
+
+    /// Wide enough for two pages to be read side by side.
+    private var roomy: Bool { frame.width >= PDFScreen.spreadWidth }
+    private var spread: Bool { roomy && (spreadChoice == 1 || (spreadChoice == -1 && router.hinged)) }
+    /// On a screen that folds, what the pages keep clear of on the left so that the two meet at the fold: the fold is
+    /// the screen's middle, and the bars at the side take their width off the right only.
+    private var gutter: CGFloat {
+        guard spread, let fold = router.fold, frame.minX < fold, frame.maxX > fold else { return 0 }
+        return max(0, 2 * fold - frame.minX - frame.maxX)
+    }
+
+    private typealias Follow = PDFScreen.Follow
+    private typealias Fetch = PDFScreen.Fetch
+
+    // The session's, under the names the screen had them by when they were its own.
+    private var state: Fetch { get { session.state } nonmutating set { session.state = newValue } }
+    private var source: URL? { get { session.source } nonmutating set { session.source = newValue } }
+    private var page: Int { get { session.page } nonmutating set { session.page = newValue } }
+    private var pages: Int { session.pages }
+    private var layout: PDFLayout? { get { session.layout } nonmutating set { session.layout = newValue } }
+    private var following: Follow? { get { session.following } nonmutating set { session.following = newValue } }
+    private var top: Int? { get { session.top } nonmutating set { session.top = newValue } }
+    private var asking: PDFAsk { session.asking }
+
+    private var tint: PageTint { PageTint(rawValue: tintKey) ?? .off }
 
     private var places: PDFPlaces { PDFPlaces() }
 
@@ -71,17 +131,21 @@ struct PDFScreen: View {
                 let left = target.page > 0 ? 0 : places.page(library: target.library, paper: target.paper, file: file, demo: peer.isDemo) ?? 0
                 VStack(spacing: 0) {
                     ZStack {
-                        PDFKitView(document: document, page: target.page > 0 ? target.page : (left > 1 ? left : 0), quote: target.page > 0 ? target.quote : "", reader: reader, asking: asking, layout: layout, tint: tint, found: $foundQuote, current: $page, count: $pages, tapped: { tapped = $0 }, follow: follow(page:at:))
+                        PDFKitView(document: document, page: target.page > 0 ? target.page : (left > 1 ? left : 0), quote: target.page > 0 ? target.quote : "", place: session.place, spread: spread, reader: reader, asking: asking, layout: layout, tint: tint, found: $foundQuote, current: $session.page, count: $session.pages, placed: { session.place = $0 }, tapped: { tapped = $0 }, follow: follow(page:at:))
+                            .padding(.leading, gutter)
                             // Under the home indicator, not under the keyboard or the search: a match is placed in the part seen.
                             .ignoresSafeArea(.container, edges: .bottom)
                             .accessibilityIdentifier("pdf")
                             .overlay { if asking.boxing { BoxOverlay(done: { cut($0, file: file) }, cancel: { asking.boxing = false }) } }
                         if let following, let layout {
-                            ColumnReader(document: document, layout: layout, tint: tint, start: (following.index, following.at), top: $top, tapped: { tapped = $0 }, leave: leave(page:at:))
+                            // Made anew (the phone folded), it starts at the piece it was at, not the one it began at.
+                            ColumnReader(document: document, layout: layout, tint: tint, start: top.flatMap { $0 == following.index ? nil : ($0, 0) } ?? (following.index, following.at), top: $session.top, tapped: { tapped = $0 }, leave: leave(page:at:))
                                 .ignoresSafeArea(.container, edges: .bottom)
                                 .transition(.opacity)
                         }
                     }
+                    .background(Color(tint.ground).ignoresSafeArea(.container, edges: .bottom))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ShellView.space)) } action: { frame = $0 }
                     .onChange(of: page) { _, page in
                         places.keep(page, library: target.library, paper: target.paper, file: file, demo: peer.isDemo)
                     }
@@ -125,7 +189,7 @@ struct PDFScreen: View {
                     }
             }
         }
-        .navigationTitle(pages > 0 ? Text("第 \(page) / \(pages) 页") : Text("PDF"))
+        .navigationTitle(pages > 0 ? (spread && following == nil && page < pages ? Text("第 \(page)–\(page + 1) / \(pages) 页") : Text("第 \(page) / \(pages) 页")) : Text("PDF"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if case .ready = state {
@@ -147,6 +211,10 @@ struct PDFScreen: View {
                             ForEach(PageTint.allCases, id: \.self) { tint in Text(tint.label).tag(tint) }
                         } label: { Label("页面颜色", systemImage: "circle.lefthalf.filled") }
                         .pickerStyle(.menu)
+                        if roomy {
+                            Toggle(isOn: Binding(get: { spread }, set: { spreadChoice = $0 ? 1 : 0 })) { Label("并排下一页", systemImage: "book") }
+                                .accessibilityIdentifier("pdf-spread")
+                        }
                         if layout?.follows == true {
                             Button {
                                 if following == nil { followFromPage() } else { leaveColumns() }
@@ -314,6 +382,8 @@ struct PDFScreen: View {
     }
 
     private func fetch() async {
+        // Open already: the session kept it while the view was made anew.
+        if case .ready = state { return }
         do {
             var file = target.file
             if file.isEmpty {
@@ -348,6 +418,10 @@ struct PDFKitView: UIViewRepresentable {
     let document: PDFDocument
     let page: Int
     let quote: String
+    /// Where the PDF was being read when its view was last there: it goes there, not to `page`.
+    var place: PDFPlace?
+    /// Two pages across: the page and the next beside it.
+    var spread = false
     let reader: PDFReader
     let asking: PDFAsk
     var layout: PDFLayout?
@@ -355,6 +429,8 @@ struct PDFKitView: UIViewRepresentable {
     @Binding var found: Bool?
     @Binding var current: Int
     @Binding var count: Int
+    /// Told the place read, as the pages are scrolled.
+    var placed: @MainActor (PDFPlace) -> Void = { _ in }
     /// A citation's number or a figure's name tapped.
     var tapped: (PDFLayout.Tap) -> Void = { _ in }
     /// A double tap on a page with columns: column-follow from there (the page from 0, the point from its top left).
@@ -364,7 +440,8 @@ struct PDFKitView: UIViewRepresentable {
         let view = LaidOutPDFView()
         view.asking = asking
         view.autoScales = true
-        view.displayMode = .singlePageContinuous
+        view.displayMode = spread ? .twoUpContinuous : .singlePageContinuous
+        view.displaysAsBook = false
         view.displayDirection = .vertical
         view.backgroundColor = tint.ground
         view.pageShadowsEnabled = true
@@ -380,25 +457,34 @@ struct PDFKitView: UIViewRepresentable {
             current = 1
             reader.attach(view)
         }
-        guard page > 0, let target = document.page(at: min(page, document.pageCount) - 1) else { return view }
-        let selection = quote.isEmpty ? nil : Self.find(quote, on: target, in: document)
+        view.placed = placed
+        view.paged = { current = $0 }
+        let target = page > 0 ? document.page(at: min(page, document.pageCount) - 1) : nil
+        let selection = target.flatMap { quote.isEmpty ? nil : Self.find(quote, on: $0, in: document) }
         // Where it is, read before the view is given it (once shown, a selection may no longer say).
-        let bounds = selection?.bounds(for: target)
+        let bounds = target.flatMap { selection?.bounds(for: $0) }
         if let selection {
             selection.color = UIColor.systemYellow.withAlphaComponent(0.45)
             view.highlightedSelections = [selection]
         }
         // A view not yet laid out goes nowhere (and lays out at page 1 after): it goes once it has a size.
-        view.once = { [page, quote] view in
-            if let bounds, bounds.minY.isFinite { view.go(to: Self.destination(of: bounds, on: target, in: view)) } else { view.go(to: target) }
-            current = page
-            if !quote.isEmpty { found = selection != nil }
+        if let place {
+            // The page's number is said by the view once it stands there (`LaidOutPDFView.seen`).
+            view.arriving = place
+            view.once = { view in (view as? LaidOutPDFView)?.go(place) }
+        } else if let target {
+            view.once = { [page, quote] view in
+                if let bounds, bounds.minY.isFinite { view.go(to: Self.destination(of: bounds, on: target, in: view)) } else { view.go(to: target) }
+                current = page
+                if !quote.isEmpty { found = selection != nil }
+            }
         }
         return view
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
         (view as? LaidOutPDFView)?.asking = asking
+        (view as? LaidOutPDFView)?.show(spread: spread)
         let coordinator = context.coordinator
         coordinator.parent = self
         let laid = (layout != nil) != (coordinator.laid)
@@ -489,6 +575,19 @@ struct PDFKitView: UIViewRepresentable {
     final class LaidOutPDFView: PDFView {
         var once: (@MainActor (PDFView) -> Void)?
         weak var asking: PDFAsk?
+        /// Told the place read as it changes.
+        var placed: (@MainActor (PDFPlace) -> Void)?
+        /// Told the page read (from 1) as it changes.
+        var paged: (@MainActor (Int) -> Void)?
+        private var told = 0
+        /// The place the pages were at when they were last changed between one across and two, and where that came to.
+        private var turned: (from: PDFPlace, at: PDFPlace)?
+        /// The place a view made anew goes to first, kept until it stands there fitted.
+        var arriving: PDFPlace?
+        private var place: PDFPlace?
+        /// The width the place was read at: nothing is read while the pages are being fitted to another.
+        private var width: CGFloat = 0
+        private var watching: NSKeyValueObservation?
 
         /// 引用给助手 first in the selection's menu: the passage goes to the paper's question box, nowhere else. Not
         /// while the translation is on the pages, whose words are not the ones selected under them.
@@ -505,9 +604,150 @@ struct PDFKitView: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            guard bounds.width > 0, bounds.height > 0, let once else { return }
-            self.once = nil
-            DispatchQueue.main.async { once(self) }
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            watch()
+            if let once {
+                self.once = nil
+                DispatchQueue.main.async {
+                    once(self)
+                    // Where it went is read a turn later, when the view knows which pages it shows there, and said
+                    // anew whatever was said on the way.
+                    DispatchQueue.main.async {
+                        // By now the view knows its width for good: fitted anew, it goes to the place again.
+                        if self.refit(), let place = self.arriving { self.go(place) }
+                        self.arriving = nil
+                        self.told = 0
+                        self.settle()
+                    }
+                }
+            } else if width == 0 {
+                refit()
+                settle()
+            } else if bounds.width != width {
+                // Fitted to another width (a column put away or brought back, the phone turned): the line that was at
+                // the top stays there. The view by itself keeps the middle of what was seen, so the top went elsewhere.
+                // A column going away is many widths one after the other: the place is the one read before the first.
+                refit()
+                if let place { go(place) }
+                width = bounds.width
+                again(at: place)
+            }
+        }
+
+        /// The pages fitted to the width when they should be and are not: a view made while the window was changing
+        /// size (a phone being folded) was seen keeping the scale of a width it had on the way.
+        @discardableResult
+        private func refit() -> Bool {
+            let fit = scaleFactorForSizeToFit
+            guard autoScales, fit > 0, abs(scaleFactor - fit) > fit * 0.005 else { return false }
+            scaleFactor = fit
+            autoScales = true
+            return true
+        }
+
+        /// One page across or two, the page and the next beside it, the line at the top kept through the change. Of two
+        /// pages across the place is the left one's, so a page that came to stand on the right would be left for the
+        /// one before it on the way back: changed back with nothing scrolled between, the view goes where it was.
+        func show(spread: Bool) {
+            let mode: PDFDisplayMode = spread ? .twoUpContinuous : .singlePageContinuous
+            guard displayMode != mode else { return }
+            var place = place ?? read()
+            if let turned, let now = place, now.page == turned.at.page, abs(now.down - turned.at.down) < 0.01 { place = turned.from }
+            let from = place
+            displayMode = mode
+            // Not laid out yet: it goes to its place when it is.
+            guard width > 0, once == nil else { return }
+            layoutDocumentView()
+            refit()
+            if let place { go(place) }
+            if let from, let at = read() { turned = (from, at) } else { turned = nil }
+            told = 0
+            again(at: place)
+        }
+
+        /// A turn later, when the view knows its width for good: fitted anew if it was not (the fit it gives while it
+        /// changes is at times that of a narrower view), back at the place, and the page said.
+        private func again(at place: PDFPlace?) {
+            DispatchQueue.main.async {
+                if self.refit(), let place { self.go(place) }
+                self.tell()
+            }
+        }
+
+        /// The page read, from 1: the one in the middle of what is seen. Not the view's `currentPage`: while the pages
+        /// are fitted to another width the view says a page it passes (the first), and says no more once it is back.
+        var seen: Int? {
+            // Of two pages across, the one on the left.
+            let across = displayMode == .twoUpContinuous ? bounds.minX + bounds.width / 4 : bounds.midX
+            guard let document, let page = page(for: CGPoint(x: across, y: (bounds.minY + safeAreaInsets.top + bounds.maxY) / 2), nearest: true) else { return nil }
+            return document.index(for: page) + 1
+        }
+
+        private func tell() {
+            guard let seen, seen != told else { return }
+            told = seen
+            paged?(seen)
+        }
+
+        /// The corner of the view the place is read at: the top of what is seen, under the bars.
+        private var corner: CGPoint { CGPoint(x: bounds.minX + safeAreaInsets.left + 1, y: bounds.minY + safeAreaInsets.top + 1) }
+
+        /// The place at the top of what is seen.
+        func read() -> PDFPlace? {
+            guard let document, let page = page(for: corner, nearest: true) else { return nil }
+            let at = convert(corner, to: page)
+            let box = page.bounds(for: displayBox)
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PDFPlace(page: document.index(for: page), down: min(max((box.maxY - at.y) / box.height, 0), 1), across: min(max((at.x - box.minX) / box.width, 0), 1))
+        }
+
+        /// To `place`, so that `read` gives it back: the view goes near it, and its scroll view is then moved by what
+        /// is left between where the point stands and the corner (where a destination's point comes to stand depends
+        /// on the bars and on the scale).
+        func go(_ place: PDFPlace) {
+            guard let document, let page = document.page(at: min(max(place.page, 0), document.pageCount - 1)) else { return }
+            let box = page.bounds(for: displayBox)
+            let point = CGPoint(x: box.minX + place.across * box.width, y: box.maxY - place.down * box.height)
+            // The scale stays as it is: going to a destination was seen leaving the pages narrower than the view, in a
+            // view made while a phone was being folded.
+            let scale = scaleFactor
+            let fitted = autoScales
+            let destination = PDFDestination(page: page, at: point)
+            destination.zoom = scale
+            go(to: destination)
+            if abs(scaleFactor - scale) > scale * 0.001 { scaleFactor = scale }
+            if autoScales != fitted { autoScales = fitted }
+            guard let scroll = subviews.compactMap({ $0 as? UIScrollView }).first else { return }
+            let stands = convert(point, from: page)
+            let insets = scroll.adjustedContentInset
+            var offset = scroll.contentOffset
+            offset.y = min(max(offset.y + stands.y - corner.y, -insets.top), max(scroll.contentSize.height - scroll.bounds.height + insets.bottom, -insets.top))
+            // Across only when the pages are wider than the view (zoomed in): fitted, they stand in its middle.
+            if scroll.contentSize.width > scroll.bounds.width + 1 {
+                offset.x = min(max(offset.x + stands.x - corner.x, -insets.left), scroll.contentSize.width - scroll.bounds.width + insets.right)
+            }
+            scroll.contentOffset = offset
+        }
+
+        private func settle() {
+            width = bounds.width
+            note()
+        }
+
+        /// The scroll view under the pages, watched for where it stands.
+        private func watch() {
+            guard watching == nil, let scroll = subviews.compactMap({ $0 as? UIScrollView }).first else { return }
+            watching = scroll.observe(\.contentOffset) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.note() }
+            }
+        }
+
+        private func note() {
+            guard once == nil, width > 0, bounds.width == width else { return }
+            tell()
+            guard let now = read(), now != place else { return }
+            place = now
+            placed?(now)
         }
     }
 
@@ -522,7 +762,8 @@ struct PDFKitView: UIViewRepresentable {
         init(current: Binding<Int>) { self.current = current }
 
         @MainActor @objc func pageChanged(_ note: Notification) {
-            guard let view, let page = view.currentPage, let document = view.document else { return }
+            // A view of ours says the page by what is seen, as it scrolls (`LaidOutPDFView.seen`).
+            guard let view, !(view is LaidOutPDFView), let page = view.currentPage, let document = view.document else { return }
             current.wrappedValue = document.index(for: page) + 1
         }
 

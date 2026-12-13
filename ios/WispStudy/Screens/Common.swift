@@ -75,9 +75,20 @@ enum Panes {
     /// across, nor an iPhone on its side, compact up and down even where it is regular across) and 700 points wide or
     /// more. Not the height: the keyboard takes about half of an iPad's on its side, and a height measured under it
     /// made the panes one stack whenever the person typed a question.
-    static func of(width: CGFloat, regular: Bool) -> Panes {
+    /// A screen that folds, open (`hinged`), is wide whatever is left of its width beside the bars at its side (866 of
+    /// an iPhone Duo's 951 points): its two halves are two columns, a conversation and its PDF as well as a list and
+    /// a paper.
+    static func of(width: CGFloat, regular: Bool, hinged: Bool = false) -> Panes {
         guard regular, width >= 700 else { return .one }
-        return width < 900 ? .two : .wide
+        return width < 900 && !hinged ? .two : .wide
+    }
+
+    /// How wide the list, and a PDF beside a conversation, stand in a window `width` wide; the column between them has
+    /// what is left. On a screen that folds (`hinge`: where its fold stands, from the left edge of that width) two
+    /// columns meet at the fold, each as wide as the phone closed; an iPad has one glass, and gives a PDF the more.
+    static func widths(of width: CGFloat, hinge: CGFloat?) -> (list: CGFloat, sight: CGFloat) {
+        if let hinge, hinge > 0, hinge < width { return (hinge, width - hinge) }
+        return (min(max(width * 0.36, 320), 400), width * 0.55)
     }
 }
 
@@ -129,22 +140,108 @@ struct RouteLink<Label: View>: View {
     }
 }
 
-/// The button in the right pane's bar of a large screen that puts the list away and brings it back.
-/// Not there while a PDF stands beside a conversation, which has put the list away by itself.
-struct ListToggle: ViewModifier {
-    let shown: Bool
+/// A column of a large screen, from the left: the list, what it opened, and the PDF or figure a conversation opened,
+/// beside it.
+enum Column: Int, Hashable {
+    case list, opened, sight
+}
+
+/// A column's sign: the window in its columns (`cells`), the one meant filled. In the column's own bar it puts the
+/// column away; put away (`hidden`), it stands in the bar of the column next to it, on the side it comes back on, and
+/// brings it back.
+struct PaneSign: Equatable, Identifiable {
+    let column: Column
+    let cells: Int
+    let hidden: Bool
+    var id: Column { column }
+
+    var label: LocalizedStringKey {
+        switch column {
+        case .list: hidden ? "显示列表" : "收起列表"
+        case .opened: hidden ? "显示左边一栏" : "收起这一栏"
+        case .sight: hidden ? "显示右边一栏" : "收起这一栏"
+        }
+    }
+
+    /// The window in its columns, this one filled: the system's own drawings of it.
+    var symbol: String {
+        switch (cells, column) {
+        case (3, .list): "rectangle.leadingthird.inset.filled"
+        case (3, .opened): "rectangle.center.inset.filled"
+        case (3, .sight): "rectangle.trailingthird.inset.filled"
+        case (_, .list): "rectangle.leadinghalf.inset.filled"
+        default: "rectangle.trailinghalf.inset.filled"
+        }
+    }
+
+    var tag: String {
+        switch column {
+        case .list: "toggle-list"
+        case .opened: "toggle-under"
+        case .sight: "toggle-sight"
+        }
+    }
+}
+
+/// The signs in the bar of a column of a large screen (design.md, 131): no cross, one kind of button, a sign for each
+/// column. Nothing put away is closed: it stays on the stack and comes back as it was.
+struct PaneSigns: ViewModifier {
+    let column: Column
     @Environment(Router.self) private var router
 
+    init(_ column: Column) { self.column = column }
+
     func body(content: Content) -> some View {
+        let signs = router.signs(of: column, in: router.panes)
+        // An item each, as a bar's own buttons are: a folding phone stands those in the column at its side, where they
+        // stay while the page is read; a group of them was left beside the title and went away with it.
         content.toolbar {
-            if shown {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { withAnimation(.snappy(duration: 0.25)) { router.listHidden.toggle() } } label: { Image(systemName: "sidebar.left") }
-                        .accessibilityLabel(router.listHidden ? Text("显示列表") : Text("收起列表"))
-                        .accessibilityIdentifier("toggle-list")
-                }
+            if let sign = signs.leading.first {
+                ToolbarItem(placement: .topBarLeading) { button(sign) }
+            }
+            if signs.leading.count > 1 {
+                ToolbarItem(placement: .topBarLeading) { button(signs.leading[1]) }
+            }
+            if let sign = signs.trailing.first {
+                ToolbarItem(placement: .topBarTrailing) { button(sign) }
             }
         }
+    }
+
+    private func button(_ sign: PaneSign) -> some View {
+        Button { withAnimation(.snappy(duration: 0.25)) { router.toggle(sign.column, in: router.panes) } } label: { Image(systemName: sign.symbol) }
+            .accessibilityLabel(Text(sign.label))
+            .accessibilityIdentifier(sign.tag)
+    }
+}
+
+/// What a screen keeps for as long as its route is on the stack, however the stack is drawn (`Router.keep`): an answer
+/// coming in, the PDF open and the line read. A phone that folds draws the same stack in one pane closed and in several
+/// open, in views made anew each time, and a column put away is not drawn at all; what is kept here is there after.
+@MainActor
+protocol Stacked: AnyObject {
+    /// The route left the stack: what runs for it stops.
+    func left()
+}
+
+/// A screen drawn with what the stack keeps for its route. The view holds on to it once it has it, so that a screen on
+/// its way out (its route already off the stack) still shows what it showed.
+struct OnStack<Value: Stacked, Content: View>: View {
+    let route: Route
+    let make: @MainActor () -> Value
+    @ViewBuilder let content: (Value) -> Content
+    @Environment(Router.self) private var router
+    @State private var held: Value?
+
+    init(_ route: Route, make: @escaping @MainActor () -> Value, @ViewBuilder content: @escaping (Value) -> Content) {
+        self.route = route
+        self.make = make
+        self.content = content
+    }
+
+    var body: some View {
+        let value = held ?? router.keep(route, make)
+        content(value).onAppear { if held == nil { held = value } }
     }
 }
 
@@ -164,14 +261,40 @@ struct PDFTarget: Hashable {
 @Observable
 final class Router {
     var path: [Route] = [] {
-        // Nothing open on the right: the list put away comes back, for the next paper opened as well.
-        didSet { if listHidden && split >= path.count { listHidden = false } }
+        didSet {
+            // Nothing open on the right: the list put away comes back, for the next paper opened as well.
+            if listHidden && split >= path.count { listHidden = false }
+            if !paired { openedHidden = false; sightHidden = false }
+            for (route, held) in kept where !path.contains(route) {
+                kept[route] = nil
+                held.left()
+            }
+        }
     }
     /// Set by the shell from the window's size.
     var panes = Panes.one
+    /// Set by the shell: the window is on a screen that folds, open or half open, so two columns meet at its hinge.
+    var hinged = false
+    /// Set by the shell: where that fold stands across the width laid out, when it runs from top to bottom.
+    var fold: CGFloat?
     /// The list on the left put away by the person, so what it opened (a PDF most of all) has the width. It comes back
-    /// by the same button, and whenever nothing is open on the right.
+    /// by the same sign, and whenever nothing is open on the right.
     var listHidden = false
+    /// Of a conversation and the PDF or figure beside it, the one put away by the person, so the other has its room.
+    /// It stays on the stack and comes back by the same sign; one of the two always stays.
+    private(set) var openedHidden = false
+    private(set) var sightHidden = false
+    /// What the screens keep, by their routes, while these are on the stack.
+    @ObservationIgnored private var kept: [Route: any Stacked] = [:]
+
+    /// What the screen of `route` keeps, made the first time it is asked for.
+    func keep<Value: Stacked>(_ route: Route, _ make: @MainActor () -> Value) -> Value {
+        if let held = kept[route] as? Value { return held }
+        let made = make()
+        // A screen on its way out asks too: what is made for it then is not kept.
+        if path.contains(route) { kept[route] = made }
+        return made
+    }
     /// The routes of the list's rows that open something on the right: the one open there is marked in the list.
     func isOpen(_ route: Route) -> Bool { split < path.count && path[split] == route }
     /// A citation into a paper the computer holds no PDF of: said where it was touched, not on a page of its own.
@@ -186,9 +309,68 @@ final class Router {
     /// Where the right pane's routes begin: the first a list opened, or the end when nothing is open.
     var split: Int { path.firstIndex(where: \.opened) ?? path.count }
 
-    /// A PDF or a figure a conversation opened, drawn beside it when the window is wide.
-    func beside(in panes: Panes) -> Bool {
-        panes == .wide && path.count >= split + 2 && path[path.count - 1].sight && path[path.count - 2].talk
+    /// The stack ends in a PDF or a figure and the conversation that opened it, whether or not the window has the room
+    /// to draw them side by side.
+    private var paired: Bool { path.count >= split + 2 && path[path.count - 1].sight && path[path.count - 2].talk }
+
+    /// A PDF or a figure a conversation opened, a column of its own beside it when the window is wide.
+    func beside(in panes: Panes) -> Bool { panes == .wide && paired }
+
+    /// The columns drawn, from the left. The window has room for two: with a conversation and its PDF both there the
+    /// list gives its room up, and has it again when one of them is put away, unless the person put the list away too.
+    func shown(in panes: Panes) -> [Column] {
+        guard split < path.count else { return [.list] }
+        guard beside(in: panes) else { return listHidden ? [.opened] : [.list, .opened] }
+        let pair: [Column] = openedHidden ? [.sight] : sightHidden ? [.opened] : [.opened, .sight]
+        return listHidden || pair.count == 2 ? pair : [.list] + pair
+    }
+
+    /// The sign of `column` touched: the column put away, or brought back. A list brought back where two columns
+    /// already stand comes in on its side and the far one, the PDF, goes off on the other, as a window two columns
+    /// wide moved over the three.
+    func toggle(_ column: Column, in panes: Panes) {
+        guard split < path.count else { return }
+        let shown = shown(in: panes)
+        switch column {
+        case .list:
+            listHidden = shown.contains(.list)
+            if !listHidden, shown.count == 2 { sightHidden = true }
+        case .opened:
+            guard beside(in: panes) else { return }
+            openedHidden.toggle()
+            if openedHidden { sightHidden = false }
+        case .sight:
+            guard beside(in: panes) else { return }
+            sightHidden.toggle()
+            if sightHidden { openedHidden = false }
+        }
+    }
+
+    /// `column` of a conversation and its PDF brought back if it was put away (something was put into it).
+    func bring(_ column: Column) {
+        if column == .opened, openedHidden { openedHidden = false }
+        if column == .sight, sightHidden { sightHidden = false }
+    }
+
+    /// The signs in the bar of `column`: its own, which puts it away, while another column could take its room; and
+    /// those of the columns away next to it, each on the side it comes back on. The list's sign stands in the bar of
+    /// the column next to the list whether the list is there or away, so it is touched at one place both ways, and the
+    /// list's own bar, no wider than a phone's and full of the list's own buttons, keeps its title whole.
+    func signs(of column: Column, in panes: Panes) -> (leading: [PaneSign], trailing: [PaneSign]) {
+        guard split < path.count else { return ([], []) }
+        let shown = shown(in: panes)
+        let beside = beside(in: panes)
+        let cells = beside ? 3 : 2
+        func sign(_ column: Column) -> PaneSign { PaneSign(column: column, cells: cells, hidden: !shown.contains(column)) }
+        switch column {
+        case .list:
+            return ([], [])
+        case .opened:
+            guard beside else { return ([sign(.list)], []) }
+            return shown.contains(.sight) ? ([sign(.list), sign(.opened)], []) : ([sign(.list)], [sign(.sight)])
+        case .sight:
+            return shown.contains(.opened) ? ([sign(.sight)], []) : ([sign(.list), sign(.opened)], [])
+        }
     }
 
     /// `route` opened from a screen. On one pane, or from the right pane, it goes on top. From the list of a large
