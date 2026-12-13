@@ -713,6 +713,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     // The pictures of the Word file that the manuscript shows, by what names them there (`manuscript::Drawn`, as JSON);
     // empty for a manuscript of a build before the column, whose file keeps its pictures.
     ("manuscript_sources", "pictures", "TEXT NOT NULL DEFAULT ''"),
+    // A number for EndNote given here to a work whose record came without one (`endnote`).
+    ("endnote_records", "own", "INTEGER NOT NULL DEFAULT 0"),
     // 字号 of a text box on a PDF page, in points (#612); 0, a box of a build before it, is drawn in `annotation::TEXT_SIZE`.
     ("pdf_texts", "size", "REAL NOT NULL DEFAULT 0"),
 ];

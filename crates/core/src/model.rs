@@ -337,8 +337,9 @@ pub fn clean_pages(value: &str) -> String {
     format!("{first}-{last}")
 }
 
+/// The authors as they are kept, one `; ` apart. Two of one name stay two: `Wang, Y` can sign a paper twice.
 pub fn clean_authors(value: &str) -> String {
-    clean_strings(value.split([';', '；'])).join("; ")
+    value.split([';', '；']).map(str::trim).filter(|name| !name.is_empty()).collect::<Vec<_>>().join("; ")
 }
 
 /// Unique enough ids without a random number crate: time plus a hashed counter.

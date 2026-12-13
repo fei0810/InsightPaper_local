@@ -325,6 +325,8 @@ impl ManuscriptFile {
         if let Some(cites) = &draft.cites {
             let coming = store.word_cites_new(cites);
             lines.push(format!("文件里的 {} 处 {} 引用会成为稿件的引用，关联到文献库的 {} 篇文献{}。", cites.cites.len(), cites.manager, cites.works.len(), if coming > 0 { format!("，其中 {coming} 篇随文件新收进文献库") } else { String::new() }));
+            let beside = cites.others.iter().filter(|other| other.follows()).count();
+            if beside > 0 { lines.push(format!("表格和脚注里的 {beside} 处引用留在 Word 文件里，导出时和正文一起编号、重排。")) }
         }
         if let Some(typed) = &draft.typed { lines.push(typed_said(typed)) }
         if !draft.headings.is_empty() { lines.push("这个 Word 文件没有用标题样式：按看起来像标题的段落分节，导入后可以在写作页大纲里一节的菜单中调整：把一段设为标题，或并入上一节。".to_string()) }
@@ -390,7 +392,7 @@ pub(super) fn import_manuscript(store: &mut Store, args: &Value) -> Result<Value
     // The pictures first: the manuscript is written with their addresses in the figure library.
     let brought = store.bring_pictures(&mut file.draft, std::mem::take(&mut file.pictures))?;
     // The citations a Word file keeps as EndNote's or Zotero's fields become the manuscript's own, their works papers of the library.
-    let cited = file.draft.cites.as_ref().map(|cites| json!({"manager": cites.manager, "linked": cites.cites.len(), "papers": cites.works.len(), "papersAdded": store.word_cites_new(cites), "leftAsWritten": cites.left, "brokenFields": cites.broken}));
+    let cited = file.draft.cites.as_ref().map(|cites| json!({"manager": cites.manager, "linked": cites.cites.len(), "papers": cites.works.len(), "papersAdded": store.word_cites_new(cites), "inTablesAndNotes": cites.others.iter().filter(|other| other.follows()).count(), "leftAsWritten": cites.left, "brokenFields": cites.broken}));
     // Citations typed by hand stay words: how many were seen, for the caller to tell the person.
     let typed = file.draft.typed.map(|typed| json!({"bracketed": typed.bracketed, "raised": typed.raised, "authorYear": typed.named, "listEntries": typed.entries}));
     let made = store.import_manuscript(&file.draft, file.kind, &file.name, file.bytes.as_deref())?;

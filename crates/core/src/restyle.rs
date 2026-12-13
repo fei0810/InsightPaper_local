@@ -68,10 +68,13 @@ pub struct Entry {
     /// What went wrong on the way, for the report.
     pub note: String,
     /// For a work a field of EndNote's carries: the library it is of there (`db-id`), its number in it, and what
-    /// stands inside its `<record>` in the field, for whoever writes EndNote's fields again (`endnote`).
+    /// stands inside its `<record>` in the field, for whoever writes EndNote's fields again (`endnote`). The first
+    /// two may say nothing (no library, the number 0) where the record still says the work.
     pub endnote: Option<(String, String, String)>,
     /// What a field names it by.
     key: String,
+    /// What its record says it is, for a work a field of EndNote's carries.
+    says: Said,
     /// The letter its year carries in the file: `a` of `2024a`.
     letter: String,
 }
@@ -765,9 +768,11 @@ fn text_of(value: &Value) -> String {
 fn endnote_citation(code: &str, data: &str) -> Option<String> {
     let rest = code.trim_start().strip_prefix("ADDIN EN.CITE")?;
     if rest.starts_with('.') { return None }
-    if let Some(at) = rest.find("<EndNote>") { return Some(rest[at..].to_string()) }
+    // The data of a mark can end in a NUL after the XML, whole as it is (a program that writes it as a C string): it is no part of the XML, and no sign that the XML was cut.
+    let whole = |xml: &str| xml.trim_end_matches(|c: char| c == '\0' || c.is_whitespace()).to_string();
+    if let Some(at) = rest.find("<EndNote>") { return Some(whole(&rest[at..])) }
     let xml = String::from_utf8(crate::imagegen::unbase64(data)?).ok()?;
-    xml.contains("<EndNote>").then_some(xml)
+    xml.contains("<EndNote>").then(|| whole(&xml))
 }
 
 /// The problem of a citation whose records are cut short in the file (`cut`).
@@ -777,7 +782,7 @@ pub const CUT: &str = "EndNote 随文件保存的记录被截断了，截断之�
 /// data of every such field cut, some in the middle of a record, and a citation read as far as its data went lost
 /// the works after the cut. The records whole before the cut are the works they say; the citation is not.
 fn cut(xml: &str) -> bool {
-    !xml.trim_end().ends_with("</EndNote>")
+    !xml.ends_with("</EndNote>") || xml.contains('\0')
 }
 
 /// The fields of the body (by their place in `docx::Marks::fields`) that are citations of EndNote's by their code
@@ -836,6 +841,90 @@ fn endnote_record(record: &str) -> Option<Record> {
     Some(out)
 }
 
+/// What the record a field carries says its work is, as far as that tells it from another's.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Said {
+    doi: String,
+    pmid: String,
+    /// Where it is found, without what two ways of writing one address differ in.
+    url: String,
+    title: String,
+    year: Option<i32>,
+    /// The first author's family name, in small letters.
+    family: String,
+}
+
+impl Said {
+    fn of(record: &Record) -> Said {
+        let Some(paper) = csl::paper_of(record) else { return Said::default() };
+        let url = record.get("URL").map(text_of).unwrap_or_default().to_lowercase();
+        let url = url.trim().trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").trim_end_matches('/').to_string();
+        let family = crate::model::author_names(&paper.authors).first().map(|(family, _)| family.to_lowercase()).unwrap_or_default();
+        Said { doi: paper.doi, pmid: paper.pmid, url, title: title_key(&paper.title), year: paper.year, family }
+    }
+
+    /// Both say the same thing of a work; nothing when one of them does not say it.
+    fn agree<T: PartialEq + Default>(a: &T, b: &T) -> Option<bool> {
+        (*a != T::default() && *b != T::default()).then(|| a == b)
+    }
+
+    /// The two records are of one work: by its DOI, else by its PMID, else by its title where nothing else they
+    /// both say (who, when, where it is found) is against it. A title alone is no work: registrations of trials
+    /// and editorials share theirs.
+    fn same(&self, other: &Said) -> bool {
+        if let Some(same) = Said::agree(&self.doi, &other.doi).or_else(|| Said::agree(&self.pmid, &other.pmid)) { return same }
+        let against = |agree: Option<bool>| agree == Some(false);
+        Said::agree(&self.title, &other.title) == Some(true) && !against(Said::agree(&self.year, &other.year)) && !against(Said::agree(&self.family, &other.family)) && !against(Said::agree(&self.url, &other.url))
+    }
+
+    /// They are two works for certain: another DOI or PMID, and another title. A number two copies of one EndNote
+    /// library gave to different records since is told so from a record whose DOI was put right.
+    fn apart(&self, other: &Said) -> bool {
+        Said::agree(&self.doi, &other.doi).or_else(|| Said::agree(&self.pmid, &other.pmid)) == Some(false) && Said::agree(&self.title, &other.title) == Some(false)
+    }
+}
+
+/// The works a field of EndNote's carries: what stands inside each `<Cite>`, with its attributes.
+fn endnote_works(xml: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut rest = xml;
+    std::iter::from_fn(move || {
+        let (_, cite) = rest.split_once("<Cite")?;
+        let (attrs, body) = cite.split_once('>')?;
+        let (inside, after) = body.split_once("</Cite>")?;
+        rest = after;
+        Some((attrs, inside))
+    })
+}
+
+/// The XML of a citation field of EndNote's with its works named and said anew: `anew` gives the number and the
+/// whole `<record>` of the n-th of the works the field cites (`Found::cites`), or nothing for one to be left. All
+/// else the citation says (a page, a prefix, how it is shown) stays. None when the field is no citation of
+/// EndNote's that can be read whole, and when it names its works so already.
+pub(crate) fn endnote_renamed(code: &str, data: &str, anew: &dyn Fn(usize) -> Option<(i64, String)>) -> Option<String> {
+    let xml = endnote_citation(code, data).filter(|xml| !cut(xml))?;
+    let (mut out, mut at, mut n) = (String::with_capacity(xml.len()), 0, 0);
+    for (_, inside) in endnote_works(&xml) {
+        let carried = crate::import::inside_all(inside, "record").first().copied().unwrap_or_default();
+        if endnote_record(carried).is_none() { continue }
+        let named = anew(n);
+        n += 1;
+        let Some((number, record)) = named else { continue };
+        let start = inside.as_ptr() as usize - xml.as_ptr() as usize;
+        // The record from its opening tag to its closing one, and the number before it.
+        let Some((open, close)) = inside.find("<record").zip(inside.rfind("</record>")) else { continue };
+        let said = &inside[..open];
+        out.push_str(&xml[at..start]);
+        match said.find("<RecNum>").and_then(|from| Some((from, from + said[from..].find("</RecNum>")? + "</RecNum>".len()))) {
+            Some((from, to)) => out.push_str(&format!("{}<RecNum>{number}</RecNum>{}", &said[..from], &said[to..])),
+            None => out.push_str(&format!("{said}<RecNum>{number}</RecNum>")),
+        }
+        out.push_str(&record);
+        at = start + close + "</record>".len();
+    }
+    out.push_str(&xml[at..]);
+    (out != xml).then_some(out)
+}
+
 /// What a citation field of EndNote's cites: a `<Cite>` for each work, with the record EndNote keeps for it in the
 /// file. A citation that is more than its works (a prefix, words changed by hand since EndNote wrote them) stays
 /// as written, as one of Zotero's does.
@@ -843,13 +932,8 @@ fn endnote_cites(xml: &str, found: &mut Found, problems: &mut Vec<String>, entri
     use crate::import::{inside_all, xml_text};
     let one = |inside: &str, name: &str| inside_all(inside, name).first().map(|value| xml_text(value)).unwrap_or_default();
     let bare = |text: &str| text.chars().filter(|c| !c.is_whitespace()).collect::<String>();
-    let (mut rest, mut first, mut apart) = (xml, true, false);
-    while let Some((attrs, inside, after)) = rest.split_once("<Cite").and_then(|(_, cite)| {
-        let (attrs, body) = cite.split_once('>')?;
-        let (inside, after) = body.split_once("</Cite>")?;
-        Some((attrs, inside, after))
-    }) {
-        rest = after;
+    let (mut first, mut apart) = (true, false);
+    for (attrs, inside) in endnote_works(xml) {
         let set = |name: &str| attrs.contains(&format!("{name}=\"1\""));
         // The words EndNote wrote for the whole field stand with its first work.
         let meant = one(inside, "DisplayText");
@@ -859,14 +943,27 @@ fn endnote_cites(xml: &str, found: &mut Found, problems: &mut Vec<String>, entri
             problems.push("域里没有随文件保存这篇文献的信息".into());
             continue;
         };
-        // A work is known by its number in the EndNote library it came from.
-        let (library, number) = (inside.split_once("db-id=\"").and_then(|(_, rest)| rest.split_once('"')).map_or("", |(id, _)| id), one(inside, "RecNum"));
-        let key = if number.is_empty() { String::new() } else { format!("{library}#{number}") };
-        let id = match entries.iter().find(|entry| !key.is_empty() && entry.key == key) {
-            Some(entry) => entry.id.clone(),
+        // A work is known by its number in the EndNote library it came from, where the field says both: a file
+        // another program wrote has no library and the number 0 for every work, which names none of them. Then, and
+        // for a work two libraries hold, it is known by what its record says.
+        let (library, number) = (inside.split_once("db-id=\"").and_then(|(_, rest)| rest.split_once('"')).map_or("", |(id, _)| id.trim()), one(inside, "RecNum"));
+        let key = match number.parse::<i64>() {
+            Ok(n) if n > 0 && !library.is_empty() => format!("{library}#{n}"),
+            _ => String::new(),
+        };
+        let says = Said::of(&record);
+        // Two numbers of one library are two records there, whatever they say.
+        let parted = |entry: &Entry| !key.is_empty() && entry.key != key && entry.key.rsplit_once('#').is_some_and(|(of, _)| of == library);
+        let known = entries.iter().position(|entry| !key.is_empty() && entry.key == key && !entry.says.apart(&says)).or_else(|| entries.iter().position(|entry| entry.says.same(&says) && !parted(entry)));
+        let id = match known {
+            Some(n) => {
+                // What a library calls it is worth more than the same work without a name.
+                if entries[n].key.is_empty() && !key.is_empty() { (entries[n].key, entries[n].endnote) = (key, Some((library.to_string(), number, carried.to_string()))) }
+                entries[n].id.clone()
+            }
             None => {
                 let id = format!("r{}", entries.len() + 1);
-                entries.push(Entry { id: id.clone(), origin: FIELD, sure: SURE, record: Some(with_id(record, &id)), endnote: (!number.is_empty()).then(|| (library.to_string(), number.clone(), carried.to_string())), key, ..Default::default() });
+                entries.push(Entry { id: id.clone(), origin: FIELD, sure: SURE, record: Some(with_id(record, &id)), endnote: Some((library.to_string(), number, carried.to_string())), key, says, ..Default::default() });
                 id
             }
         };
@@ -974,12 +1071,40 @@ impl Found {
     pub fn raised(&self) -> bool {
         self.raised
     }
+
+    /// The field it is when it stands in a table or a note, by its place in `docx::Asides::fields`.
+    pub fn aside(&self) -> Option<usize> {
+        self.aside
+    }
 }
 
 impl Inspected {
     /// The fields around the file's own list, by their place in `docx::Marks::fields`.
     pub fn list_fields(&self) -> &[usize] {
         &self.list_fields
+    }
+
+    /// The field a citation in a table or a note is (`Found::aside`).
+    pub(crate) fn aside(&self, cite: &Found) -> Option<&docx::Aside> {
+        self.asides.get(cite.aside?)
+    }
+
+    /// The citations in tables and notes as `docx::asides_anew` is to write them: the new words of each fitted to
+    /// the words around it as those of one in the body are, by its place in `cites` (in the order of the document).
+    /// One with no words, or that stands where another was just written, is left out.
+    pub(crate) fn asides_written(&self, cites: &[(&Found, &Rich)]) -> Vec<(usize, docx::Anew)> {
+        let mut out = vec![];
+        // How far each of their paragraphs is written.
+        let mut ends: std::collections::BTreeMap<usize, usize> = Default::default();
+        for (n, (cite, rich)) in cites.iter().enumerate() {
+            let Some((field, aside)) = cite.aside.zip(self.aside(cite)) else { continue };
+            let at = ends.get(&aside.within).copied().unwrap_or(0);
+            if rich.text.is_empty() || cite.range.start < at || cite.range.end > aside.text.len() { continue }
+            let (start, rich, raised) = placed(cite, rich, &aside.text, at);
+            out.push((n, docx::Anew { field, range: start..cite.range.end, level: cite.raised && !raised, text: rich.text, looks: rich.looks, ..Default::default() }));
+            ends.insert(aside.within, cite.range.end);
+        }
+        out
     }
 }
 
@@ -1581,17 +1706,12 @@ pub fn restyle(bytes: &[u8], inspected: &Inspected, style: &csl::Loaded, options
     }
     if old_list.is_some() { fields.extend(&inspected.list_fields) }
     // The citations in tables and notes, which `docx::rewrite` leaves as they are: each written where it stands, as
-    // words and no field, fitted to the words around it as one of the body is. How far each of their paragraphs is written.
+    // words and no field.
+    let asides: Vec<(&Found, &Rich)> = active.iter().zip(&cited).filter(|(cite, _)| cite.aside.is_some()).map(|(cite, rich)| (*cite, rich)).collect();
     let mut anew: Vec<docx::Anew> = vec![];
-    let mut ends: std::collections::BTreeMap<usize, usize> = Default::default();
-    for (cite, rich) in active.iter().zip(&cited) {
-        let Some((field, aside)) = cite.aside.and_then(|field| Some((field, inspected.asides.get(field)?))) else { continue };
-        let at = ends.get(&aside.within).copied().unwrap_or(0);
-        if rich.text.is_empty() || cite.range.start < at || cite.range.end > aside.text.len() { continue }
-        let (start, rich, raised) = placed(cite, rich, &aside.text, at);
-        if done.sample.len() < 5 { done.sample.push((cite.text.clone(), rich.text.trim().to_string())) }
-        anew.push(docx::Anew { field, range: start..cite.range.end, level: cite.raised && !raised, text: rich.text, looks: rich.looks });
-        ends.insert(aside.within, cite.range.end);
+    for (n, written) in inspected.asides_written(&asides) {
+        if done.sample.len() < 5 { done.sample.push((asides[n].0.text.clone(), written.text.trim().to_string())) }
+        anew.push(written);
         done.rewritten += 1;
     }
     done.kept = inspected.citations.len() - done.rewritten;
@@ -1875,6 +1995,31 @@ mod tests {
         assert!(found.citations.len() == 1 && found.notes.iter().any(|note| note.contains("表格、脚注和尾注里的文字没有读") && note.contains("这里不知道")), "{:?}", found.notes);
         let done = restyle(&file(&worded, ""), &found, &style("apa"), &Options::default()).unwrap();
         assert!(body_of(&done.bytes).contains(&cell(&run("As shown before [1]."))) && texts(&done.bytes)[0] == "Roots grow (Zhang et al., 2024).");
+    }
+
+    #[test]
+    fn a_work_of_endnotes_is_known_by_its_library_and_number_and_else_by_what_its_record_says() {
+        let cite = |library: &str, number: &str, title: &str, rest: &str| format!("<EndNote><Cite><RecNum>{number}</RecNum><record><foreign-keys><key app=\"EN\" db-id=\"{library}\">{number}</key></foreign-keys><titles><title>{title}</title></titles>{rest}</record></Cite></EndNote>");
+        let doi = |doi: &str| format!("<electronic-resource-num>{doi}</electronic-resource-num>");
+        let trial = |n: usize| format!("<urls><related-urls><url>https://clinicaltrials.gov/study/NCT{n}</url></related-urls></urls>");
+        let mut entries = vec![];
+        let mut of = |xml: String| {
+            let mut found = Found::default();
+            endnote_cites(&xml, &mut found, &mut vec![], &mut entries);
+            found.cites[0].id.clone()
+        };
+        // The number 0, and a number of no library, name nothing: the DOI does, however the title ends.
+        assert_eq!([of(cite("", "0", "Roots", &doi("10.1234/a"))), of(cite("", "0", "Shoots", &doi("10.1234/b"))), of(cite("", "0", "Roots.", &doi("https://doi.org/10.1234/A"))), of(cite("", "7", "Stems", &doi("10.1234/c"))), of(cite("", "7", "Leaves", &doi("10.1234/d")))], ["r1", "r2", "r1", "r3", "r4"]);
+        // A library's number names it from then on, and another library's of the same work is that work; two numbers of one library are two records.
+        assert_eq!([of(cite("ours", "5", "Roots", &doi("10.1234/a"))), of(cite("ours", "5", "Roots and water", "")), of(cite("theirs", "9", "Roots", &doi("10.1234/a"))), of(cite("ours", "6", "Roots", &doi("10.1234/a")))], ["r1", "r1", "r1", "r5"]);
+        // One number two copies of a library gave to two works is two; a DOI put right since is not.
+        assert_eq!([of(cite("ours", "5", "Petals", &doi("10.1234/e"))), of(cite("ours", "5", "Petals", &doi("10.1234/e"))), of(cite("ours", "6", "Roots", &doi("10.1234/aa")))], ["r6", "r6", "r5"]);
+        // Without a DOI the title says it, and not alone: two trials registered under one title are two.
+        assert_eq!([of(cite("", "0", "A trial", &trial(1))), of(cite("", "0", "A trial", &trial(2))), of(cite("", "0", "A trial.", &trial(1).replace("https://", "http://www.")))], ["r7", "r8", "r7"]);
+        assert_eq!((entries[0].key.as_str(), entries[0].endnote.as_ref().map(|(library, number, _)| (library.as_str(), number.as_str()))), ("ours#5", Some(("ours", "5"))));
+        // A NUL after the XML is no cut of it; what else stands after it, or a NUL before its end, is.
+        let coded = |xml: &str| endnote_citation("ADDIN EN.CITE", &crate::ai::base64(xml.as_bytes())).unwrap();
+        assert!(!cut(&coded("<EndNote></EndNote>\0")) && !cut(&coded("<EndNote></EndNote>\r\n\0\0")) && cut(&coded("<EndNote><Cite>\0")) && cut(&coded("<EndNote></EndNote>\0x")) && cut(&coded("<EndNote>\0</EndNote>")));
     }
 
     const ZOTERO_D: &str = r#" ADDIN ZOTERO_ITEM CSL_CITATION {"citationID":"d4","properties":{"noteIndex":0},"citationItems":[{"id":21,"uris":["http://zotero.org/users/1/items/DDDD"],"itemData":{"id":21,"type":"article-journal","title":"Lateral roots branch out","container-title":"Nature","volume":"570","page":"1-5","author":[{"family":"Wang","given":"Fang"}],"issued":{"date-parts":[[2001]]}}}]} "#;

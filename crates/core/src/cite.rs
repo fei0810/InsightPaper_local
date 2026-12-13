@@ -37,6 +37,11 @@ pub fn written(key: &str) -> String {
     format!("[@{key}]")
 }
 
+/// Several papers cited together.
+pub(crate) fn group<'a>(keys: impl Iterator<Item = &'a str>) -> String {
+    format!("[{}]", keys.map(|key| format!("@{key}")).collect::<Vec<_>>().join("; "))
+}
+
 /// A chat answer converted for the writing page. Each `(paper_id, key)` must
 /// be kept with `Store::keep_cite_key` before saving `text` to a manuscript.
 pub struct AiCitationConversion {
@@ -1146,6 +1151,11 @@ fn written_groups(text: &str, index: &Index) -> Vec<Vec<Cited>> {
         }
     }
     groups
+}
+
+/// Where each bracketed citation of a text ends, in order.
+pub(crate) fn group_ends(text: &str, index: &Index) -> Vec<usize> {
+    written_groups(text, index).iter().filter_map(|group| Some(group.first()?.group.end)).collect()
 }
 
 /// Who a paper is in an author-year citation: `Zhang`, `Zhang & Li`, `Zhang et al.`; `张等` for a name in Chinese.

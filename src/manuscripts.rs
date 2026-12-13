@@ -808,12 +808,12 @@ impl Workspace {
         if zotero && done.fields > 0 { said.push(tf!("{} 处引用和参考文献表是 Zotero 的域，在 Word 里点 Zotero 的 Refresh 接手", "{} citations and the reference list are Zotero fields: press Refresh on Zotero's tab in Word to take over", done.fields)) }
         if zotero && done.fields > 0 && !style_named { said.push(t("Zotero 第一次用时会让你选引用样式").to_string()) }
         if endnote && done.fields > 0 { said.push(tf!("{} 处引用和参考文献表是 EndNote 的域，在 Word 的 EndNote 选项卡里点 Update Citations and Bibliography 接手", "{} citations and the reference list are EndNote fields: press Update Citations and Bibliography on EndNote's tab in Word to take over", done.fields)) }
-        // Citations the file keeps as its reference manager's fields which the manuscript did not take over (in a table or a
-        // footnote, with a page or a prefix): only that program writes them and the list to agree again. Handed to
+        // Citations the file keeps as its reference manager's fields which are not written anew (with a page or a
+        // prefix, in a text box): only that program writes them and the list to agree again. Handed to
         // EndNote, the file is updated there anyway, which the line above says.
-        let left = lib.store.manuscript_source(&manuscript.id).ok().flatten().filter(|_| from_file && !(endnote && done.fields > 0)).map(|source| source.cited).filter(|cited| cited.left > 0);
+        let left = lib.store.manuscript_source(&manuscript.id).ok().flatten().filter(|_| from_file && !(endnote && done.fields > 0)).map(|source| source.cited).filter(|_| done.left > 0);
         if let Some(cited) = left {
-            said.push(tf!("文件里另有 {} 处 {} 的引用域留着原样（表格、脚注里的，或带页码、前缀的），要在 Word 里用 {1} 更新一次，它们的写法和参考文献表才对得上", "{} more citation fields of {}'s stay as the file had them (in tables or footnotes, or with a page or a prefix): update the file with {1} in Word so that they and the reference list agree", cited.left, cited.manager));
+            said.push(tf!("文件里另有 {} 处 {} 的引用域留着原样（带页码、前缀的，或在文本框里），要在 Word 里用 {1} 更新一次，它们的写法和参考文献表才对得上", "{} more citation fields of {}'s stay as the file had them (with a page or a prefix, or in a text box): update the file with {1} in Word so that they and the reference list agree", done.left, cited.manager));
         }
         if from_file {
             if done.changed + done.added + done.removed == 0 { said.push(t("文字与原文件相同").to_string()) }

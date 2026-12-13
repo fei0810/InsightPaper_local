@@ -1000,15 +1000,20 @@ pub struct Drawn {
 ///
 /// A citation that is more than its works stays the words the file shows, and the field it is in the
 /// file: one with a prefix, a suffix or a page, one that names its author in the sentence, one changed by
-/// hand (`restyle::Found::problem`). The manuscript's citations have no form for those yet. So do the
-/// citations in tables and in footnotes, which no manuscript reads. `left` counts them: until the
-/// program whose fields they are writes the file anew, their numbers and the list may disagree.
+/// hand (`restyle::Found::problem`). The manuscript's citations have no form for those yet. `left` counts
+/// them: until the program whose fields they are writes the file anew, their numbers and the list may disagree.
+///
+/// The citations in tables and in footnotes stand in no text a manuscript holds, and go with the file. They are
+/// cited all the same (`others`): their works come into the library, are numbered and listed with the text's
+/// where a reader meets them, and an export writes them anew where they stand (`Store::word_file`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WordCites {
     /// Whose fields they are: `EndNote`, `Zotero` or `Mendeley`.
     pub manager: String,
     pub works: Vec<WordWork>,
     pub cites: Vec<WordCite>,
+    /// The citations of the file that stand in no text of the manuscript's.
+    pub others: Vec<WordOther>,
     /// The fields of the file the manuscript's citations and its list stand for, by their place in
     /// `docx::Marks::fields`: taken out of the file before it is written again (`docx::unfielded`).
     pub fields: Vec<usize>,
@@ -1044,6 +1049,34 @@ pub struct WordCite {
     pub works: Vec<usize>,
     /// A raised number right after a word: the citation written in its place is set off by a space.
     raised: bool,
+}
+
+/// A citation of a Word file's that the manuscript does not hold and its file still has: one in a table or a note,
+/// or one of the text that is more than its works.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WordOther {
+    /// The field it is: in a table or a note (`aside`) by its place in `docx::Asides::fields`, in the text by its
+    /// place in `docx::Marks::fields`.
+    pub field: usize,
+    pub aside: bool,
+    /// The works it cites, by their place in `WordCites::works`.
+    pub works: Vec<usize>,
+    /// It stays the words the file shows: it has a page, a prefix or an author in the sentence.
+    pub kept: bool,
+    /// Where it stands in the order of the document: before what follows byte `at` of this paragraph
+    /// (`docx::Aside::paragraph`), and after how many of the paragraph's citations that the manuscript took over.
+    paragraph: usize,
+    at: usize,
+    after: usize,
+    /// Its place in `restyle::Inspected::citations`.
+    found: usize,
+}
+
+impl WordOther {
+    /// It stands in a table or a note and is written anew with the manuscript's own.
+    pub fn follows(&self) -> bool {
+        self.aside && !self.kept
+    }
 }
 
 /// What stands in a draft's text for citation `n` of `Draft::cites` until the library gives its keys:
@@ -1100,13 +1133,14 @@ fn word_cites_of(bytes: &[u8], inspected: &restyle::Inspected) -> Option<WordCit
     let mut out = WordCites { manager: manager.to_string(), ..Default::default() };
     // Each entry's place among the works, once it is one.
     let mut placed: std::collections::HashMap<&str, Option<usize>> = Default::default();
-    for found in &inspected.citations {
-        // One in a table or a note stands in no paragraph a manuscript reads (`restyle::Found::place`).
-        let plain = found.kind == "field" && found.place.is_empty() && found.problem.is_empty() && !found.cites.is_empty() && found.cites.iter().all(|cite| cite.locator.trim().is_empty() && !cite.narrative);
+    for (n, found) in inspected.citations.iter().enumerate() {
+        let plain = found.kind == "field" && found.problem.is_empty() && !found.cites.is_empty() && found.cites.iter().all(|cite| cite.locator.trim().is_empty() && !cite.narrative);
         // One whose records the file has cut short (`restyle::CUT`) stays its words, as it lacks the works after the
         // cut; those before it are whole, and come in.
         let cut = found.kind == "field" && found.place.is_empty() && found.problem.contains(restyle::CUT);
-        let works: Option<Vec<usize>> = if plain || cut {
+        // Any other that says its works is cited where it stands, though the manuscript's text does not hold it.
+        let said = found.kind == "field" && !found.cites.is_empty() && !found.problem.contains(restyle::CUT);
+        let works: Option<Vec<usize>> = if plain || cut || said {
             found.cites.iter().map(|cite| *placed.entry(cite.id.as_str()).or_insert_with(|| {
                 let entry = inspected.entries.iter().find(|entry| entry.id == cite.id)?;
                 let mut paper = entry.record.as_ref().and_then(crate::csl::paper_of)?;
@@ -1120,20 +1154,32 @@ fn word_cites_of(bytes: &[u8], inspected: &restyle::Inspected) -> Option<WordCit
             None
         };
         match works {
-            Some(works) if plain => {
+            Some(works) if plain && found.place.is_empty() => {
                 out.fields.extend_from_slice(found.fields());
                 out.cites.push(WordCite { paragraph: found.paragraph, range: found.range.clone(), works, raised: found.raised() });
             }
             _ if cut => {}
+            Some(works) if said => {
+                // One in a table or a note stands in no paragraph a manuscript reads (`restyle::Found::place`).
+                let (paragraph, at, field) = match inspected.aside(found) {
+                    Some(aside) => (aside.paragraph, aside.at, found.aside()),
+                    None => (found.paragraph, found.range.start, found.fields().first().copied()),
+                };
+                if !plain { out.left += 1 }
+                out.others.extend(field.map(|field| WordOther { field, aside: found.aside().is_some(), works, kept: !plain, paragraph, at, after: 0, found: n }));
+            }
             _ => out.left += 1,
         }
     }
-    if out.cites.is_empty() { return None }
+    // A file none of whose citations can be written anew is as it was: its words, and its list.
+    if out.cites.is_empty() && !out.others.iter().any(WordOther::follows) { return None }
+    for other in &mut out.others { other.after = out.cites.iter().filter(|cite| cite.paragraph == other.paragraph && cite.range.start < other.at).count() }
     out.broken = restyle::unreadable_fields(bytes).map_or(0, |fields| fields.len());
     // And the fields aside that were not read at all (in a text box, without a record).
     let marks = docx::marks(bytes).ok()?;
     out.left += (marks.tabled + marks.noted).saturating_sub(inspected.citations.iter().filter(|found| !found.place.is_empty()).count());
-    out.numeric = inspected.citations.iter().filter(|found| found.problem.is_empty() && found.place.is_empty()).all(|found| found.raised() || found.text.trim_start_matches(['[', '(', '（', '［']).starts_with(|c: char| c.is_ascii_digit()));
+    // By the text's citations; a file that cites in its tables alone, by those.
+    out.numeric = inspected.citations.iter().filter(|found| found.problem.is_empty() && (found.place.is_empty() || out.cites.is_empty())).all(|found| found.raised() || found.text.trim_start_matches(['[', '(', '（', '［']).starts_with(|c: char| c.is_ascii_digit()));
     // The file's list is the manuscript's to write: its paragraphs go, and the heading over them.
     if let Some(list) = inspected.list.clone() {
         let headed = list.start > 0 && inspected.paragraphs.get(list.start - 1).is_some_and(|para| headings::opens_references(&para.text));
@@ -1870,6 +1916,102 @@ pub struct Cited {
     pub fields: Vec<usize>,
     pub bare: bool,
     pub left: usize,
+    /// The file's citations that the manuscript's text does not hold, each with the keys of the papers it cites
+    /// (`WordOther`). None for a manuscript of a build that left them alone: the library is asked for the works.
+    pub others: Option<Vec<CitedOther>>,
+}
+
+/// A `WordOther`, as kept with the manuscript.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CitedOther {
+    pub field: usize,
+    pub aside: bool,
+    pub keys: Vec<String>,
+}
+
+/// The citations of a manuscript's Word file that its text does not hold, read for an export.
+struct Others {
+    inspected: restyle::Inspected,
+    /// Each with the papers it cites, in the order it names them.
+    cites: Vec<(WordOther, Vec<String>)>,
+    /// The fields of the citations the manuscript's own stand for, as the file is read now.
+    own: Vec<usize>,
+    /// Works of a manuscript taken in by an earlier build that the library does not hold: papers for the file alone.
+    papers: Vec<Paper>,
+    /// The citation fields that stay as the file has them, as it is read now.
+    left: usize,
+}
+
+impl Others {
+    /// Those in tables and notes that are written anew, each as `cites` writes it. One that is cited no more
+    /// (`cited_texts`) and whose works nothing else cites has nothing to be written as.
+    fn following<'a>(&'a self, cites: &Cites) -> Vec<(&'a restyle::Found, cite::Rich)> {
+        self.cites.iter().filter(|(other, _)| other.follows()).map(|(other, papers)| (&self.inspected.citations[other.found], cites.format.rich(&cite::group(papers.iter().filter_map(|id| cites.index.key(id))), cites.index))).filter(|(_, rich)| !rich.cites.is_empty()).collect()
+    }
+
+    /// `bytes`, the manuscript's file with the fields its text stands for taken out, with these citations as the
+    /// manuscript's are written: those in tables and notes anew where they stand, in a reference manager's fields when
+    /// the text's are. For EndNote those that stay name their works by the records the text's do, or EndNote would
+    /// list a work twice; `file` is the file as it came, which their fields are read in, and
+    /// `gone` the fields taken out of it. How many were written anew as fields.
+    fn written(&self, bytes: &[u8], (file, gone): (&[u8], &[usize]), cites: &Cites, options: &docx::Options) -> Result<(Vec<u8>, usize)> {
+        let following = self.following(cites);
+        let given: Vec<(&restyle::Found, &cite::Rich)> = following.iter().map(|(found, rich)| (*found, rich)).collect();
+        let mut fields = 0;
+        let mut anew: Vec<docx::Anew> = self.inspected.asides_written(&given).into_iter().map(|(n, mut anew)| {
+            let rich = &following[n].1;
+            // The citation's own words: a space put before them is the paragraph's.
+            anew.coded = set(rich.clone(), Some(cites)).fields.pop().map(|coded| docx::Coded { range: anew.text.len() - rich.text.len()..anew.text.len(), ..coded });
+            fields += usize::from(anew.coded.is_some());
+            anew
+        }).collect();
+        let mut bytes = bytes.to_vec();
+        if let Some(known) = cites.endnote {
+            let named = |code: &str, data: &str, papers: &[String]| restyle::endnote_renamed(code, data, &|n| {
+                let (paper, known) = papers.get(n).and_then(|id| Some((cites.index.paper(id)?, known.get(id)?)))?;
+                Some((known.number, endnote::record(paper, known, "", true)))
+            }).map(|xml| endnote::carried(&xml));
+            let marks = docx::marks(file)?;
+            let (mut taken, mut put) = (vec![], vec![]);
+            for (other, papers) in self.cites.iter().filter(|(other, _)| other.kept) {
+                if other.aside {
+                    let Some(aside) = self.inspected.aside(&self.inspected.citations[other.found]).filter(|aside| aside.whole) else { continue };
+                    let Some((code, data)) = named(&aside.code, &aside.data, papers) else { continue };
+                    let text = aside.text[aside.start..aside.end].to_string();
+                    anew.push(docx::Anew { field: other.field, range: aside.start..aside.end, coded: Some(docx::Coded { range: 0..text.len(), code, data }), text, ..Default::default() });
+                } else {
+                    let Some(field) = marks.fields.get(other.field).filter(|field| field.whole && field.from == field.to && field.end > field.start && field.from < self.inspected.paragraphs.len()) else { continue };
+                    let Some((code, data)) = named(&field.code, &field.data, papers) else { continue };
+                    taken.push(other.field);
+                    put.push((field.from, docx::Coded { range: field.start..field.end, code, data }));
+                }
+            }
+            if !taken.is_empty() {
+                // A field is known by its place in the file as it came, where the text's are still among them.
+                taken.extend(gone);
+                bytes = docx::fielded(&docx::unfielded(file, &taken)?, &put)?;
+            }
+        }
+        Ok((docx::asides_anew(&bytes, &anew, options)?, fields))
+    }
+
+    /// `bytes` with those in tables and notes as the baseline has them (`base`), and as they are now (`now`) as
+    /// revisions: what `docx::revised` does for the text. Each stands in a field of its own in between, to be found by.
+    fn revised(&self, bytes: &[u8], base: &Cites, now: &Cites, options: &docx::Options) -> Result<Vec<u8>> {
+        const MARK: &str = "WISP ";
+        let after = self.following(now);
+        let before: Vec<(&restyle::Found, cite::Rich)> = self.following(base).into_iter().filter(|(found, _)| after.iter().any(|(other, _)| std::ptr::eq(*found, *other))).collect();
+        let given: Vec<(&restyle::Found, &cite::Rich)> = before.iter().map(|(found, rich)| (*found, rich)).collect();
+        let marked: Vec<docx::Anew> = self.inspected.asides_written(&given).into_iter().map(|(n, anew)| docx::Anew { coded: Some(docx::Coded { range: anew.text.len() - before[n].1.text.len()..anew.text.len(), code: format!("{MARK}{n}"), data: String::new() }), ..anew }).collect();
+        let bytes = docx::asides_anew(bytes, &marked, &docx::Options::default())?;
+        let anew: Vec<docx::Anew> = docx::asides(&bytes)?.fields.iter().enumerate().filter_map(|(field, aside)| {
+            let found = before.get(aside.code.trim().strip_prefix(MARK)?.parse::<usize>().ok()?)?.0;
+            let rich = &after.iter().find(|(other, _)| std::ptr::eq(found, *other))?.1;
+            Some(docx::Anew { field, range: aside.start..aside.end, text: rich.text.clone(), looks: rich.looks.clone(), ..Default::default() })
+        }).collect();
+        docx::asides_anew(&bytes, &anew, options)
+    }
 }
 
 /// `2026-11-12T08:00:00Z`, as a Word file dates a comment or a change.
@@ -1926,8 +2068,12 @@ pub fn wanted(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comm
 }
 
 /// `wanted`, and where each section's paragraphs are among them: by the section's id, its heading and its lines.
-fn wanted_placed(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comment], cites: Option<&Cites>, pictures: &dyn Fn(&str) -> Option<docx::Art>) -> (Vec<docx::Wanted>, Vec<(String, Option<usize>, Range<usize>)>) {
+///
+/// The third value says which line of which section each of them is: none for a heading and for what no section says.
+#[allow(clippy::type_complexity)]
+fn wanted_placed(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comment], cites: Option<&Cites>, pictures: &dyn Fn(&str) -> Option<docx::Art>) -> (Vec<docx::Wanted>, Vec<(String, Option<usize>, Range<usize>)>, Vec<Option<(usize, Range<usize>)>>) {
     let mut out: Vec<docx::Wanted> = vec![];
+    let mut origins: Vec<Option<(usize, Range<usize>)>> = vec![];
     // Where each section's paragraphs are in `out`: its heading, and its lines.
     let mut places: Vec<(&str, Option<usize>, Range<usize>)> = vec![];
     // Pictures without a caption met before any paragraph: they go over the first one.
@@ -1989,6 +2135,8 @@ fn wanted_placed(manuscript: &Manuscript, source: Option<&Source>, comments: &[C
             };
             made.above.append(&mut waiting);
             made.above.extend(picture);
+            origins.resize(out.len(), None);
+            origins.push(Some((n, line.range.clone())));
             out.push(made);
         }
         places.push((section.id.as_str(), heading, start..out.len()));
@@ -2032,7 +2180,58 @@ fn wanted_placed(manuscript: &Manuscript, source: Option<&Source>, comments: &[C
         }
     }
     let places = places.into_iter().map(|(id, heading, lines)| (id.to_string(), heading, lines)).collect();
-    (out, places)
+    origins.resize(out.len(), None);
+    (out, places, origins)
+}
+
+/// Where a section's text says these words of its file.
+fn said_at(text: &str, words: &str) -> Option<usize> {
+    if words.trim().is_empty() { return None }
+    text.find(&escape_markdown(words)).or_else(|| text.find(words))
+}
+
+/// The texts a manuscript's citations are numbered and listed by (`cite::Formatter::new`): those of its sections, and
+/// between them what `others` cite, each where a reader of the file meets it. `file` is the manuscript's Word file.
+/// A table stands before the paragraph it stood before, a citation that stayed words where those are, and one of a
+/// paragraph's note after as many of the paragraph's citations as it did.
+fn cited_texts(manuscript: &Manuscript, source: Option<&Source>, file: Option<&[u8]>, others: Option<&Others>, index: &cite::Index) -> Result<Vec<String>> {
+    let Some((others, file)) = others.filter(|others| !others.cites.is_empty()).zip(file) else { return Ok(manuscript.sections.iter().map(|section| section.body.clone()).collect()) };
+    let (wanted, _, origins) = wanted_placed(manuscript, source, &[], None, &|_| None);
+    let flow: Vec<usize> = (0..wanted.len()).filter(|&n| wanted[n].table.is_none()).collect();
+    let reached = docx::reached(file, &flow.iter().map(|&n| wanted[n].text.as_str()).collect::<Vec<_>>())?;
+    // Each at a byte of a section's text; those after the last line of all come at the end. One whose words the text
+    // has no more, and one of a note whose paragraph went, is cited no more.
+    let place = |other: &WordOther| -> Option<(usize, usize)> {
+        let found = &others.inspected.citations[other.found];
+        let first = flow.iter().zip(&reached).position(|(_, (came, _))| came.is_some_and(|came| came >= other.paragraph)).unwrap_or(flow.len());
+        if let (Some(&n), Some((Some(came), true))) = (flow.get(first), reached.get(first)) && *came == other.paragraph && let Some((section, line)) = &origins[n] {
+            let written = &manuscript.sections[*section].body[line.clone()];
+            if other.aside {
+                let ends = cite::group_ends(written, index);
+                return Some((*section, match other.after { 0 => line.start, after => ends.get(after - 1).map_or(line.end, |end| line.start + end) }));
+            }
+            if let Some(at) = said_at(written, &found.text) { return Some((*section, line.start + at)) }
+        }
+        if !other.aside { return manuscript.sections.iter().enumerate().find_map(|(n, section)| Some((n, said_at(&section.body, &found.text)?))) }
+        // A note a table refers to stands where the table does, at the start of a paragraph.
+        if found.place != "table" && other.at > 0 { return None }
+        Some(flow[first..].iter().find_map(|&n| origins[n].as_ref()).map_or((manuscript.sections.len(), 0), |(section, line)| (*section, line.start)))
+    };
+    let mut placed: Vec<((usize, usize), String)> = others.cites.iter().filter_map(|(other, papers)| Some((place(other)?, cite::group(papers.iter().filter_map(|id| index.key(id)))))).collect();
+    placed.sort_by_key(|(at, _)| *at);
+    let mut placed = placed.into_iter().peekable();
+    let mut out = vec![];
+    for (n, section) in manuscript.sections.iter().enumerate() {
+        let mut at = 0;
+        while let Some(((_, to), cite)) = placed.next_if(|((section, _), _)| *section == n) {
+            out.push(section.body[at..to].to_string());
+            out.push(cite);
+            at = to;
+        }
+        out.push(section.body[at..].to_string());
+    }
+    out.extend(placed.map(|(_, cite)| cite));
+    Ok(out)
 }
 
 impl Store {
@@ -2045,17 +2244,21 @@ impl Store {
         // The citations the file kept as a reference manager's fields are the manuscript's own from here: their works
         // papers of the library, the marks in the text their keys.
         let keyed;
+        let mut others = vec![];
         let mut settled = draft.clone();
         settled.settle_drawn();
         let draft = &settled;
         let draft = match &draft.cites {
             Some(_) => {
-                keyed = self.take_word_cites(draft, file_name)?;
+                (keyed, others) = self.take_word_cites(draft, file_name)?;
                 &keyed
             }
             None => draft,
         };
-        let cited = draft.cites.as_ref().map(|cites| serde_json::to_string(&Cited { manager: cites.manager.clone(), fields: cites.fields.clone(), bare: cites.bare, left: cites.left }).unwrap_or_default()).unwrap_or_default();
+        let cited = match &draft.cites {
+            Some(cites) => serde_json::to_string(&Cited { manager: cites.manager.clone(), fields: cites.fields.clone(), bare: cites.bare, left: cites.left, others: Some(others) })?,
+            None => String::new(),
+        };
         let (id, now) = (new_id("M"), now_iso());
         let path = if bytes.is_some() { format!("{FOLDER}/{id}.docx") } else { String::new() };
         let (folder, file) = (self.root().join(FOLDER), self.root().join(path.replace('/', std::path::MAIN_SEPARATOR_STR)));
@@ -2101,8 +2304,8 @@ impl Store {
     /// The papers a file's citations name (`Draft::cites`), each with the key it is cited by: a work the library
     /// holds is that paper (`existing_paper`), any other a paper to come, with an id of its own already (the
     /// second value; a work the file carries twice comes once). The keys are the ones the library gives with
-    /// those papers in it (`cite::Index`); nothing is written.
-    fn word_cite_keys(&self, cites: &WordCites, file_name: &str) -> Result<(Vec<(String, String)>, Vec<Paper>)> {
+    /// those papers in it (`cite::Index`); nothing is written. `name` gives the n-th paper to come its id.
+    fn word_cite_keys(&self, cites: &WordCites, file_name: &str, name: &dyn Fn(usize) -> String) -> Result<(Vec<(String, String)>, Vec<Paper>)> {
         let (held, trash, kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
         let same = |a: &Paper, b: &Paper| (!a.doi.is_empty() && a.doi == b.doi) || (!a.pmid.is_empty() && a.pmid == b.pmid) || ((a.doi.is_empty() || b.doi.is_empty()) && crate::model::title_key(&a.title) == crate::model::title_key(&b.title));
         let mut coming: Vec<Paper> = vec![];
@@ -2112,7 +2315,7 @@ impl Store {
                 (Some(id), _) => id,
                 (None, Some(paper)) => paper.id.clone(),
                 (None, None) => {
-                    coming.push(Paper { id: new_id("P"), source: format!("导入 · {file_name}"), added_at: now_iso(), ..work.paper.clone() });
+                    coming.push(Paper { id: name(coming.len()), source: format!("导入 · {file_name}"), added_at: now_iso(), ..work.paper.clone() });
                     coming[coming.len() - 1].id.clone()
                 }
             };
@@ -2125,14 +2328,14 @@ impl Store {
 
     /// How many of the works a file's citations name the library does not hold yet: they come into it with the manuscript.
     pub fn word_cites_new(&self, cites: &WordCites) -> usize {
-        self.word_cite_keys(cites, "").map_or(0, |(_, coming)| coming.len())
+        self.word_cite_keys(cites, "", &|_| new_id("P")).map_or(0, |(_, coming)| coming.len())
     }
 
     /// A draft with its citations' marks written as the keys of the library's papers (`[@Zhang2024; @Li2019]`),
     /// the papers the keys are of, and those that are to come into the library for it.
     fn word_cites_keyed(&self, draft: &Draft, file_name: &str) -> Result<(Draft, Vec<(String, String)>, Vec<Paper>)> {
         let Some(cites) = &draft.cites else { return Ok((draft.clone(), vec![], vec![])) };
-        let (keys, coming) = self.word_cite_keys(cites, file_name)?;
+        let (keys, coming) = self.word_cite_keys(cites, file_name, &|_| new_id("P"))?;
         let written = |text: &str| -> String {
             if !text.contains('\u{e000}') { return text.to_string() }
             let mut out = text.to_string();
@@ -2155,17 +2358,42 @@ impl Store {
     /// `word_cites_keyed`, and the library made to hold what the keys name: the papers that were not in it come
     /// in (as an import by the person does; one waiting in the inbox is let in by being cited), every key is
     /// kept as its paper's (`keep_cite_key`), and what EndNote knows a work by is kept with its paper
-    /// (`keep_endnote_record`).
-    fn take_word_cites(&mut self, draft: &Draft, file_name: &str) -> Result<Draft> {
+    /// (`keep_endnote_record`). The second value is what the citations the text does not hold cite, by those keys.
+    fn take_word_cites(&mut self, draft: &Draft, file_name: &str) -> Result<(Draft, Vec<CitedOther>)> {
         let (keyed, keys, coming) = self.word_cites_keyed(draft, file_name)?;
-        let Some(cites) = &keyed.cites else { return Ok(keyed) };
+        let Some(cites) = &keyed.cites else { return Ok((keyed, vec![])) };
         let all: Vec<Paper> = cites.works.iter().zip(&keys).map(|(work, (id, _))| coming.iter().find(|paper| paper.id == *id).unwrap_or(&work.paper).clone()).collect();
         self.import_papers(all)?;
         for ((id, key), work) in keys.iter().zip(&cites.works) {
             if !key.is_empty() { self.keep_cite_key(id, key)? }
             if let Some(known) = &work.endnote { self.keep_endnote_record(id, known)? }
         }
-        Ok(keyed)
+        let others = cites.others.iter().map(|other| CitedOther { field: other.field, aside: other.aside, keys: other.works.iter().filter_map(|work| keys.get(*work)).map(|(_, key)| key.clone()).collect() }).collect();
+        Ok((keyed, others))
+    }
+
+    /// The citations of a manuscript's Word file that its text does not hold, with the papers they cite: by the keys
+    /// kept when it was taken in; for a manuscript of a build before those, the works the file says as the library
+    /// holds them now. None for a manuscript of no such file, and for one that took none of the file's citations over.
+    fn word_others(&self, manuscript: &Manuscript, source: &Source, bytes: &[u8]) -> Result<Option<Others>> {
+        let Ok(inspected) = restyle::inspect(bytes, &[], &[], None) else { return Ok(None) };
+        let Some(read) = word_cites_of(bytes, &inspected) else { return Ok(None) };
+        let own = read.fields.iter().copied().filter(|field| !inspected.list_fields().contains(field)).collect();
+        if source.cited.manager.is_empty() { return Ok(Some(Others { inspected, cites: vec![], own, papers: vec![], left: 0 })) }
+        if let Some(kept) = &source.cited.others {
+            let (papers, trash, keys) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
+            let index = cite::Index::new(&papers, trash.iter().map(|entry| &entry.paper), &keys);
+            // One of whose papers is gone for good stays as the file has it.
+            let cites = read.others.into_iter().filter_map(|other| {
+                let known = kept.iter().find(|known| (known.field, known.aside) == (other.field, other.aside))?;
+                let papers: Vec<String> = known.keys.iter().map(|key| index.holder(key).filter(|id| index.paper(id).is_some()).map(str::to_string)).collect::<Option<_>>()?;
+                Some((other, papers))
+            }).collect();
+            return Ok(Some(Others { inspected, cites, own, papers: vec![], left: read.left }));
+        }
+        let (ids, papers) = self.word_cite_keys(&read, &source.name, &|n| format!("{}-W{n}", manuscript.id))?;
+        let cites = read.others.into_iter().map(|other| { let papers = other.works.iter().filter_map(|work| Some(ids.get(*work)?.0.clone())).collect(); (other, papers) }).collect();
+        Ok(Some(Others { inspected, cites, own, papers, left: read.left }))
     }
 
     /// Keep the pictures a file shows (`read_pictures`, `read_word_pictures`) as figures of the library, the person's own (`UPLOADED`),
@@ -2248,7 +2476,7 @@ impl Store {
         let Ok(bytes) = std::fs::read(self.source_file(&source)) else { return Ok(vec![]) };
         let _reading = docx::reading(source.reading);
         let lean = crate::wordxml::lean(&bytes)?;
-        let (wanted, places) = wanted_placed(manuscript, Some(&source), &[], None, &|_| None);
+        let (wanted, places, _) = wanted_placed(manuscript, Some(&source), &[], None, &|_| None);
         // The paragraphs asked for, without the tables among them, and where each is among those.
         let flow: Vec<usize> = (0..wanted.len()).filter(|&n| wanted[n].table.is_none()).collect();
         let texts: Vec<&str> = flow.iter().map(|&n| wanted[n].text.as_str()).collect();
@@ -2302,13 +2530,21 @@ impl Store {
     }
 
     /// The papers a manuscript cites as records for an EndNote library beside its Word file (`endnote::library`),
-    /// in the order of the reference list: each under the number its citations in `manuscript_word_for_endnote`
+    /// those in its file's tables and notes among them, in the order of the reference list: each under the number its citations in `manuscript_word_for_endnote`
     /// name it by, its key in EndNote's Label field. A work that came in a field of EndNote's is the record it was.
     pub fn manuscript_endnote_records(&self, manuscript: &Manuscript, style: cite::Style) -> Result<Vec<(i64, String)>> {
-        let (papers, trash, kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
+        let source = self.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty());
+        let _reading = source.as_ref().map(|source| docx::reading(source.reading));
+        let file = source.as_ref().and_then(|source| std::fs::read(self.source_file(source)).ok());
+        let others = match (&source, &file) {
+            (Some(source), Some(file)) => self.word_others(manuscript, source, file)?,
+            _ => None,
+        };
+        let (mut papers, trash, kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
+        papers.extend(others.iter().flat_map(|others| others.papers.iter().cloned()));
         let index = cite::Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
-        let bodies: Vec<&str> = manuscript.sections.iter().map(|section| section.body.as_str()).collect();
-        let format = cite::Formatter::new(&bodies, &index, &style, &manuscript.language);
+        let texts = cited_texts(manuscript, source.as_ref(), file.as_deref(), others.as_ref(), &index)?;
+        let format = cite::Formatter::new(&texts.iter().map(String::as_str).collect::<Vec<_>>(), &index, &style, &manuscript.language);
         let cited: Vec<&str> = format.references().iter().map(|(id, _)| id.as_str()).collect();
         let known = self.endnote_known(&cited)?;
         Ok(cited.iter().filter_map(|id| {
@@ -2326,13 +2562,16 @@ impl Store {
         // a field left would write the old words back. So do EndNote's fields it cannot read itself
         // (`restyle::unreadable_fields`): the manuscript took their words for typed ones, and a citation of its own
         // written over those words would stand inside the broken field, which EndNote then calls invalid.
-        let source_bytes = source.as_ref().and_then(|source| {
-            let bytes = std::fs::read(self.source_file(source)).ok()?;
-            let mut fields = source.cited.fields.clone();
-            fields.extend(restyle::unreadable_fields(&bytes).unwrap_or_default());
-            if fields.is_empty() { return Some(bytes) }
-            Some(docx::unfielded(&bytes, &fields).unwrap_or(bytes))
-        });
+        // And so do those an earlier build took for such (`Others::own`: they are whole, and it left their words too).
+        let file = source.as_ref().and_then(|source| std::fs::read(self.source_file(source)).ok());
+        let others = match (&source, &file) {
+            (Some(source), Some(file)) => self.word_others(manuscript, source, file)?,
+            _ => None,
+        };
+        let mut gone = source.as_ref().map(|source| source.cited.fields.clone()).unwrap_or_default();
+        gone.extend(file.iter().flat_map(|bytes| restyle::unreadable_fields(bytes).unwrap_or_default()));
+        gone.extend(others.iter().flat_map(|others| &others.own));
+        let source_bytes = file.as_ref().map(|bytes| if gone.is_empty() { bytes.clone() } else { docx::unfielded(bytes, &gone).unwrap_or_else(|_| bytes.clone()) });
         // The pictures of the file the manuscript took over: it has them already, as its author set them.
         let own: Vec<&Drawn> = match (&source, &source_bytes) {
             (Some(source), Some(bytes)) if !source.pictures.is_empty() => {
@@ -2357,10 +2596,14 @@ impl Store {
             held.get(address).cloned().flatten().map(docx::Art::New)
         };
         let left_out: Vec<String> = pictures_used(manuscript).into_iter().filter(|address| held.get(address).is_none_or(Option::is_none) && !own.iter().any(|one| one.address == *address)).collect();
-        let (papers, trash, kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
+        let (mut papers, trash, kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
+        papers.extend(others.iter().flat_map(|others| others.papers.iter().cloned()));
         let index = cite::Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
-        let bodies: Vec<&str> = manuscript.sections.iter().map(|section| section.body.as_str()).collect();
-        let format = cite::Formatter::new(&bodies, &index, &style, &manuscript.language);
+        let formatted = |manuscript: &Manuscript| -> Result<cite::Formatter> {
+            let texts = cited_texts(manuscript, source.as_ref(), file.as_deref(), others.as_ref(), &index)?;
+            Ok(cite::Formatter::new(&texts.iter().map(String::as_str).collect::<Vec<_>>(), &index, &style, &manuscript.language))
+        };
+        let format = formatted(manuscript)?;
         // What EndNote knows each cited paper by: a number is given, and kept, to one it does not know yet.
         let known = match manager {
             Manager::EndNote => Some(self.endnote_known(&format.references().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>())?),
@@ -2368,20 +2611,25 @@ impl Store {
         };
         let zotero = manager == Manager::Zotero;
         let cites = Cites { format: &format, index: &index, zotero, endnote: known.as_ref() };
+        let left = others.as_ref().map_or_else(|| source.as_ref().map_or(0, |source| source.cited.left), |others| others.left);
         // In 修订模式 the revisions are what changed since the baseline, whatever the file it came from (`docx::revised`).
         if track && self.tracking(&manuscript.id)? {
             let baselines = self.baselines(&manuscript.id)?;
             let mut base = manuscript.clone();
             for section in &mut base.sections { section.body = baselines.get(&section.id).cloned().unwrap_or_default() }
             // The baseline's citations as it read them: a number or a letter it gave a citation that went is its own.
-            let base_bodies: Vec<&str> = base.sections.iter().map(|section| section.body.as_str()).collect();
-            let base_format = cite::Formatter::new(&base_bodies, &index, &style, &manuscript.language);
+            let base_format = formatted(&base)?;
             let base_cites = Cites { format: &base_format, index: &index, zotero: false, endnote: None };
             let options = docx::Options { track: true, author: author.to_string(), date: word_date(&now_iso()), ..Default::default() };
             if let Some(source) = &source && let Some(bytes) = &source_bytes {
                 let before = wanted(&base, Some(source), &[], Some(&base_cites), &|_| None);
                 let after = wanted(manuscript, Some(source), comments, Some(&cites), &pictures);
-                return Ok((docx::Rewritten { left_out, ..docx::revised(bytes, &before, &after, &docx::Options { own: own_keys, ..options })? }, true));
+                let options = docx::Options { own: own_keys, ..options };
+                let bytes = match &others {
+                    Some(others) => others.revised(bytes, &base_cites, &cites, &options)?,
+                    None => bytes.clone(),
+                };
+                return Ok((docx::Rewritten { left_out, left, ..docx::revised(&bytes, &before, &after, &options)? }, true));
             }
             // Made here: the baseline as a document of its own, then the text written over it as revisions.
             for section in &mut base.sections { section.body = base_format.apply(&section.body, &index) }
@@ -2397,7 +2645,11 @@ impl Store {
         if let Some(source) = &source && let Some(bytes) = &source_bytes {
             let options = docx::Options { track, author: author.to_string(), date: word_date(&now_iso()), property, own: own_keys };
             let wanted = wanted(manuscript, Some(source), comments, Some(&cites), &pictures);
-            return Ok((docx::Rewritten { left_out, fields: fielded(&wanted), ..docx::rewrite(bytes, &wanted, &options)? }, true));
+            let (bytes, beside) = match (&others, &file) {
+                (Some(others), Some(file)) => others.written(bytes, (file, &gone), &cites, &options)?,
+                _ => (bytes.clone(), 0),
+            };
+            return Ok((docx::Rewritten { left_out, left, fields: fielded(&wanted) + beside, ..docx::rewrite(&bytes, &wanted, &options)? }, true));
         }
         // The document made here says what `wanted` says, the list included: what is written into it is the fields and the looks.
         let mut said = manuscript.clone();
@@ -4457,7 +4709,7 @@ mod tests {
         assert_eq!((papers.len(), soil.authors.as_str(), soil.journal.as_str(), soil.source.as_str()), (2, "Li, Qiang; Wang, Fang", "Plant Cell", "导入 · roots.docx"));
         assert_eq!(store.cite_keys().unwrap().get("Zhang2024"), Some(&held.id));
         let source = store.manuscript_source(&made.id).unwrap().unwrap();
-        assert_eq!(source.cited, Cited { manager: "EndNote".into(), fields: vec![0, 2, 3], bare: false, left: 1 });
+        assert_eq!(source.cited, Cited { manager: "EndNote".into(), fields: vec![0, 2, 3], bare: false, left: 1, others: Some(vec![CitedOther { field: 1, aside: false, keys: vec!["Zhang2024".into()] }]) });
         // What EndNote knows each by is kept with the paper: its library, its number there, its record as the field had it.
         let known = store.endnote_known(&[&held.id, &soil.id]).unwrap();
         assert_eq!((known[&held.id].library.as_str(), known[&held.id].number, known[&soil.id].number), (LIBRARY, 3, 4));
@@ -4502,6 +4754,148 @@ mod tests {
         let (again, _) = store.manuscript_word_for_endnote(&now, &[], "Xu", cite::Style::AuthorYear).unwrap();
         assert_eq!(restyle::inspect(&again.bytes, &[], &[], None).unwrap().entries.iter().map(|entry| entry.endnote.clone().map(|(library, number, _)| (library, number))).collect::<Vec<_>>(), back.entries.iter().map(|entry| entry.endnote.clone().map(|(library, number, _)| (library, number))).collect::<Vec<_>>());
         let _ = new;
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A field of EndNote's as a file another program wrote has it: its one work under no library and the number 0,
+    /// its XML in the data of the mark with a NUL after it. `doi` says the work; `more` stands in its `<Cite>`.
+    fn nameless_field(doi: &str, more: &str, shown: &str) -> String {
+        let xml = format!("<EndNote><Cite><Author>{0}</Author><Year>2020</Year><RecNum>0</RecNum>{more}<DisplayText>{shown}</DisplayText><record><ref-type name=\"Electronic Article\">43</ref-type><contributors><authors><author>{0}, Y</author><author>{0}, Y</author></authors></contributors><titles><title>On {doi}</title><secondary-title>Plant Cell</secondary-title></titles><dates><year>2020</year></dates><electronic-resource-num>10.1234/{doi}</electronic-resource-num></record></Cite></EndNote>\0", doi.to_uppercase());
+        let data = crate::ai::base64(xml.as_bytes());
+        let mark = format!("<w:r><w:fldChar w:fldCharType=\"begin\"><w:fldData xml:space=\"preserve\">{data}</w:fldData></w:fldChar></w:r>");
+        format!("{mark}<w:r><w:instrText xml:space=\"preserve\"> ADDIN EN.CITE </w:instrText></w:r>{mark}<w:r><w:instrText xml:space=\"preserve\"> ADDIN EN.CITE.DATA </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>{shown}</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>")
+    }
+
+    /// Citations in the text, in a table and in a footnote, two of them with a prefix: `a`, (see) `b`, then the table's
+    /// `a`, `c` and (see) `d`, then `e` with a note that cites `f`.
+    fn nameless_file() -> Vec<u8> {
+        let run = |text: &str| format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>");
+        let body = format!(
+            "<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr>{}</w:p><w:p>{}{}{}</w:p><w:p>{}{}{}</w:p><w:tbl><w:tr><w:tc><w:p>{}{}{}{}</w:p></w:tc><w:tc><w:p>{}</w:p></w:tc></w:tr></w:tbl><w:p>{}{}{}<w:r><w:footnoteReference w:id=\"2\"/></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr>{}</w:p><w:p>{}</w:p>",
+            run("Introduction"),
+            run("Roots grow down "), nameless_field("a", "", "[1]"), run("."),
+            run("They branch when dry "), nameless_field("b", "<Prefix>see </Prefix>", "[see 2]"), run("."),
+            run("Maize "), nameless_field("a", "", "[1]"), run(" and rice "), nameless_field("c", "", "[3]"),
+            nameless_field("d", "<Prefix>see </Prefix>", "[see 4]"),
+            run("Water moves upward "), nameless_field("e", "", "[5]"), run(" in stems."),
+            run("References"),
+            run("1. A, Y. On a. Plant Cell. 2020."),
+        );
+        docx::tests::with_notes(&docx::tests::file(&body, ""), &format!("<w:footnote w:id=\"2\"><w:p>{}{}</w:p></w:footnote>", run("As said "), nameless_field("f", "", "[6]")), "")
+    }
+
+    /// What a file cites, citation by citation in the order of the document: the last part of each work's DOI.
+    fn cited_by_place(bytes: &[u8]) -> Vec<String> {
+        let read = restyle::inspect(bytes, &[], &[], None).unwrap();
+        read.citations.iter().map(|found| found.cites.iter().map(|cite| read.entries.iter().find(|entry| entry.id == cite.id).unwrap().record.as_ref().unwrap()["DOI"].as_str().unwrap().trim_start_matches("10.1234/")).collect::<Vec<_>>().join("+")).collect()
+    }
+
+    #[test]
+    fn a_work_is_one_record_to_endnote_wherever_the_file_cites_it() {
+        let dir = std::env::temp_dir().join(new_id("wisp-nameless"));
+        let mut store = Store::in_memory(&dir).unwrap();
+        let bytes = nameless_file();
+        let places = ["a", "b", "a", "c", "d", "e", "f"];
+        assert_eq!(cited_by_place(&bytes), places);
+        let draft = from_word_file(&bytes, &docx::read(&bytes).unwrap(), "stems.docx", None);
+        let cites = draft.cites.as_ref().unwrap();
+        // Two of the text's own; three beside it that follow; the two with a prefix stay as they are. Nothing is broken.
+        assert_eq!((cites.cites.len(), cites.others.iter().filter(|other| other.follows()).count(), cites.left, cites.broken, cites.works.len(), cites.numeric), (2, 3, 2, 0, 6, true));
+        let made = store.import_manuscript(&draft, "docx", "stems.docx", Some(&bytes)).unwrap();
+        assert_eq!(store.papers_with_inbox().unwrap().len(), 6);
+        assert!(store.papers_with_inbox().unwrap().iter().all(|paper| paper.authors.split("; ").count() == 2));
+
+        // The citations of a file, the works' names in it, and what is wrong with it if anything is.
+        let checked = |store: &Store, made: &Manuscript, places: &[&str]| -> Vec<u8> {
+            let (out, _) = store.manuscript_word_for_endnote(made, &[], "Xu", cite::Style::Numeric).unwrap();
+            assert_eq!(cited_by_place(&out.bytes), places);
+            let read = restyle::inspect(&out.bytes, &[], &[], None).unwrap();
+            let names: std::collections::BTreeSet<(String, i64)> = read.entries.iter().map(|entry| { let (library, number, _) = entry.endnote.clone().unwrap(); (library, number.parse().unwrap()) }).collect();
+            let records = store.manuscript_endnote_records(made, cite::Style::Numeric).unwrap();
+            // Every work once: in the fields, in the list, and in the library beside the file, under one number.
+            assert_eq!((read.entries.len(), names.len(), read.list.clone().unwrap().len(), records.len()), (6, 6, 6, 6));
+            assert!(names.iter().all(|(library, number)| library.len() == 36 && *number > 0 && records.iter().any(|(known, _)| known == number)));
+            // The fields name the works themselves, not only what reads them by their DOI.
+            let zip = docx::Zip::read(&out.bytes).unwrap();
+            let (xml, notes) = (zip.text("word/document.xml").unwrap(), zip.text("word/footnotes.xml").unwrap());
+            assert!(!format!("{xml}{notes}").contains("&lt;RecNum&gt;0&lt;"));
+            let count = |text: &str, what: &str| text.matches(what).count();
+            assert_eq!((count(&xml, "ADDIN EN.CITE "), count(&notes, "ADDIN EN.CITE "), out.fields, out.left), (places.len() - 1, 1, places.len() - 2, 2), "{xml}");
+            for part in [&xml, &notes] { assert_eq!((count(part, "\"begin\""), count(part, "\"separate\"")), (count(part, "\"end\""), count(part, "\"end\"")), "{part}") }
+            // The record is the one that came: its kind, and both of two authors of one name.
+            assert_eq!(count(&xml, "name=\"Electronic Article\""), places.len() - 1);
+            out.bytes
+        };
+        let shown = |bytes: &[u8]| restyle::inspect(bytes, &[], &[], None).unwrap().citations.iter().map(|found| found.text.clone()).collect::<Vec<_>>();
+        let out = checked(&store, &made, &places);
+        assert_eq!(shown(&out), ["[1]", "[see 2]", "[1]", "[3]", "[see 4]", "[5]", "[6]"]);
+        // Taken in again elsewhere and handed back, every citation still names its work, by the same record.
+        let mut other = Store::in_memory(&dir.join("other")).unwrap();
+        let again = other.import_manuscript(&from_word_file(&out, &docx::read(&out).unwrap(), "stems.docx", None), "docx", "stems.docx", Some(&out)).unwrap();
+        let twice = checked(&other, &again, &places);
+        let names = |bytes: &[u8]| restyle::inspect(bytes, &[], &[], None).unwrap().entries.into_iter().map(|entry| entry.endnote.map(|(library, number, _)| (library, number))).collect::<Vec<_>>();
+        assert_eq!(names(&twice), names(&out));
+
+        // Cited earlier in the text, a work of the note moves before the table's, and the table's numbers with it.
+        let key = |doi: &str| { let papers = store.papers_with_inbox().unwrap(); let kept = store.cite_keys().unwrap(); cite::Index::new(&papers, [], &kept).key(&papers.iter().find(|paper| paper.doi.ends_with(doi)).unwrap().id).unwrap().to_string() };
+        let body = made.sections[0].body.clone();
+        store.save_section_body(&made.sections[0].id, &body.replacen("They branch", &format!("Stems too [@{}]. They branch", key("/f")), 1)).unwrap();
+        let now = store.manuscript(&made.id).unwrap().unwrap();
+        let moved = checked(&store, &now, &["a", "f", "b", "a", "c", "d", "e", "f"]);
+        assert_eq!(shown(&moved), ["[1]", "[2]", "[see 2]", "[1]", "[4]", "[see 4]", "[6]", "[2]"]);
+
+        // For a reader the numbers agree too, in words; with revisions, only the ones that changed are changes.
+        let (plain, _) = store.manuscript_word(&now, &[], false, "Xu", cite::Style::Numeric).unwrap();
+        let xml = docx::Zip::read(&plain.bytes).unwrap().text("word/document.xml").unwrap();
+        assert!(xml.contains("rice </w:t></w:r><w:r><w:t xml:space=\"preserve\">[4]</w:t>") && plain.left == 2, "{xml}");
+        assert_eq!(docx::read(&plain.bytes).unwrap().paragraphs.iter().skip_while(|para| para.text != "References").count(), 7);
+        let (tracked, _) = store.manuscript_word(&now, &[], true, "Xu", cite::Style::Numeric).unwrap();
+        let xml = docx::Zip::read(&tracked.bytes).unwrap().text("word/document.xml").unwrap();
+        let table = &xml[xml.find("<w:tbl>").unwrap()..xml.find("</w:tbl>").unwrap()];
+        assert_eq!((table.matches("<w:del ").count(), table.matches("<w:ins ").count(), table.contains("<w:delText xml:space=\"preserve\">[3]</w:delText>")), (1, 1, true), "{table}");
+
+        // A paragraph taken out takes its citation that stayed words and its note's with it: neither work is listed.
+        let without = Manuscript { sections: vec![Section { body: body.lines().filter(|line| !line.contains("branch when dry") && !line.contains("upward")).collect::<Vec<_>>().join("\n"), ..made.sections[0].clone() }], ..made.clone() };
+        assert_eq!(store.manuscript_endnote_records(&without, cite::Style::Numeric).unwrap().len(), 3);
+        let (gone, _) = store.manuscript_word_for_endnote(&without, &[], "Xu", cite::Style::Numeric).unwrap();
+        assert_eq!(restyle::inspect(&gone.bytes, &[], &[], None).unwrap().citations.iter().filter(|found| found.place.is_empty() || found.place == "table").map(|found| found.text.clone()).collect::<Vec<_>>(), ["[1]", "[1]", "[2]", "[see 4]"]);
+
+        // 修订模式 begun before the change: the baseline's numbers stand, the new ones are the revision.
+        store.start_tracking_from(&made.id, &[(made.sections[0].id.clone(), body)]).unwrap();
+        let (revised, _) = store.manuscript_word(&store.manuscript(&made.id).unwrap().unwrap(), &[], true, "Xu", cite::Style::Numeric).unwrap();
+        let xml = docx::Zip::read(&revised.bytes).unwrap().text("word/document.xml").unwrap();
+        let table = &xml[xml.find("<w:tbl>").unwrap()..xml.find("</w:tbl>").unwrap()];
+        assert_eq!((table.matches("<w:del ").count(), table.matches("<w:ins ").count(), xml.contains("WISP ")), (1, 1, false), "{table}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_manuscript_of_an_earlier_build_is_handed_to_endnote_with_its_tables_too() {
+        let dir = std::env::temp_dir().join(new_id("wisp-earlier"));
+        let mut store = Store::in_memory(&dir).unwrap();
+        let bytes = nameless_file();
+        let draft = from_word_file(&bytes, &docx::read(&bytes).unwrap(), "stems.docx", None);
+        let made = store.import_manuscript(&draft, "docx", "stems.docx", Some(&bytes)).unwrap();
+        // As such a build left it: the last citation of the text, its records taken for cut, typed words; nothing known
+        // of the table's, one work of which the library does not hold.
+        let source = store.manuscript_source(&made.id).unwrap().unwrap();
+        let kept = Cited { fields: source.cited.fields.iter().copied().take(1).collect(), others: None, ..source.cited.clone() };
+        store.db.execute("UPDATE manuscript_sources SET cited = ?2 WHERE manuscript_id = ?1", params![made.id, serde_json::to_string(&kept).unwrap()]).unwrap();
+        let body = &made.sections[0].body;
+        let last = body.rfind("[@").unwrap();
+        store.save_section_body(&made.sections[0].id, &format!("{}[5]{}", &body[..last], &body[last + body[last..].find(']').unwrap() + 1..])).unwrap();
+        let held = store.papers_with_inbox().unwrap().into_iter().find(|paper| paper.doi.ends_with("/c")).unwrap();
+        store.trash_paper(&held.id).unwrap();
+        store.purge_trashed(&held.id).unwrap();
+        let now = store.manuscript(&made.id).unwrap().unwrap();
+        let export = || (store.manuscript_word_for_endnote(&now, &[], "Xu", cite::Style::Numeric).unwrap().0.bytes, store.manuscript_endnote_records(&now, cite::Style::Numeric).unwrap());
+        let (out, records) = export();
+        // The typed words are words, no field half theirs; the table and the note are cited by the records of the library beside.
+        assert_eq!(cited_by_place(&out), ["a", "b", "a", "c", "d", "f"]);
+        assert_eq!((records.len(), restyle::inspect(&out, &[], &[], None).unwrap().entries.len()), (5, 5));
+        assert!(docx::read(&out).unwrap().paragraphs.iter().any(|para| para.text == "Water moves upward [5] in stems."));
+        // Nothing came into the library for it, and a second export names the works as the first did.
+        assert_eq!((store.papers_with_inbox().unwrap().len(), export().1.iter().map(|(number, _)| *number).collect::<Vec<_>>()), (5, records.iter().map(|(number, _)| *number).collect()));
         std::fs::remove_dir_all(dir).ok();
     }
 
