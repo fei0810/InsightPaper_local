@@ -164,11 +164,12 @@ pub enum Cmd {
     Habit(crate::habit::Do),
     /// The line that offers a contact email where a search starts (`Workspace::contact_hint`), closed for good.
     DismissContactHint,
-    NoteOpen(Option<Talk>, bool),
+    NoteOpen(Option<Talk>),
+    Vault(crate::notes::Action),
     NotePick(usize),
-    NoteDestination(bool),
+    NoteDestination(crate::notes::Destination),
     NotePreview,
-    NoteSave(bool),
+    NoteSave,
     NoteResolve(bool),
     // Settings
     OpenSettings(SettingsPage),
@@ -1135,11 +1136,12 @@ impl Workspace {
                 self.settings.contact_hint_dismissed = true;
                 self.save_settings(cx);
             }
-            Cmd::NoteOpen(talk, notion) => self.open_note(talk, notion, window, cx),
+            Cmd::NoteOpen(talk) => self.open_note(talk, false, window, cx),
+            Cmd::Vault(action) => self.vault_action(action, window, cx),
             Cmd::NotePick(at) => self.pick_note(at, cx),
-            Cmd::NoteDestination(notion) => self.note_destination(notion, cx),
+            Cmd::NoteDestination(dest) => self.note_destination(dest, cx),
             Cmd::NotePreview => self.preview_note(cx),
-            Cmd::NoteSave(notion) => self.save_note(notion, cx),
+            Cmd::NoteSave => self.save_note(cx),
             Cmd::NoteResolve(saved) => self.resolve_note(saved, cx),
 
             Cmd::OpenSettings(page) => self.open_settings(page, window, cx),

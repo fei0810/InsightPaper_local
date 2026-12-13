@@ -148,6 +148,7 @@ pub mod offer;
 pub mod model;
 pub mod notebook;
 pub mod notes;
+pub mod obsidian;
 pub mod ocr;
 pub mod oauth;
 pub mod openaccess;

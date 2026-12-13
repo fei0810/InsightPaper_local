@@ -114,6 +114,21 @@ pub fn prepare(store: &Store, info: &LibraryInfo, selection: &Selection) -> Resu
         body.push_str(&format!("## 我的笔记\n\n{}\n\n", paper.notes.trim()));
         content = true;
     }
+    let mut last = String::new();
+    questions(store, selection, &mut attachments, |conversation, _, heading, question| {
+        if last != conversation.id {
+            body.push_str(&format!("{heading}\n\n"));
+            last.clone_from(&conversation.id);
+        }
+        content = true;
+        body.push_str(question);
+    })?;
+    if !content { bail!("没有要保存的笔记或问答，请先填写笔记或选择对话。") }
+    Ok(Document { subject: selection.paper_id.clone(), title: title.chars().take(180).collect(), markdown: body.trim().to_string(), attachments })
+}
+
+/// One shared reader for previews, Notion, local files and per-question vault saves.
+pub(crate) fn questions(store: &Store, selection: &Selection, attachments: &mut Vec<Attachment>, mut emit: impl FnMut(&crate::store::Conversation, usize, &str, &str)) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
     for chosen in &selection.conversations {
         if !seen.insert(&chosen.id) { bail!("同一对话只能选择一次。") }
@@ -121,16 +136,18 @@ pub fn prepare(store: &Store, info: &LibraryInfo, selection: &Selection) -> Resu
         if conversation.paper_id != selection.paper_id { bail!("所选对话不属于这篇文献或文献库。") }
         let count = conversation.transcript.questions();
         if chosen.questions.iter().any(|&n| n == 0 || n > count) { bail!("问题序号超出了对话范围。") }
-        body.push_str(&format!("## 对话：{} · {}\n\n", line(&conversation.transcript.title()), conversation.created_at));
+        let title = format!("## 对话：{} · {}", line(&conversation.transcript.title()), conversation.created_at);
+        let mut body = String::new();
         let mut question = 0;
         let mut include = false;
         for item in &conversation.transcript.items {
             match item {
                 Said::User { text, images, .. } => {
+                    if include { emit(&conversation, question, &title, &body) }
+                    body.clear();
                     question += 1;
                     include = chosen.questions.is_empty() || chosen.questions.contains(&question);
                     if !include { continue }
-                    content = true;
                     let heading = line(text).chars().take(100).collect::<String>();
                     body.push_str(&format!("### Q：{}\n\n", if heading.is_empty() { "图片提问" } else { &heading }));
                     if text.trim() != heading { body.push_str(&format!("{}\n\n", nested_headings(text))) }
@@ -150,9 +167,9 @@ pub fn prepare(store: &Store, info: &LibraryInfo, selection: &Selection) -> Resu
                 _ => {}
             }
         }
+        if include { emit(&conversation, question, &title, &body) }
     }
-    if !content { bail!("没有要保存的笔记或问答，请先填写笔记或选择对话。") }
-    Ok(Document { subject: selection.paper_id.clone(), title: title.chars().take(180).collect(), markdown: body.trim().to_string(), attachments })
+    Ok(())
 }
 
 /// Answers cannot break out of their question's heading hierarchy.

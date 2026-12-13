@@ -1564,9 +1564,14 @@ impl Workspace {
                     let Some(answer) = self.lib.as_ref().and_then(|lib| lib.paper_chat.messages.iter().rev().find_map(|item| if let ChatItem::Answer(text) = item { Some(text.clone()) } else { None })) else { return };
                     Some(Cmd::AnswerToNote("（脚本）".into(), answer))
                 }
-                "exportnote" => Some(Cmd::NoteOpen(match arg { "paper" => Some(Talk::Paper), "library" => Some(Talk::Library), _ => None }, true)),
+                "exportnote" => Some(Cmd::NoteOpen(match arg { "paper" => Some(Talk::Paper), "library" => Some(Talk::Library), _ => None })),
                 "notepreview" => Some(Cmd::NotePreview),
-                "notedestination" => Some(Cmd::NoteDestination(arg != "local")),
+                "notedestination" => Some(Cmd::NoteDestination(match arg { "local" => crate::notes::Destination::Local, "obsidian" => crate::notes::Destination::Obsidian, _ => crate::notes::Destination::Notion })),
+                "vault" => Some(Cmd::Vault(match arg {
+                    "advanced" => crate::notes::Action::Advanced,
+                    "preview" => crate::notes::Action::Preview,
+                    _ => crate::notes::Action::Manage,
+                })),
                 "notepick" => arg.parse().ok().map(Cmd::NotePick),
                 "submit" => Some(Cmd::SubmitModal),
                 "reread" | "byeye" | "compress" => {

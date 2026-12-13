@@ -18,6 +18,9 @@ pub struct Target {
     pub paper: String,
     pub page: usize,
     pub figure: String,
+    pub file: String,
+    pub quote: String,
+    pub obsidian: bool,
 }
 
 /// A paper of a library, at a page if one is given.
@@ -52,6 +55,9 @@ pub fn parse(address: &str) -> Option<Target> {
             "paper" => target.paper = value,
             "page" => target.page = value.trim().parse().unwrap_or(0),
             "figure" => target.figure = value,
+            "file" => target.file = value,
+            "quote" => target.quote = value,
+            "obsidian" => target.obsidian = value == "1",
             _ => {}
         }
     }
@@ -88,15 +94,17 @@ mod tests {
     fn a_link_names_a_page_or_a_figure_and_reads_back() {
         let link = paper("L-1a2b", "P-3c4d", Some(5));
         assert_eq!(link, "wisp-study://open?library=L-1a2b&paper=P-3c4d&page=5");
-        assert_eq!(parse(&link), Some(Target { library: "L-1a2b".into(), paper: "P-3c4d".into(), page: 5, figure: String::new() }));
+        assert_eq!(parse(&link), Some(Target { library: "L-1a2b".into(), paper: "P-3c4d".into(), page: 5, ..Default::default() }));
         assert_eq!(paper("L-1", "P-2", Some(0)), "wisp-study://open?library=L-1&paper=P-2");
+        let supplemental = parse(&format!("{link}&file=R-2&quote=leaf%20growth&obsidian=1")).unwrap();
+        assert_eq!((supplemental.file.as_str(), supplemental.quote.as_str(), supplemental.obsidian), ("R-2", "leaf growth", true));
         assert_eq!(parse(&figure("L-1", "F-9")).unwrap().figure, "F-9");
         // A library named rather than given by id, as a model may write it, and in Chinese.
         let named = paper("拟南芥 根", "P-2", None);
         assert_eq!(parse(&named).unwrap().library, "拟南芥 根");
         assert_eq!(parse("wisp-study://open?library=%E6%A0%B9+%E5%B0%96&paper=P-2").unwrap().library, "根 尖");
         // The scheme is case-blind, `//` and a host may be left out, a fragment is no part of the query.
-        assert_eq!(parse("WISP-STUDY:open?library=L&paper=P&page=x#top").unwrap(), Target { library: "L".into(), paper: "P".into(), page: 0, figure: String::new() });
+        assert_eq!(parse("WISP-STUDY:open?library=L&paper=P&page=x#top").unwrap(), Target { library: "L".into(), paper: "P".into(), page: 0, ..Default::default() });
         assert_eq!(parse("wisp-study:?library=L&paper=P").unwrap().paper, "P");
     }
 

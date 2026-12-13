@@ -1,0 +1,9 @@
+{
+  "id": "wisp-study",
+  "name": "Wisp Study",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "Return to a paper or annotated PDF page, copy a block embed, and review sync in Wisp Study.",
+  "author": "Wisp Study",
+  "isDesktopOnly": true
+}

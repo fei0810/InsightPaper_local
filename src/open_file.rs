@@ -16,6 +16,7 @@
 
 use crate::app::{Cmd, Library, Tab, Talk, Workspace};
 use gpui::*;
+use crate::i18n::t;
 use std::path::{Path, PathBuf};
 use wisp_core::glance;
 use wisp_core::libraries;
@@ -190,7 +191,15 @@ impl Workspace {
             return self.run(Cmd::OpenFigure(target.figure), window, cx);
         }
         if lib.paper(&target.paper).is_none() { return self.fail(tf!("这篇文献已不在「{}」里。", "This paper is no longer in “{}”.", info.name), cx) }
-        self.run(Cmd::GotoSource(target.paper, (target.page > 0).then_some(target.page), String::new()), window, cx);
+        let file = (!target.file.is_empty()).then_some(target.file);
+        if let Some(id) = &file && !lib.paper_files(&target.paper).iter().any(|f| &f.id == id && f.format == "pdf") {
+            return self.fail(t("这份 PDF 已不在这篇文献中。"), cx)
+        }
+        self.run(Cmd::GotoFile(target.paper, file, (target.page > 0).then_some(target.page), target.quote), window, cx);
+        if target.obsidian {
+            self.open_note(None, false, window, cx);
+            self.note_destination(crate::notes::Destination::Obsidian, cx);
+        }
         window.focus(&self.focus);
         cx.notify();
     }

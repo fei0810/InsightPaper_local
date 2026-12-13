@@ -23,6 +23,10 @@ pub const SCHEMA_VERSION: i32 = 1;
 const UNRELEASED_VERSION: i32 = 2;
 
 const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS obsidian_notes (
+    scope TEXT NOT NULL, subject TEXT NOT NULL, stem TEXT NOT NULL, record TEXT NOT NULL,
+    PRIMARY KEY(scope, subject), UNIQUE(scope, stem COLLATE NOCASE)
+);
 CREATE TABLE IF NOT EXISTS note_saves (
     id TEXT PRIMARY KEY NOT NULL,
     subject TEXT NOT NULL,

@@ -29,7 +29,7 @@ CI = {
     "desktop": [
         "crates/*", "src/*", "vendor/*", "assets/*", "locales/*",
         "Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", ".cargo/*",
-        "scripts/linux-build-deps.sh",
+        "scripts/linux-build-deps.sh", "plugins/obsidian/*",
     ],
     # The tutorials: compiled into the app as text (include_str! in
     # wisp_core::tutorial) and read there at run time, so what can break is

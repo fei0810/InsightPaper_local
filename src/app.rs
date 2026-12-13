@@ -454,6 +454,8 @@ pub struct Library {
     /// How many letters were typed into a paper's notes: the library is read again once no more came for a moment (`notes_typed`).
     pub notes_typed: u64,
     pub note_links: BTreeMap<String, String>,
+    pub obsidian_links: BTreeMap<(String, String), String>,
+    pub vault_watch: Option<Task<()>>,
     /// What was published about its papers after them: retractions, concerns, corrections (`retractions.rs`).
     pub retractions: crate::retractions::Known,
     /// The viewer of the file worked in: the toolbar, the keys and a citation followed speak of it.
@@ -1015,6 +1017,7 @@ impl Library {
         self.references.stale = true;
         self.cite_checks.stale = true;
         self.note_links = self.store.note_links()?;
+        self.obsidian_links = self.store.obsidian_links()?;
         self.papers = self.store.list_papers()?;
         self.inbox = self.store.inbox()?;
         self.retractions = crate::retractions::Known::of(self.store.all_notices()?, self.papers.iter().chain(&self.inbox));
@@ -1399,6 +1402,7 @@ impl Workspace {
             if let Err(err) = lib.reload() { self.fail(format!("{err:#}"), cx) }
             self.close_library(cx);
             self.lib = Some(lib);
+            self.watch_vault(cx);
             self.share_watch(cx);
             window.focus(&self.focus);
             self.extract_missing(cx);
@@ -1421,6 +1425,7 @@ impl Workspace {
         if let Some(open) = self.lib.as_mut().filter(|open| open.info.id == lib.info.id) { open.info.glance = None }
         self.close_library(cx);
         self.lib = Some(lib);
+        self.watch_vault(cx);
         self.share_watch(cx);
         window.focus(&self.focus);
         if let Some(last) = last { self.open_chat(Talk::Library, &last.id, cx) }
@@ -1690,6 +1695,8 @@ impl Workspace {
             audit_desk: Default::default(),
             origins: BTreeMap::new(),
             note_links: BTreeMap::new(),
+            obsidian_links: BTreeMap::new(),
+            vault_watch: None,
             retractions: Default::default(),
             writing,
             citing,

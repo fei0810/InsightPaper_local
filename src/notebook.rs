@@ -970,6 +970,9 @@ impl Workspace {
             .flex_col()
             .size_full()
             .child(self.notebook_head(book.kind, book.tally, width, &book.search, window, cx))
+            .child(div().flex().flex_none().justify_end().px(px(12.)).py(px(4.)).child(
+                ui::ghost_button("notebook-vault", Some("notebook-text"), Some(t("Obsidian 导出与同步").into()))
+                    .h(text_px(26.)).on_click(self.on(Cmd::Vault(crate::notes::Action::Manage), cx))))
             .children(chip)
             .child(div().flex().flex_col().flex_1().min_h_0().child(body))
             .child(if ticked > 0 { self.notebook_ticked_foot(ticked, ticked == count, cx) } else { Self::notebook_foot(status(count, total, papers, None), None, t("点一条到它所在的文献和页面，在那里修改；勾选行首的方框可以批量删除")) })
