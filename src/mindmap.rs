@@ -155,12 +155,25 @@ impl MindMapView {
         cx.notify();
     }
 
-    /// A passage of the paper becomes a node under the one chosen (the root without one), pointing back at it.
-    pub fn add_passage(&mut self, text: &str, anchor: Anchor, cx: &mut Context<Self>) {
-        let words: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if words.is_empty() { return }
-        let under = self.chosen.filter(|id| self.map.node(*id).is_some()).unwrap_or(self.map.root.id);
-        self.change(cx, |this| this.map.add_child(under, &words, Some(anchor)));
+    /// Remember the parent at the time of the selection, even if the reader chooses another node later.
+    pub fn passage_parent(&self) -> u64 {
+        self.chosen.filter(|id| self.map.node(*id).is_some()).unwrap_or(self.map.root.id)
+    }
+
+    /// A node is a few words; the passage it points at stays whole.
+    pub fn add_passage(&mut self, under: u64, anchor: Anchor, cx: &mut Context<Self>) -> bool {
+        let mut words: String = anchor.quote.chars().take(60).collect();
+        if words.is_empty() { return false }
+        if words.len() < anchor.quote.len() { words.push('…') }
+        self.change(cx, |this| {
+            let id = this.map.add_child(under, &words, Some(anchor))?;
+            this.map.unfold_to(under);
+            Some(id)
+        })
+    }
+
+    pub fn reveal_passage(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.change(cx, |this| this.map.unfold_to(id).then_some(id));
     }
 
     /// A step of the keyboard without the keyboard, for a scripted window (`pdfmap:` of `WISP_STUDY_DEV`):

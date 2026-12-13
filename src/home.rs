@@ -296,7 +296,11 @@ impl Workspace {
 
     fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toast = self.toast.as_ref()?;
-        let (mark, color) = if toast.error { ("x", Theme::danger()) } else if toast.asks { ("library", Theme::accent()) } else { ("check", Theme::success()) };
+        if let crate::app::ToastKind::Passage(view) = toast.kind {
+            if self.modal.is_some() || self.settings_view.is_some() { return None }
+            self.lib.as_ref()?.passage_view(view)?;
+        }
+        let (mark, color) = toast.mark();
         Some(
             div()
                 .absolute()

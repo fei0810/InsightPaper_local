@@ -169,7 +169,7 @@ impl Reader {
     /// Said here instead of in the library's window, and as long.
     pub(crate) fn say(&mut self, toast: Toast, cx: &mut Context<Self>) {
         let at = toast.at;
-        let seconds = if toast.action.is_some() { 10 } else if toast.error { 7 } else { 3 };
+        let seconds = toast.seconds();
         self.toast = Some(toast);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -350,7 +350,8 @@ impl Reader {
     /// As the library's window says it (`render_toast`); its buttons are done there.
     fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toast = self.toast.as_ref()?;
-        let (mark, color) = if toast.error { ("x", Theme::danger()) } else if toast.asks { ("library", Theme::accent()) } else { ("check", Theme::success()) };
+        if let crate::app::ToastKind::Passage(view) = toast.kind && self.leaves.get(self.on)?.view.entity_id() != view { return None }
+        let (mark, color) = toast.mark();
         let button = |id: &'static str, (label, cmd): (SharedString, Cmd), cx: &mut Context<Self>| {
             div().id(id).flex_none().px(px(8.)).py(px(2.)).rounded(px(6.)).cursor_pointer().text_color(Theme::accent()).font_weight(FontWeight::MEDIUM).hover(|s| s.bg(Theme::hover())).child(label).on_click(cx.listener(move |this, _, window, cx| {
                 this.toast = None;

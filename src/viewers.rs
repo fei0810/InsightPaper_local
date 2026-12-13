@@ -10,8 +10,16 @@ use crate::i18n::t;
 use crate::mindmap::{MapEvent, MindMapView};
 use crate::pdf::{PdfEvent, PdfView, Shows, Split, Zoom};
 use gpui::*;
+use wisp_core::excerpt::PassageMatch;
+use wisp_core::mindmap::Anchor;
 use wisp_core::model::*;
 use wisp_core::store::Store;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MapChoice {
+    Locate,
+    AddUnder(u64),
+}
 
 /// A paper kept in a pane of its own beside the paper on show (#194): choosing another paper leaves it
 /// where it is, for reading two side by side. Laid out with the paper on show by `wisp_core::panes`.
@@ -118,6 +126,11 @@ impl Library {
     /// The paper of a viewer that is not the panel's: one kept beside, or read in a window of its own.
     pub fn apart(&self, view: &Entity<PdfView>) -> Option<String> {
         self.pins.iter().find(|pin| &pin.view == view).map(|pin| pin.paper.clone()).or_else(|| self.windows.iter().find(|w| &w.view == view).map(|w| w.paper.clone()))
+    }
+
+    /// A selection's own viewer, while it is still in the library window.
+    pub(crate) fn passage_view(&self, viewer: EntityId) -> Option<&Entity<PdfView>> {
+        self.pdf.iter().chain(self.beside.iter().map(|b| &b.view)).chain(self.pins.iter().map(|p| &p.view)).find(|v| v.entity_id() == viewer)
     }
 
     /// Note where the files on show are read at, here and in the library's database, before they are put
@@ -701,6 +714,29 @@ impl Workspace {
         }).detach();
     }
 
+    /// A notice holds the original selection. If its viewer was closed it cannot act on another paper.
+    pub(crate) fn choose_map_passage(&mut self, viewer: EntityId, anchor: &Anchor, choice: MapChoice, cx: &mut Context<Self>) {
+        let Some(view) = self.lib.as_ref().and_then(|lib| lib.passage_view(viewer)).cloned() else { return };
+        let Some(map) = view.read(cx).map().cloned() else { return };
+        match choice {
+            MapChoice::Locate => {
+                let Some((id, _)) = map.read(cx).map().passage(anchor) else { return self.say(t("导图里已没有这段原文。"), cx) };
+                if view.read(cx).full() && !view.read(cx).map_shown() { return self.say(t("已经有三栏了：先关掉一栏，或在某一栏的标签里选「显示导图」。"), cx) }
+                map.update(cx, |map, cx| map.reveal_passage(id, cx));
+            }
+            MapChoice::AddUnder(parent) => {
+                if !map.update(cx, |map, cx| map.add_passage(parent, anchor.clone(), cx)) { return self.say(t("原来的节点已移除，请重新选择。"), cx) }
+            }
+        }
+        self.work_in(&view, cx);
+        self.show_passage_map(&view, cx);
+    }
+
+    fn show_passage_map(&mut self, view: &Entity<PdfView>, cx: &mut Context<Self>) {
+        self.join_for_map(view, cx);
+        if !view.update(cx, |pdf, cx| pdf.map_shown() || pdf.toggle_map(cx)) { self.say(t("已加到导图。现在有三栏，关掉一栏就能看到它。"), cx) }
+    }
+
     /// What a viewer says goes to its library: the one on show, or one kept off screen for a paper of the reading window
     /// (`reading.rs`), put in the open library's place meanwhile. A viewer whose library is neither any more says nothing.
     /// What comes of it is said in the window the viewer is read in.
@@ -751,12 +787,19 @@ impl Workspace {
             PdfEvent::MapPassage(page, text) => {
                 let Some(map) = self.ensure_map(&view, cx) else { return };
                 let file = view.read(cx).resource_id().to_string();
-                let quote = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                // A node is a few words: a long passage is cut for it, and kept whole as what it points at.
-                let words = if quote.chars().count() > 60 { quote.chars().take(60).collect::<String>() + "…" } else { quote.clone() };
-                map.update(cx, |map, cx| map.add_passage(&words, wisp_core::mindmap::Anchor { file, page: *page, quote }, cx));
-                self.join_for_map(&view, cx);
-                if !view.update(cx, |pdf, cx| pdf.map_shown() || pdf.toggle_map(cx)) { self.say(t("已加到导图。现在有三栏，关掉一栏就能看到它。"), cx) }
+                let anchor = Anchor { file, page: *page, quote: crate::ui::one_line(text) };
+                let parent = map.read(cx).passage_parent();
+                if let Some((_, how)) = map.read(cx).map().passage(&anchor) {
+                    let message = match how {
+                        PassageMatch::Exact => t("这段原文已在导图里。"),
+                        PassageMatch::Similar => t("导图里已有相似的原文。"),
+                    };
+                    let anchor = std::sync::Arc::new(anchor);
+                    let locate = Cmd::MapPassage(view.entity_id(), anchor.clone(), MapChoice::Locate);
+                    let again = Cmd::MapPassage(view.entity_id(), anchor, MapChoice::AddUnder(parent));
+                    return self.remind_passage(view.entity_id(), message, (t("定位节点").into(), locate), (t("再次添加").into(), again), cx);
+                }
+                if map.update(cx, |map, cx| map.add_passage(parent, anchor, cx)) { self.show_passage_map(&view, cx) }
             }
             PdfEvent::Pressed => {
                 if let Some(paper) = self.lib.as_ref().and_then(|lib| lib.pins.iter().find(|pin| pin.view == view).map(|pin| pin.paper.clone())) { self.work_in_pane(&paper, cx) }
@@ -768,11 +811,7 @@ impl Workspace {
             PdfEvent::ReadAloud(page, text) => self.read_aloud(Some((*page, text.clone())), cx),
             PdfEvent::Figure(piece) => self.collect_piece(piece, cx),
             // 收藏为方法 / 收藏为导言: the words are of the paper the view shows, kept beside or read in a window of its own as well.
-            PdfEvent::Excerpt(kind, page, text) => {
-                let Some(paper) = self.lib.as_ref().and_then(|lib| lib.apart(&view).or_else(|| lib.selected.clone())) else { return };
-                let file = view.read(cx).resource_id().to_string();
-                self.collect_excerpt(kind, paper, file, *page, text, cx);
-            }
+            PdfEvent::Excerpt(kind, page, text) => self.collect_excerpt(&view, kind, *page, text, cx),
             // A selection over a page break is a mark on each page, taken back with one undo.
             PdfEvent::Annotate { paper, resource, kind, parts } => self.change_pdf_annotation(resource, |store| parts.iter().try_for_each(|(page, quote, boxes)| store.add_pdf_annotation(paper, resource, *page, *kind, quote, boxes).map(|_| ())), cx),
             PdfEvent::AnnotationNote { resource, id, note } => self.change_pdf_annotation(resource, |store| store.update_pdf_annotation_note(resource, id, note), cx),
@@ -867,8 +906,10 @@ impl Workspace {
                 let quote = ChatQuote { paper_id, file_id, page: *page, last: *last, text: text.clone() };
                 let talk = if *to_library { Talk::Library } else { Talk::Paper };
                 let chat = lib.chat_mut(talk);
+                // Quoting the same selection twice in one question is a quiet no-op, even at the limit.
+                if chat.quotes.contains(&quote) { return }
                 if chat.quotes.len() >= MAX_QUOTES { return self.fail(tf!("一个问题最多带 {MAX_QUOTES} 段原文。先发出去，或者去掉一段。", "A question can include at most {MAX_QUOTES} passages. Send it first or remove one."), cx) }
-                if !chat.quotes.contains(&quote) { chat.quotes.push(quote) }
+                chat.quotes.push(quote);
                 chat.history = None;
                 // The question is written next: the caret goes to the box, after the draft already there.
                 lib.focus_box = Some(talk);

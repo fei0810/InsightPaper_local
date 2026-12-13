@@ -27,7 +27,7 @@ use gpui::{prelude::FluentBuilder, *};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use wisp_core::excerpt::{self, Excerpt, INTRO, METHOD};
+use wisp_core::excerpt::{self, Excerpt, INTRO, METHOD, PassageMatch};
 use wisp_core::figure::{self, Figure};
 use wisp_core::model::{Paper, split_list};
 
@@ -134,6 +134,8 @@ pub enum Do {
     Open(String),
     /// The dialog of a passage of a kind the person writes down, with no paper.
     New(String),
+    /// The reader chose to keep the new selection too, after seeing a match.
+    CollectAgain(String, std::sync::Arc<Excerpt>),
     /// Open the PDF a passage was selected in, at its page.
     Source(String),
     /// Hand a passage to the library's conversation.
@@ -285,6 +287,12 @@ impl Workspace {
                 let form = self.excerpt_form(&Excerpt { kind, ..Default::default() }, cx);
                 self.show_excerpt_form(form, cx);
             }
+            Do::CollectAgain(library, excerpt) => {
+                // A notice can outlive the library, its file or the start of another edit.
+                if self.modal.is_some() || !self.lib.as_ref().is_some_and(|lib| lib.info.id == library && lib.files.iter().any(|f| f.id == excerpt.resource_id && f.paper_id == excerpt.paper_id)) { return }
+                let form = self.excerpt_form(&excerpt, cx);
+                self.show_excerpt_form(form, cx);
+            }
             Do::Source(id) => self.excerpt_source(&id, window, cx),
             Do::Ask(id) => self.ask_excerpt(&id, window, cx),
             Do::AskRemove(id) => {
@@ -376,9 +384,23 @@ impl Workspace {
     }
 
     /// 收藏为方法 / 收藏为导言: a passage selected on a 1-based page of a PDF of a paper, for the person to name.
-    pub(crate) fn collect_excerpt(&mut self, kind: &str, paper_id: String, resource_id: String, page: usize, text: &str, cx: &mut Context<Self>) {
-        if self.lib.is_none() { return }
-        let excerpt = Excerpt { kind: kind.to_string(), paper_id, resource_id, page, text: text.trim().to_string(), ..Default::default() };
+    pub(crate) fn collect_excerpt(&mut self, view: &Entity<crate::pdf::PdfView>, kind: &str, page: usize, text: &str, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let pdf = view.read(cx);
+        let excerpt = Excerpt { kind: kind.to_string(), paper_id: pdf.paper_id().to_string(), resource_id: pdf.resource_id().to_string(), page, text: text.trim().to_string(), ..Default::default() };
+        if let Some((held, how)) = excerpt.already_in(&lib.excerpts.items) {
+            let mut name = ui::one_line(held.headline());
+            if let Some((at, _)) = name.char_indices().nth(24) { name.truncate(at); name.push('…') }
+            let message = match (kind, how) {
+                (METHOD, PassageMatch::Exact) => tf!("这段原文已收藏为方法「{name}」。", "Already saved as the method “{name}”."),
+                (METHOD, PassageMatch::Similar) => tf!("方法「{name}」里有相似的原文。", "The method “{name}” has a similar passage."),
+                (_, PassageMatch::Exact) => tf!("这段原文已收藏为导言「{name}」。", "Already saved as the introduction “{name}”."),
+                (_, PassageMatch::Similar) => tf!("导言「{name}」里有相似的原文。", "The introduction “{name}” has a similar passage."),
+            };
+            let open = Cmd::Excerpt(Do::Open(held.id.clone()));
+            let again = Cmd::Excerpt(Do::CollectAgain(lib.info.id.clone(), excerpt.into()));
+            return self.remind_passage(view.entity_id(), message, (t("查看已有收藏").into(), open), (t("仍然收藏").into(), again), cx);
+        }
         let form = self.excerpt_form(&excerpt, cx);
         self.show_excerpt_form(form, cx);
     }

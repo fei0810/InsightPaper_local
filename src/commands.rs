@@ -508,6 +508,8 @@ pub enum Cmd {
     PdfSplitFree(bool),
     /// 导图 on the PDF's bar: the paper's mind map as a column of the reader, or that column put away.
     PdfMap,
+    /// The two choices offered when a selection is already on the map, bound to the viewer it came from.
+    MapPassage(EntityId, std::sync::Arc<wisp_core::mindmap::Anchor>, crate::viewers::MapChoice),
     /// Out of the layout for asking about a paper: the tab it was come to from, with the library around it.
     LeaveAsk,
     /// The paper's conversation floats over its PDF, or stands beside it (`Settings::floating`).
@@ -2075,6 +2077,7 @@ impl Workspace {
                 self.join_for_map(&pdf, cx);
                 if !pdf.update(cx, |pdf, cx| pdf.toggle_map(cx)) { self.say(t("已经有三栏了：先关掉一栏，或在某一栏的标签里选「显示导图」。"), cx) }
             }
+            Cmd::MapPassage(view, anchor, choice) => self.choose_map_passage(view, &anchor, choice, cx),
             Cmd::FacingRun => self.run_facing(cx),
             Cmd::FacingRunPane(paper) => self.run_pinned_facing(&paper, cx),
             Cmd::FacingStop => self.stop_facing(cx),

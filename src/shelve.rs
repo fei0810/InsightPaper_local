@@ -423,8 +423,8 @@ impl Workspace {
         // Gone back to, its button is there; removed or made a library meanwhile, there is nothing to offer.
         if self.lib.as_ref().is_some_and(|lib| lib.info.id == id) { return }
         let Some(name) = self.libraries.iter().find(|info| info.id == id && info.draft).map(|info| info.name.clone()) else { return };
-        self.say_with(tf!("「{}」还没有收进文献库。", "“{}” is in no library yet.", name), t("收进文献库"), Cmd::Shelve(Do::Late(id)), cx);
-        if let Some(toast) = self.toast.as_mut() { toast.asks = true }
+        let action = (t("收进文献库").into(), Cmd::Shelve(Do::Late(id)));
+        self.show_toast(tf!("「{}」还没有收进文献库。", "“{}” is in no library yet.", name).into(), crate::app::ToastKind::Shelve, Some(action), None, cx);
     }
 
     /// The button over the pages of reading mode, on the strip the header comes down over: at the very place the

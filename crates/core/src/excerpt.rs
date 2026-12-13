@@ -30,6 +30,35 @@ pub const INTRO: &str = "intro";
 /// The kinds with what they are called, the label translated where it is shown.
 pub const KINDS: [(&str, &str); 2] = [(METHOD, "方法"), (INTRO, "导言")];
 
+/// A second selection of a passage, or one with slightly different ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PassageMatch {
+    Exact,
+    Similar,
+}
+
+/// Compare the full words from the same source and starting page, whether kept as an excerpt or a map
+/// anchor. Only whitespace is folded: case, signs and decimals matter.
+/// Prefer an exact match even when a longer or shorter selection came first.
+pub(crate) fn matching_passage<'a, T>(text: &str, candidates: impl IntoIterator<Item = (T, &'a str)>) -> Option<(T, PassageMatch)> {
+    let clean = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let wanted = clean(text);
+    if wanted.is_empty() { return None }
+    let mut similar = None;
+    for (item, text) in candidates {
+        let held = clean(text);
+        if held == wanted { return Some((item, PassageMatch::Exact)) }
+        if similar.is_some() { continue }
+        let (short, long) = if held.len() < wanted.len() { (&held, &wanted) } else { (&wanted, &held) };
+        // A whole run of at least 20 characters, covering at least 80% of the longer selection.
+        if long.contains(short.as_str()) {
+            let n = short.chars().count();
+            if n >= 20 && n * 5 >= long.chars().count() * 4 { similar = Some((item, PassageMatch::Similar)) }
+        }
+    }
+    similar
+}
+
 /// The tables, made with the library's own (`store::SCHEMA`) after the figures'. An older build does not know
 /// them and reads the rest of the database as before.
 pub(crate) const SCHEMA: &str = r#"
@@ -103,6 +132,13 @@ impl Default for Excerpt {
 }
 
 impl Excerpt {
+    /// A passage selected again for the same collection. A handwritten entry has no PDF to match.
+    pub fn already_in<'a>(&self, items: &'a [Excerpt]) -> Option<(&'a Excerpt, PassageMatch)> {
+        if self.paper_id.is_empty() || self.resource_id.is_empty() || self.page == 0 { return None }
+        let here = items.iter().filter(|e| e.kind == self.kind && e.paper_id == self.paper_id && e.resource_id == self.resource_id && e.page == self.page);
+        matching_passage(&self.text, here.map(|e| (e, e.text.as_str())))
+    }
+
     /// What stands for it in a line: its name, else the start of its words.
     pub fn headline(&self) -> &str {
         if !self.name.trim().is_empty() { return self.name.trim() }
@@ -254,6 +290,42 @@ mod tests {
 
     fn png() -> Vec<u8> {
         b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x10\x00\x00\x00\x10\x08\x02\x00\x00\x00".to_vec()
+    }
+
+    #[test]
+    fn selections_match_whitespace_and_small_changes_at_the_ends_only() {
+        let compare = |a: &str, b: &str| matching_passage(a, [((), b)]).map(|(_, how)| how);
+        assert_eq!(compare("  pH \n 7.0 ", "pH\t7.0"), Some(PassageMatch::Exact));
+        assert_eq!(compare(" \n", ""), None);
+        assert_eq!(compare("pH 7.0", "pH 7.0."), None);
+        let text = "一二三四五六七八九十一二三四五六七八九十";
+        let longer = format!("结果是{text}。a");
+        assert_eq!(compare(text, &longer), Some(PassageMatch::Similar));
+        assert_eq!(compare(&longer, text), Some(PassageMatch::Similar));
+        assert_eq!(compare(text, &format!("{longer}b")), None);
+        assert_eq!(compare(&text[3..], text), None);
+        let value = "The threshold was p < 0.05.";
+        for change in ["The threshold was P < 0.05.", "The threshold was p > 0.05.", "The threshold was p < 005.", "The threshold was p < 0.01."] {
+            assert_eq!(compare(value, change), None);
+        }
+        assert_eq!(matching_passage(text, [(1, longer.as_str()), (2, text)]), Some((2, PassageMatch::Exact)));
+    }
+
+    #[test]
+    fn checking_a_selection_only_reads_its_own_collection_paper_file_and_page() {
+        let entry = Excerpt { paper_id: "p".into(), resource_id: "r".into(), page: 4, text: "A longer selection of the text.".into(), ..Default::default() };
+        let items = vec![entry.clone()];
+        assert_eq!(entry.already_in(&items), Some((&entry, PassageMatch::Exact)));
+        for different in [
+            Excerpt { kind: INTRO.into(), ..entry.clone() },
+            Excerpt { paper_id: "q".into(), ..entry.clone() },
+            Excerpt { resource_id: "s".into(), ..entry.clone() },
+            Excerpt { page: 5, ..entry.clone() },
+        ] {
+            assert!(different.already_in(&items).is_none());
+        }
+        let handwritten = Excerpt { text: entry.text.clone(), ..Default::default() };
+        assert!(handwritten.already_in(std::slice::from_ref(&handwritten)).is_none());
     }
 
     fn library(name: &str) -> (std::path::PathBuf, Store, Paper) {

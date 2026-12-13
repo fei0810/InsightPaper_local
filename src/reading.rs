@@ -220,7 +220,7 @@ impl Workspace {
     /// A conversation left without a library is being read again: the offer made when it was left is taken back.
     fn back_to(&mut self, library: &str) {
         if self.unshelved.as_deref() == Some(library) { self.unshelved = None }
-        if self.toast.as_ref().is_some_and(|toast| toast.asks && toast.action.as_ref().is_some_and(|(_, cmd)| *cmd == Cmd::Shelve(crate::shelve::Do::Late(library.to_string())))) { self.toast = None }
+        if self.toast.as_ref().is_some_and(|toast| toast.action.as_ref().is_some_and(|(_, cmd)| *cmd == Cmd::Shelve(crate::shelve::Do::Late(library.to_string())))) { self.toast = None }
     }
 
     /// The reading window is closed.
