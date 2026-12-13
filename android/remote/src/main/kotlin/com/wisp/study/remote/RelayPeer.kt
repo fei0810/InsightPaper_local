@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
@@ -169,7 +171,7 @@ class RelayPeer(
     override suspend fun call(tool: String, args: JsonObject): CallAnswer {
         // A tool the computer would refuse is not sent: the phone only reads (`remote::ALLOWED`).
         if (tool !in ALLOWED) throw PeerError(PeerError.Code.REFUSED)
-        return shelf.answer(tool, args, { state.value }) { request(mapOf("do" to "call", "tool" to tool, "args" to args)) }
+        return shelf.answer(tool, args, { state.value }) { whenNotBusy { request(mapOf("do" to "call", "tool" to tool, "args" to args)) } }
     }
 
     private val hints = Channel<Unit>(Channel.CONFLATED)
@@ -193,11 +195,26 @@ class RelayPeer(
     override fun file(library: String, paper: String, file: String, from: Long) =
         parts(mapOf("do" to "file", "library" to library, "paper" to paper, "file" to file, "from" to from))
 
-    private fun parts(head: Map<String, Any?>): Flow<FilePart> {
+    private fun parts(head: Map<String, Any?>): Flow<FilePart> = flow { whenNotBusy { emitAll(parts(head, randomHex())) } }
+
+    /**
+     * Something read from the computer, asked again when it said `busy`, which passes: a computer of 0.37.0 or earlier
+     * says it of the fifth thing asked at once, and a paper with its PDF beside it asks five. Each time under a new id,
+     * since the computer passes over one it read.
+     */
+    private suspend fun <T> whenNotBusy(ask: suspend () -> T): T {
+        for (wait in BUSY_WAITS_MS) {
+            try { return ask() } catch (e: PeerError) { if (e.code != PeerError.Code.BUSY) throw e }
+            delay(wait)
+        }
+        return ask()
+    }
+
+    private fun parts(head: Map<String, Any?>, id: String): Flow<FilePart> {
         // Where the next byte goes. A part from before it came again (the request was sent again by another relay, and
         // answered there from its start): what is already here of it is passed over.
         var at = -1L
-        return stream(head).transformWhile { frame ->
+        return stream(head, id).transformWhile { frame ->
             error(frame)?.let { throw it }
             val part = frame.head.at("part")
             val start = part.at("from").long ?: throw PeerError(PeerError.Code.BROKEN)
@@ -211,6 +228,10 @@ class RelayPeer(
             emit(FilePart(at, bytes.size.toLong(), total, part.at("sha256").str, last, bytes))
             at += bytes.size
             !last
+        }.onCompletion { cause ->
+            // Left before its end (another paper opened in its place): the computer need not send the rest, which would
+            // hold up what is asked next. A computer of 0.37.0 or earlier passes over a `stop` of a file.
+            if (cause is CancellationException) scope.launch { stop(id) }
         }
     }
 
@@ -750,6 +771,9 @@ class RelayPeer(
     companion object {
         /** How many failures in a row make the phone choose its relay again. */
         const val FAILURES_MOST = 2
+
+        /** How long a read the computer was too busy for waits before each time it is asked again. */
+        val BUSY_WAITS_MS = longArrayOf(300, 600, 1200, 2400)
 
         /** How many answers that came late are kept for their requests sent again. */
         const val LATE_MOST = 16

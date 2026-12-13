@@ -15,7 +15,7 @@
 use crate::mcp_serve::Around;
 use crate::relay::{Backoff, Client, Trouble};
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
@@ -26,8 +26,11 @@ use wisp_core::store::Store;
 
 /// How long one fetch waits at the relay for what the phone sends, in seconds.
 pub const WAIT: u64 = relay::WAIT_MOST;
-/// How many of a phone's requests are answered at once; one more is answered `busy`.
+/// How many of a phone's requests are answered at once in each lane (`Lane`); one more waits its turn.
 pub const WORKERS_MOST: usize = 4;
+/// How many of a phone's requests wait their turn in a lane; one more is answered `busy`. A screen asks several things
+/// at once (a paper five, the shelf one a library), and what is asked at once is not too much asked.
+pub const WAITING_MOST: usize = 64;
 /// How many bytes wait to be posted before a worker making more waits: a file is read no faster than it goes out.
 const OUTBOX_MOST: usize = 2 << 20;
 /// After the socket was refused for a reason a long poll is not (point 9: a proxy that does not pass it), how long the
@@ -128,7 +131,7 @@ impl Desk {
         let paired_through = phone.relays(None, None).remove(0);
         let key = |url: &str| if url == paired_through { phone.relay_key.clone() } else if far.as_deref() == Some(url) { far_key.clone().unwrap_or_default() } else { String::new() };
         let vias = phone.relays(far.as_deref(), near.as_deref()).into_iter().map(|url| Ok(Via { client: Client::new(&url, &keys.room, &keys.token)?.with_key(&key(&url)), url, outbox: Outbox::default() })).collect::<Result<Vec<Via>, String>>()?;
-        let pairing = Arc::new(Pairing { secret: phone.secret.clone(), keys, phone: phone.clone(), device: Mutex::new(phone.device.clone()), posting: AtomicUsize::new(vias.len()), vias, last: AtomicUsize::new(0), seen: Mutex::default(), finished: Mutex::default(), adding: Mutex::default(), stopped: AtomicBool::new(false), stopped_fetching: AtomicBool::new(false), working: AtomicUsize::new(0), told_seen: Mutex::new(None), told_moved: AtomicBool::new(false), shared: self.shared.clone() });
+        let pairing = Arc::new(Pairing { secret: phone.secret.clone(), keys, phone: phone.clone(), device: Mutex::new(phone.device.clone()), posting: AtomicUsize::new(vias.len()), vias, last: AtomicUsize::new(0), seen: Mutex::default(), finished: Mutex::default(), adding: Mutex::default(), stopped: AtomicBool::new(false), stopped_fetching: AtomicBool::new(false), lanes: Default::default(), sending: Mutex::default(), told_seen: Mutex::new(None), told_moved: AtomicBool::new(false), shared: self.shared.clone() });
         for via in 0..pairing.vias.len() {
             let (poller, poster) = (pairing.clone(), pairing.clone());
             let fetching = std::thread::Builder::new().name("wisp-remote-fetch".into()).spawn(move || poller.fetching(via));
@@ -350,6 +353,14 @@ impl Outbox {
         }
     }
 
+    /// The frames waiting that answer `re` are let go: the phone wants no more of that file.
+    fn forget(&self, re: &str) {
+        let mut queued = self.lock();
+        queued.frames.retain(|frame| frame.head["re"] != re);
+        queued.bytes = queued.frames.iter().map(|frame| frame.body.len() + 256).sum();
+        self.changed.notify_all();
+    }
+
     /// Wait `wait`, or less when the pairing stops.
     fn nap(&self, wait: Duration, stopped: &AtomicBool) {
         let until = Instant::now() + wait;
@@ -359,6 +370,29 @@ impl Outbox {
             if now >= until { return }
             queued = self.changed.wait_timeout(queued, until - now).map_or_else(|poisoned| poisoned.into_inner().0, |(queued, _)| queued);
         }
+    }
+}
+
+/// Requests answered `WORKERS_MOST` at a time, the others waiting in the order they came. A pairing has two: what takes
+/// as long as the network does (`slow`) is kept apart, so that files on their way hold up no page.
+#[derive(Default)]
+struct Lane {
+    working: usize,
+    /// Each with the relay it came by.
+    waiting: VecDeque<(usize, Request)>,
+}
+
+/// Whether answering `request` takes as long as the network does: a file sent, a paper looked up or taken in.
+fn slow(request: &Request) -> bool {
+    matches!(request, Request::File { .. } | Request::ReadingFile { .. } | Request::Add { .. } | Request::Put(_))
+}
+
+/// What a request whose answer is kept is kept by (`Pairing::finish`, `Pairing::adding`): an upload's id, or its own.
+fn kept_by(request: &Request) -> Option<&str> {
+    match request {
+        Request::Put(part) => Some(&part.upload),
+        Request::Add { id, .. } | Request::Screen { id, .. } | Request::Unscreen { id, .. } => Some(id),
+        _ => None,
     }
 }
 
@@ -387,16 +421,19 @@ struct Pairing {
     seen: Mutex<Seen>,
     /// The last frame of the latest `ask`s, by their ids.
     finished: Mutex<VecDeque<(String, Frame)>>,
-    /// The `add`s and uploads being worked on now, by what the phone names them: one sent again meanwhile waits for
-    /// the answer on its way, and one sent again after it ended without an answer kept (`failed`) is answered anew.
-    adding: Mutex<std::collections::HashSet<String>>,
+    /// The `add`s and uploads being worked on now or waiting their turn, by what the phone names them: one sent again
+    /// meanwhile waits for the answer on its way, and one sent again after it ended without an answer kept (`failed`)
+    /// is answered anew.
+    adding: Mutex<HashSet<String>>,
     /// The posters still at work: the last to end marks the pairing stopped.
     posting: AtomicUsize,
     stopped: AtomicBool,
     /// Ended from here: nothing more is fetched, and the last frame goes out before the posting stops.
     stopped_fetching: AtomicBool,
-    /// The requests being answered now.
-    working: AtomicUsize,
+    /// The requests being answered now and those waiting their turn: the quick ones, and the `slow`.
+    lanes: [Mutex<Lane>; 2],
+    /// The files being sent now, by the ids of their requests, and whether the phone still wants each.
+    sending: Mutex<HashMap<String, bool>>,
     /// When the window was last told the phone asked something.
     told_seen: Mutex<Option<Instant>>,
     /// The window was told the phone moved to the far relay used now (`Heard::Moved`).
@@ -619,27 +656,82 @@ impl Pairing {
             }
             Request::Stop { id, ask } => {
                 self.push(via, remote::ok(&id, json!({})), false);
-                if arrived == Arrived::New { self.tell(Heard::Stop { secret: self.secret.clone(), ask }); }
+                if arrived == Arrived::New && !self.unwanted(&ask) { self.tell(Heard::Stop { secret: self.secret.clone(), ask }); }
             }
             Request::Podcast { id, library, paper } => {
                 let reply = Reply { re: id.clone(), pairing: self.clone() };
                 // No window makes podcasts: the engine says so.
                 if !self.tell(Heard::Podcast { secret: self.secret.clone(), library: library.clone(), paper: paper.clone(), reply }) { self.answer_here(via, Request::Podcast { id, library, paper }) }
             }
-            request => {
-                if self.working.fetch_add(1, Ordering::SeqCst) >= WORKERS_MOST {
-                    self.working.fetch_sub(1, Ordering::SeqCst);
-                    self.push(via, remote::error(request.id(), remote::BUSY, "电脑正忙着回答手机之前的请求，请稍后再试。"), false);
-                    return;
-                }
-                let pairing = self.clone();
-                let started = std::thread::Builder::new().name("wisp-remote-answer".into()).spawn(move || {
-                    pairing.answer_here(via, request);
-                    pairing.working.fetch_sub(1, Ordering::SeqCst);
-                });
-                if started.is_err() { self.working.fetch_sub(1, Ordering::SeqCst); }
-            }
+            request => self.take(via, request),
         }
+    }
+
+    fn lane(&self, slow: bool) -> MutexGuard<'_, Lane> {
+        self.lanes[usize::from(slow)].lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `request` answered on a thread of its lane, at once or when its turn comes; `busy` only when too many wait.
+    fn take(self: &Arc<Self>, via: usize, request: Request) {
+        let slow = slow(&request);
+        let mut lane = self.lane(slow);
+        if lane.working >= WORKERS_MOST && lane.waiting.len() >= WAITING_MOST {
+            drop(lane);
+            self.push(via, remote::error(request.id(), remote::BUSY, "电脑正忙着回答手机之前的请求，请稍后再试。"), false);
+            return;
+        }
+        // From now on, not from its turn: one sent again while it waits is not done twice.
+        if let Some(name) = kept_by(&request) { self.adding.lock().unwrap_or_else(PoisonError::into_inner).insert(name.to_string()); }
+        lane.waiting.push_back((via, request));
+        if lane.working >= WORKERS_MOST { return }
+        lane.working += 1;
+        drop(lane);
+        let pairing = self.clone();
+        let started = std::thread::Builder::new().name("wisp-remote-answer".into()).spawn(move || pairing.work(slow));
+        if started.is_err() { self.lane(slow).working -= 1; }
+    }
+
+    /// The requests waiting in a lane answered one after another, until none is left or the pairing stopped.
+    fn work(&self, slow: bool) {
+        loop {
+            let next = {
+                let mut lane = self.lane(slow);
+                if self.stopped.load(Ordering::SeqCst) { lane.waiting.clear() }
+                let next = lane.waiting.pop_front();
+                // In the lane's own lock: a request put there after this finds a place and starts a thread.
+                match &next {
+                    None => lane.working -= 1,
+                    // Likewise: a `stop` finds the file either waiting or being sent.
+                    Some((_, Request::File { id, .. } | Request::ReadingFile { id, .. })) => { self.sending().insert(id.clone(), true); }
+                    Some(_) => {}
+                }
+                next
+            };
+            let Some((via, request)) = next else { return };
+            let id = request.id().to_string();
+            self.answer_here(via, request);
+            self.sending().remove(&id);
+        }
+    }
+
+    fn sending(&self) -> MutexGuard<'_, HashMap<String, bool>> {
+        self.sending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The phone wants no more of the file it asked for as `id` (a `stop` that names it): not begun, it is not sent;
+    /// begun, it ends, and its parts not posted yet are let go. `false` when `id` is no file on its way.
+    fn unwanted(&self, id: &str) -> bool {
+        let mut lane = self.lane(true);
+        let before = lane.waiting.len();
+        lane.waiting.retain(|(_, request)| !(matches!(request, Request::File { .. } | Request::ReadingFile { .. }) && request.id() == id));
+        if lane.waiting.len() < before { return true }
+        match self.sending().get_mut(id) {
+            Some(wanted) => *wanted = false,
+            None => return false,
+        }
+        drop(lane);
+        for via in &self.vias { via.outbox.forget(id) }
+        true
     }
 
     /// A request answered by the engine, its frames posted to the relay `via` as they are made. A paper added (`add`)
@@ -652,19 +744,17 @@ impl Pairing {
         let device = self.device();
         let near_address = near.as_deref().and_then(crate::relay::near_by_address);
         let desk = remote::Desk { room: &self.keys.room, root: &root, name: &self.shared.name, app: &self.shared.app, device: &device, near: near.as_deref(), near_address: near_address.as_deref(), far: far.as_deref(), fetch: &crate::get_text, download: &crate::download, reach: crate::reach() };
-        // What is kept to be sent again, by what the phone names it: an `add` by its id, a file by its upload; and the
-        // library a paper may come into.
+        // What is kept to be sent again, by what the phone names it: an `add` by its id, a file by its upload, and a
+        // decision of 筛选, written once, by its id; and the library a paper may come into.
         let added = match &request {
-            Request::Add { id, library, .. } => Some((id.clone(), library.clone())),
-            Request::Put(part) => Some((part.upload.clone(), part.library.clone())),
-            // A decision of 筛选 is written once: the same id come again gets the answer it had.
-            Request::Screen { id, library, .. } | Request::Unscreen { id, library, .. } => Some((id.clone(), library.clone())),
+            Request::Add { library, .. } | Request::Screen { library, .. } | Request::Unscreen { library, .. } => kept_by(&request).map(|name| (name.to_string(), library.clone())),
+            Request::Put(part) => kept_by(&request).map(|name| (name.to_string(), part.library.clone())),
             _ => None,
         };
+        let file = matches!(request, Request::File { .. } | Request::ReadingFile { .. });
         let screening = matches!(request, Request::Screen { .. } | Request::Unscreen { .. });
         let mut changed = false;
         let mut done = false;
-        if let Some((id, _)) = &added { self.adding.lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone()); }
         let mut send = |frame: Frame| match &added {
             // A part of a file that is not the last is answered where it came from, and not kept.
             Some(_) if frame.head["ok"].get("have").is_some() => self.push(via, frame, true),
@@ -676,6 +766,8 @@ impl Pairing {
                 if !passing { self.finish(id, frame.clone()) }
                 self.push(self.last.load(Ordering::SeqCst), frame, true)
             }
+            // A file the phone wants no more of ends here.
+            None if file && self.sending().get(request.id()) == Some(&false) => false,
             None => {
                 done |= frame.head.get("ok").is_some();
                 self.push(via, frame, true)

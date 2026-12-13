@@ -828,3 +828,54 @@ fn reading_and_ink_use_the_paired_link() {
     desk.leave(&paired.secret);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A desk on a library with a PDF of `size` bytes, each request taking `each` at the least, and a phone that said hello.
+fn paired(size: usize, each: Duration) -> (Far, Desk, PhoneSide, PathBuf, String, String) {
+    let relay = Far::start();
+    let (root, library, paper, _) = library(size);
+    let link = Link::new(&relay.url(), "Desk").unwrap();
+    let (desk, hear) = Desk::start(Config { root: root.clone(), name: "Desk".into(), app: "1".into(), around: Arc::new(move |work| { std::thread::sleep(each); work() }) });
+    desk.pair(&Phone::waiting(&link)).unwrap();
+    window(hear, root.clone());
+    let mut phone = PhoneSide::new(&link).unwrap();
+    phone.open().unwrap();
+    phone.hello(&Device { id: "D-phone".into(), name: "手机".into(), app: "1.0".into(), platform: "android".into(), ..Default::default() }).unwrap();
+    (relay, desk, phone, root, library, paper)
+}
+
+#[test]
+fn what_a_screen_asks_at_once_waits_its_turn() {
+    let (_relay, _desk, mut phone, root, library, paper) = paired(1_000, Duration::from_millis(300));
+    // A paper's screen asks four things and the PDF beside it a fifth, before the first is answered; and twice that.
+    let asked: Vec<String> = (0..10).map(|_| phone.send(json!({"do": "call", "tool": "get_paper", "args": {"library": library, "id": paper}})).unwrap()).collect();
+    for id in &asked {
+        let answer = phone.answer(id, Duration::from_secs(20)).unwrap();
+        assert_eq!(answer.head["ok"]["title"], "Roots sense water", "{}", answer.head);
+    }
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_file_the_phone_wants_no_more_of_is_not_sent_to_its_end() {
+    // More than the relay keeps for a phone that fetches nothing: the desk is in the middle of it when the phone stops it.
+    let size = wisp_core::relay::QUEUE_MOST + (8 << 20);
+    let (_relay, _desk, mut phone, root, library, paper) = paired(size, Duration::ZERO);
+    let (record, _) = phone.call("get_paper", json!({"library": library, "id": paper})).unwrap();
+    let file = record["files"][0]["id"].clone();
+    let wait = Duration::from_secs(30);
+    // As many as are sent at once, and one that waits its turn: calls are answered beside them all the same.
+    let files: Vec<String> = (0..5).map(|_| phone.send(json!({"do": "file", "library": library, "paper": paper, "file": file, "from": 0})).unwrap()).collect();
+    std::thread::sleep(Duration::from_secs(1));
+    for id in &files {
+        let stop = phone.send(json!({"do": "stop", "ask": id})).unwrap();
+        assert_eq!(phone.answer(&stop, wait).unwrap().head["ok"], json!({}));
+    }
+    phone.call("get_paper", json!({"library": library, "id": paper})).unwrap();
+    for id in &files {
+        while let Ok(frame) = phone.next(id, Duration::from_millis(500)) {
+            assert!(frame.head.get("error").is_none(), "{}", frame.head);
+            assert_ne!(frame.head["part"]["last"], true, "the file was sent to its end");
+        }
+    }
+    std::fs::remove_dir_all(root).ok();
+}
