@@ -120,11 +120,17 @@ struct ShellView: View {
     @Environment(\.verticalSizeClass) private var heightClass
 
     /// One stack on a phone; on a large screen the list on the left and what it opened on the right, or, when wide
-    /// enough, a conversation and the PDF it opened side by side with the list out of the way until the PDF is closed.
-    /// The right pane's stack stands at the same place in both, so a conversation keeps its answer when a PDF comes.
+    /// enough, a conversation and the PDF it opened as columns of their own. A column is put away and brought back by
+    /// its sign (`PaneSigns`); the window has room for two (`Router.shown`). What a screen holds is the stack's
+    /// (`Router.keep`), so it is there whichever way the stack is drawn: a phone folded or opened in the middle of an
+    /// answer goes on with it.
     private var stack: some View {
         GeometryReader { geometry in
-            let panes = Panes.of(width: geometry.size.width, regular: sizeClass == .regular && heightClass == .regular)
+            // The fold is in the middle of the screen, which is wider than what is laid out by the bars a folding
+            // phone has at its side, and higher by the banner above and what is under the home indicator.
+            let frame = geometry.frame(in: .global)
+            let fold = Fold.of(router.hinge, frame: frame, trailing: geometry.safeAreaInsets.trailing, bottom: geometry.safeAreaInsets.bottom)
+            let panes = Panes.of(width: geometry.size.width, regular: sizeClass == .regular && heightClass == .regular, fold: fold)
             Group {
                 if panes == .one {
                     NavigationStack(path: $router.path) {
@@ -132,59 +138,108 @@ struct ShellView: View {
                             .navigationDestination(for: Route.self) { Self.screen($0) }
                     }
                 } else {
-                    panesView(panes, width: geometry.size.width)
+                    panesView(panes, frame: frame, fold: fold)
                 }
             }
             .onAppear { router.panes = panes }
             .onChange(of: panes) { _, now in router.panes = now }
+            .onChange(of: fold, initial: true) { _, now in router.fold = now }
+        }
+        .background { HingeReader { router.hinge = $0 } }
+    }
+
+    /// The columns drawn (`Router.shown`): side by side, or, on a phone half open and upright, one over the other with
+    /// the later on top, so that what is looked at stands in the half that stands and what is touched lies in the half
+    /// that lies: a list under what it opened, a conversation and its keyboard under its PDF. The two meet at the fold.
+    @ViewBuilder
+    private func panesView(_ panes: Panes, frame: CGRect, fold: Fold) -> some View {
+        let size = frame.size
+        let shown = router.shown(in: panes)
+        let listShown = shown.contains(.list)
+        let nothing = router.split >= router.path.count
+        let two = shown.count == 2
+        if case .layers(let line) = fold {
+            let at = min(max(line - frame.minY, 0), size.height)
+            // With nothing open the list has the whole screen, as on a phone.
+            let lower = nothing ? size.height : max(size.height - at, 0)
+            VStack(spacing: 0) {
+                if shown.contains(.sight) {
+                    sightPane()
+                        .frame(height: two ? at : nil)
+                        .frame(maxHeight: two ? nil : .infinity)
+                    if two { Divider() }
+                }
+                if !nothing, shown.contains(.opened) {
+                    let top = two && !shown.contains(.sight)
+                    openedPane(panes)
+                        .frame(height: top ? at : nil)
+                        .frame(maxHeight: top ? nil : .infinity)
+                    if top { Divider() }
+                }
+                listPane()
+                    .frame(height: lower)
+                    .frame(height: listShown ? lower : 0, alignment: .top)
+                    .clipped()
+                    .allowsHitTesting(listShown)
+                    .accessibilityHidden(!listShown)
+            }
+        } else {
+            let hinge: CGFloat? = if case .columns(let at) = fold { at - frame.minX } else { nil }
+            let widths = Panes.widths(of: size.width, hinge: hinge)
+            HStack(spacing: 0) {
+                // The list stays in the window while it is put away, drawn at no width: it comes back as it was
+                // left, scrolled where it was.
+                listPane()
+                    .frame(width: widths.list)
+                    .frame(width: listShown ? widths.list : 0, alignment: .trailing)
+                    .clipped()
+                    .allowsHitTesting(listShown)
+                    .accessibilityHidden(!listShown)
+                if listShown { Divider() }
+                if nothing {
+                    Unopened().frame(maxWidth: .infinity)
+                } else if shown.contains(.opened) {
+                    openedPane(panes).frame(maxWidth: .infinity)
+                }
+                if shown.contains(.sight) {
+                    let alone = !shown.contains(.opened)
+                    if !alone { Divider() }
+                    sightPane()
+                        .frame(width: alone ? nil : widths.sight)
+                        .frame(maxWidth: alone ? .infinity : nil)
+                }
+            }
+        }
+    }
+
+    private func listPane() -> some View {
+        NavigationStack(path: Binding { router.list } set: { router.list = $0 }) {
+            ShelfView()
+                .navigationDestination(for: Route.self) { Self.screen($0) }
+        }
+        .environment(\.inList, true)
+    }
+
+    @ViewBuilder
+    private func openedPane(_ panes: Panes) -> some View {
+        if router.split < router.path.count {
+            let root = router.path[router.split]
+            NavigationStack(path: Binding { router.rest(in: panes) } set: { router.setRest($0) }) {
+                Self.screen(root)
+                    .modifier(PaneSigns(.opened))
+                    .navigationDestination(for: Route.self) { Self.screen($0).modifier(PaneSigns(.opened)) }
+            }
+            .id(root)
         }
     }
 
     @ViewBuilder
-    private func panesView(_ panes: Panes, width: CGFloat) -> some View {
-        let beside = router.beside(in: panes)
-        let split = router.split
-        let listShown = !beside && !(router.listHidden && split < router.path.count)
-        HStack(spacing: 0) {
-            if listShown {
-                NavigationStack(path: Binding { router.list } set: { router.list = $0 }) {
-                    ShelfView()
-                        .navigationDestination(for: Route.self) { Self.screen($0) }
-                }
-                .environment(\.inList, true)
-                .frame(width: min(max(width * 0.36, 320), 400))
-                .transition(.move(edge: .leading))
-                Divider()
+    private func sightPane() -> some View {
+        if let sight = router.path.last {
+            NavigationStack {
+                Self.screen(sight).modifier(PaneSigns(.sight))
             }
-            Group {
-                if split < router.path.count {
-                    let root = router.path[split]
-                    NavigationStack(path: Binding { router.rest(in: panes) } set: { router.setRest($0) }) {
-                        Self.screen(root)
-                            .modifier(ListToggle(shown: !beside))
-                            .navigationDestination(for: Route.self) { Self.screen($0).modifier(ListToggle(shown: !beside)) }
-                    }
-                    .id(root)
-                } else {
-                    Unopened()
-                }
-            }
-            .frame(maxWidth: .infinity)
-            if beside, let sight = router.path.last {
-                Divider()
-                NavigationStack {
-                    Self.screen(sight)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button { router.path.removeLast() } label: { Image(systemName: "xmark") }
-                                    .accessibilityLabel(Text("关闭"))
-                                    .accessibilityIdentifier("close-beside")
-                            }
-                        }
-                }
-                .id(sight)
-                .frame(width: width * 0.55)
-            }
+            .id(sight)
         }
     }
 
@@ -218,4 +273,24 @@ private struct Unopened: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Palette.paper)
     }
+}
+
+/// The hinge of the screen the window is on (`UIHingeInteraction`, iOS 27.1): half open, open, or none (closed, an
+/// iPad, an earlier system). Read from the views, as the size classes are, not from the device.
+private struct HingeReader: UIViewRepresentable {
+    let changed: @MainActor (Hinge) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        if #available(iOS 27.1, *) {
+            view.addInteraction(UIHingeInteraction { [changed] _, update in
+                let status = update.hinge?.status
+                MainActor.assumeIsolated { changed(status == .partiallyOpen ? .half : status == .fullyOpen ? .open : .none) }
+            })
+        }
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
 }
