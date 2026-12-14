@@ -6,7 +6,8 @@
 //! shelf `[@library:<id>]`, a tag `[@tag:<name>]`, a section of a manuscript `[@section:<id>]`, a figure or table of
 //! a paper `[@figure:<paper>/<file>/<number>]` (`figure_value`), a method or an introduction of 方法库 / 导言库
 //! `[@excerpt:<id>]` (one kind for both: the record says which), an earlier conversation of the library
-//! `[@conversation:<id>]`. A value holds what a
+//! `[@conversation:<id>]`, a paper of another library on the shelf `[@elsewhere:<library>/<paper>]`
+//! (`elsewhere_value`: named where it is, never copied). A value holds what a
 //! token cannot (a blank, a bracket) percent-encoded (`token`, `decode`). A token whose kind is not known, or whose
 //! key, id or tag nothing has, stays the text it is. So Undo, 撤回, history and copying need nothing of their own.
 //!
@@ -48,8 +49,11 @@ pub const FIGURE: &str = "figure";
 pub const EXCERPT: &str = "excerpt";
 /// The kind of `[@conversation:<id>]`: an earlier conversation of the library, by its id.
 pub const CONVERSATION: &str = "conversation";
+/// The kind of `[@elsewhere:<library>/<paper>]`: a paper of another library on the shelf, by the two ids
+/// (`elsewhere_value`). It is read where it is and cited under a label of the conversation: naming it copies nothing.
+pub const ELSEWHERE: &str = "elsewhere";
 /// The kinds a token other than a paper's may name. A kind not here leaves its token as written.
-pub const KINDS: [&str; 7] = [LIBRARY, TAG, SECTION, FIGURE, EXCERPT, CONVERSATION, SHELF];
+pub const KINDS: [&str; 8] = [LIBRARY, TAG, SECTION, FIGURE, EXCERPT, CONVERSATION, SHELF, ELSEWHERE];
 /// How far back from the caret an `@` is looked for, in characters: what is typed after it to find a paper.
 pub const QUERY_MAX: usize = 40;
 /// Rows the popup offers.
@@ -183,7 +187,8 @@ pub fn without(text: &str) -> String {
 
 /// `text` with its tokens written as a person reads them where nothing better is known (a conversation's title
 /// listed where the library is not at hand): a paper by its key, `@Zhang2024`, a tag `#name`, a section `§`, a
-/// figure by its number (`Fig. 3`), an earlier conversation `@对话`, a library by its id.
+/// figure by its number (`Fig. 3`), an earlier conversation `@对话`, a paper of another library `@文献`, a library
+/// by its id.
 pub fn readable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -196,6 +201,7 @@ pub fn readable(text: &str) -> String {
             Named::Other { kind: EXCERPT, .. } => out.push('¶'),
             Named::Other { kind: CONVERSATION, .. } => out.push_str("@对话"),
             Named::Other { kind: SHELF, .. } => out.push_str("@所有文献库"),
+            Named::Other { kind: ELSEWHERE, .. } => out.push_str("@文献"),
             Named::Other { kind: FIGURE, value } => out.push_str(&figure_named(&decode(value)).map_or_else(|| format!("@{}", decode(value)), |named| key_written(named.key))),
             Named::Other { value, .. } => out.push_str(&format!("@{}", decode(value))),
         }
@@ -203,6 +209,17 @@ pub fn readable(text: &str) -> String {
     }
     out.push_str(&text[at..]);
     out
+}
+
+/// The value of a token that names a paper of another library: the library's id and the paper's. A paper's id says
+/// which paper only with its library's, since a library copied or imported keeps its papers' ids.
+pub fn elsewhere_value(library: &str, paper: &str) -> String {
+    format!("{library}/{paper}")
+}
+
+/// The library and the paper such a value names (decoded): a library's id has no `/`, so the first one parts them.
+pub fn elsewhere_named(value: &str) -> Option<(&str, &str)> {
+    value.split_once('/').filter(|(library, paper)| !library.is_empty() && !paper.is_empty())
 }
 
 /// Whether what is typed after `@` begins one of the words the row of every library is found by (`ALL_WORDS`), or
@@ -695,6 +712,9 @@ impl TalkSeen {
 pub enum Thing<'a> {
     /// A paper and the label the conversation cites it by.
     Paper { paper: &'a Paper, label: String },
+    /// A paper of another library on the shelf, the label the conversation cites it by (one that says its library,
+    /// `ai::add_sources_of`) and the library it is in, where it is read.
+    Elsewhere { paper: &'a Paper, label: String, library: &'a LibraryInfo },
     Library(&'a LibraryInfo),
     /// Another library of the shelf, named in the assistant of the library it is asked from: read through `search_shelf`.
     Shelved(&'a LibraryInfo),
@@ -718,6 +738,7 @@ impl Thing<'_> {
     fn same(&self, other: &Thing) -> bool {
         match (self, other) {
             (Thing::Paper { paper: a, .. }, Thing::Paper { paper: b, .. }) => a.id == b.id,
+            (Thing::Elsewhere { paper: a, library: from, .. }, Thing::Elsewhere { paper: b, library: other, .. }) => a.id == b.id && from.id == other.id,
             (Thing::Library(a), Thing::Library(b)) | (Thing::Shelved(a), Thing::Shelved(b)) => a.id == b.id,
             (Thing::Shelf(_), Thing::Shelf(_)) => true,
             (Thing::Tag { name: a, .. }, Thing::Tag { name: b, .. }) => a == b,
@@ -733,6 +754,7 @@ impl Thing<'_> {
     pub fn written(&self, english: bool) -> String {
         match self {
             Thing::Paper { paper, label } => format!("[{label}]（{}）", short_name(paper, english)),
+            Thing::Elsewhere { paper, label, library } => format!("[{label}]（{}，文献库「{}」）", short_name(paper, english), library.name),
             Thing::Library(info) | Thing::Shelved(info) => format!("文献库「{}」", info.name),
             Thing::Shelf(libraries) => format!("书架上别的所有文献库（{} 个）", libraries.len()),
             Thing::Tag { name, papers } => format!("标签「{name}」（{} 篇）", papers.len()),
@@ -771,34 +793,41 @@ fn shelved_line(info: &LibraryInfo) -> String {
     format!("文献库「{}」（ID {}）：{} 篇{}", info.name, info.id, info.paper_count, if topic.is_empty() { String::new() } else { format!("。主题：{topic}") })
 }
 
+/// What the note says of a paper named: its record, its abstract, and how its full text is read by its label. One of
+/// another library (`elsewhere`) is said to be there: its label brings the library along (`ai::resolve_labels`), so
+/// it is read as any paper of the conversation and nothing is copied for it.
+fn paper_note(out: &mut String, paper: &Paper, label: &str, elsewhere: Option<&LibraryInfo>) {
+    out.push_str(&format!("- [{label}] {}\n", paper.title.split_whitespace().collect::<Vec<_>>().join(" ")));
+    if let Some(library) = elsewhere { out.push_str(&format!("  这篇在用户的另一个文献库「{}」里，不是这个文献库的文献，在这里只读：读它、引用它都用标签 {label}，和这个文献库自己的文献一样，不用先把它复制进来。\n", library.name)) }
+    let names: Vec<&str> = paper.authors.split(';').map(str::trim).filter(|name| !name.is_empty()).collect();
+    let authors = if names.len() > AUTHORS_MAX { format!("{} 等 {} 人", names[..AUTHORS_MAX].join("; "), names.len()) } else { names.join("; ") };
+    let facts: Vec<String> = [("作者", authors), ("年份", paper.year.map(|y| y.to_string()).unwrap_or_default()), ("期刊", paper.journal.trim().to_string()), ("DOI", paper.doi.trim().to_string())]
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(name, value)| format!("{name}：{value}"))
+        .collect();
+    if !facts.is_empty() { out.push_str(&format!("  {}\n", facts.join("；"))) }
+    let summary = cut(&paper.abstract_text, ABSTRACT_MAX);
+    if !summary.is_empty() { out.push_str(&format!("  摘要：{summary}\n")) }
+    out.push_str(&format!(
+        "  全文：{}\n",
+        match paper.fulltext.as_str() {
+            "stored" => format!("已保存，用 read_fulltext_section 按部分读（paperId 填 {label}；方法、结果、讨论、图注各是一个部分），read_fulltext 按页读，search_fulltext 在其中找原文。问到方法、实验、数据、图表这些摘要之外的细节时，先读全文里相关的部分再回答，不要只凭摘要作答。"),
+            "textless" => format!("存了 PDF，但没有读出文字，只有上面的记录和摘要。{ABSTRACT_ONLY}"),
+            "linked" => format!("只有全文的链接，没有保存全文，只有上面的记录和摘要。{ABSTRACT_ONLY}"),
+            _ => format!("没有保存全文，只有上面的记录和摘要。{ABSTRACT_ONLY}"),
+        }
+    ));
+}
+
 /// What goes after a question that names things with @: each of them, with what it takes to read it. Empty without any.
 pub fn note(named: &[Thing]) -> String {
     if named.is_empty() { return String::new() }
     let mut out = String::from("【用 @ 点名的内容】用户在问题里用 @ 点名了下面这些；问题里说到它们时，指的就是这些：\n");
     for thing in named {
         match thing {
-            Thing::Paper { paper, label } => {
-                out.push_str(&format!("- [{label}] {}\n", paper.title.split_whitespace().collect::<Vec<_>>().join(" ")));
-                let names: Vec<&str> = paper.authors.split(';').map(str::trim).filter(|name| !name.is_empty()).collect();
-                let authors = if names.len() > AUTHORS_MAX { format!("{} 等 {} 人", names[..AUTHORS_MAX].join("; "), names.len()) } else { names.join("; ") };
-                let facts: Vec<String> = [("作者", authors), ("年份", paper.year.map(|y| y.to_string()).unwrap_or_default()), ("期刊", paper.journal.trim().to_string()), ("DOI", paper.doi.trim().to_string())]
-                    .into_iter()
-                    .filter(|(_, value)| !value.is_empty())
-                    .map(|(name, value)| format!("{name}：{value}"))
-                    .collect();
-                if !facts.is_empty() { out.push_str(&format!("  {}\n", facts.join("；"))) }
-                let summary = cut(&paper.abstract_text, ABSTRACT_MAX);
-                if !summary.is_empty() { out.push_str(&format!("  摘要：{summary}\n")) }
-                out.push_str(&format!(
-                    "  全文：{}\n",
-                    match paper.fulltext.as_str() {
-                        "stored" => format!("已保存，用 read_fulltext_section 按部分读（paperId 填 {label}；方法、结果、讨论、图注各是一个部分），read_fulltext 按页读，search_fulltext 在其中找原文。问到方法、实验、数据、图表这些摘要之外的细节时，先读全文里相关的部分再回答，不要只凭摘要作答。"),
-                        "textless" => format!("存了 PDF，但没有读出文字，只有上面的记录和摘要。{ABSTRACT_ONLY}"),
-                        "linked" => format!("只有全文的链接，没有保存全文，只有上面的记录和摘要。{ABSTRACT_ONLY}"),
-                        _ => format!("没有保存全文，只有上面的记录和摘要。{ABSTRACT_ONLY}"),
-                    }
-                ));
-            }
+            Thing::Paper { paper, label } => paper_note(&mut out, paper, label, None),
+            Thing::Elsewhere { paper, label, library } => paper_note(&mut out, paper, label, Some(library)),
             Thing::Library(info) => {
                 let topic: String = info.topic.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
                 out.push_str(&format!("- 文献库「{}」（ID {}）：{} 篇{}。工具带上 library（名称或 ID）就是读这个文献库。\n", info.name, info.id, info.paper_count, if topic.is_empty() { String::new() } else { format!("。主题：{topic}") }));
@@ -1078,6 +1107,42 @@ mod tests {
         assert!(super::note(&[Thing::Paper { paper: &bare, label: "P1".into() }]).contains("回答只依据摘要"));
         assert!(note.contains("文献库「根发育」（ID L7）：12 篇。主题：roots"));
         assert!(super::note(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_paper_of_another_library_is_named_where_it_is() {
+        // The two ids, and back; a paper's id may hold a `/`, a library's never does.
+        assert_eq!(elsewhere_named(&elsewhere_value("L-1", "P-9")), Some(("L-1", "P-9")));
+        assert_eq!(elsewhere_named("L-1/doi/10.1"), Some(("L-1", "doi/10.1")));
+        assert_eq!((elsewhere_named("L-1"), elsewhere_named("/P-9"), elsewhere_named("L-1/")), (None, None, None));
+        let written = token(ELSEWHERE, &elsewhere_value("L-1", "P-9"));
+        assert_eq!(written, "[@elsewhere:L-1/P-9]");
+        assert_eq!(tokens(&written)[0].named, Named::Other { kind: ELSEWHERE, value: "L-1/P-9" });
+        // Not a key of this library, whatever keys it has; and a title in 历史 reads it as a paper.
+        assert_eq!(Keys::default().paper(&tokens(&written)[0].named), None);
+        assert_eq!(readable(&format!("比较 {written} 和这篇")), "比较 @文献 和这篇");
+
+        let other = LibraryInfo { id: "L-1".into(), name: "肺纤维化".into(), ..Default::default() };
+        let mut stored = paper("P-9", "Activated PMN exosomes", "Dicker, A; Genschmer, K", Some(2019));
+        stored.fulltext = "stored".into();
+        stored.abstract_text = "Exosomes carry neutrophil elastase.".into();
+        let own = paper("P-9", "The same id in this library", "Zhang, Wei", Some(2024));
+        let find = |named: &Named| match named {
+            Named::Other { kind: ELSEWHERE, value: "L-1/P-9" } => Some(Thing::Elsewhere { paper: &stored, label: "P4".into(), library: &other }),
+            Named::Paper("Zhang2024") => Some(Thing::Paper { paper: &own, label: "P1".into() }),
+            _ => None,
+        };
+        let (text, named) = resolve(&format!("{written} 和 [@Zhang2024] 的方法有什么不同？{written}"), find, false);
+        assert_eq!(text, "[P4]（Dicker 等 2019，文献库「肺纤维化」） 和 [P1]（Zhang 2024） 的方法有什么不同？[P4]（Dicker 等 2019，文献库「肺纤维化」）");
+        // Once each, and the same id in the two libraries is two papers.
+        assert_eq!(named.len(), 2);
+        let note = super::note(&named);
+        assert!(note.contains("- [P4] Activated PMN exosomes\n  这篇在用户的另一个文献库「肺纤维化」里"), "{note}");
+        // Read by its label as any paper of the conversation, and nothing asks for a copy.
+        assert!(note.contains("paperId 填 P4") && note.contains("摘要：Exosomes carry neutrophil elastase."), "{note}");
+        assert!(!note.contains("copy_papers") && !note.contains("search_shelf"), "{note}");
+        // The library's own paper is told as it was.
+        assert!(note.contains("- [P1] The same id in this library\n  作者：Zhang, Wei；年份：2024\n"), "{note}");
     }
 
     #[test]

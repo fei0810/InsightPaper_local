@@ -666,10 +666,29 @@ impl Workspace {
             return;
         }
         // A conversation read at its end stays there while its lines settle to the new width; one opened at a thing said stays at that.
-        let at_bottom = chat.goto.is_none() && chat.scroll.offset().y <= -chat.scroll.max_offset().height + px(40.);
+        let at_bottom = chat.goto.is_none() && chat.at_end();
         chat.drawn_width = width;
         if at_bottom { chat.scroll.scroll_to_bottom() }
         cx.notify();
+    }
+
+    /// The conversation was wheeled by the person (#785): once it left its end, what arrives is no longer followed
+    /// there, and back at its end it is again. The wheel has moved the scroll by now (the scroll's own listener is
+    /// heard first), so however little it moved counts: a slow scroll back is not fetched to the end between two
+    /// pieces of an answer, as one judged by `Chat::at_end`'s margin alone would be. While a scroll to the bottom
+    /// waits for its layout the offset says nothing yet: the wheel's own direction does, a turn back being a leave.
+    pub(crate) fn chat_wheel(&mut self, talk: Talk, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let chat = lib.chat_mut(talk);
+        let turned_back = match event.delta {
+            ScrollDelta::Pixels(delta) => delta.y > px(1.),
+            ScrollDelta::Lines(delta) => delta.y > 0.,
+        };
+        let back = if chat.scroll.bottom_wanted() { turned_back } else { chat.scroll.offset().y > -chat.scroll.max_offset().height + px(1.) };
+        if back != chat.back {
+            chat.back = back;
+            cx.notify();
+        }
     }
 
     /// Carry out a change to the review of the conversation with the library, and read the record again.
@@ -1161,9 +1180,16 @@ impl Workspace {
                 .into_any_element()
         } else {
             // The scroll is the page's (the wheel works anywhere over it, the bar is at its edge); what was said keeps to the reading column in it.
-            let said = div().id(SharedString::from(format!("chat-{side}"))).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&chat.scroll).px(px(side_pad)).py(px(14.)).gap(px(14.)).children(self.render_messages(talk, chat, review, cx));
+            let said = div().id(SharedString::from(format!("chat-{side}"))).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&chat.scroll).px(px(side_pad)).py(px(14.)).gap(px(14.))
+                .on_scroll_wheel(cx.listener(move |this, event: &ScrollWheelEvent, _, cx| this.chat_wheel(talk, event, cx)))
+                .children(self.render_messages(talk, chat, review, cx));
+            // Read further up while it answers, the answer is not followed (#785): the way back to it, as 圆桌's record has one.
+            let behind = chat.busy && !chat.at_end();
             // A long conversation is gone through by its bar (#567), in the margin: the padding at its sides is never less than the bar's strip.
-            div().relative().flex().flex_col().flex_1().min_h_0().child(said).child(crate::scrollbar::scrollbar(SharedString::from(format!("chat-bar-{side}")), chat.scroll.clone())).into_any_element()
+            div().relative().flex().flex_col().flex_1().min_h_0().child(said).child(crate::scrollbar::scrollbar(SharedString::from(format!("chat-bar-{side}")), chat.scroll.clone()))
+                .when(behind, |d| d.child(div().absolute().bottom(px(10.)).left_0().right_0().flex().justify_center()
+                    .child(ui::secondary_button(SharedString::from(format!("chat-follow-{side}")), t("↓ 回到最新回答")).h(text_px(26.)).text_size(text_px(12.)).on_click(self.on(Cmd::ChatEnd(talk), cx)))))
+                .into_any_element()
         };
 
         // The papers behind the scope line can be looked through: in a conversation whose material was built, or before the first question.

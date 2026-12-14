@@ -245,6 +245,9 @@ const CALLER_ROOM: f32 = 240.;
 /// The invitation to star the project in the other corner, and the room left under the cards to scroll past it.
 const STAR_WIDTH: f32 = 340.;
 const STAR_ROOM: f32 = 120.;
+/// The room left under the libraries to scroll the last of them clear of the assistant's button (#783): a shelf
+/// longer than the window ends under the button otherwise.
+const BUTTON_ROOM: f32 = wisp_core::floating::BUTTON + CORNER_GAP + 12.;
 
 /// In the home page's list, how wide the column of names is and the one that says when a library was opened
 /// (or that it is still answering), before the text's scale.
@@ -504,6 +507,7 @@ impl Workspace {
         };
         // What ended in a library left at work, once there is something (`bell.rs`).
         let bell = self.render_bell(cx);
+        let find_tip = tf!("搜索所有文献库的文献 {}", "Search the papers of every library {}", crate::shortcuts::shown("palette", cx)).trim_end().to_string();
         let page = div()
             .id("home")
             .flex_1()
@@ -541,6 +545,9 @@ impl Workspace {
                                     // Only while a newer release is on offer.
                                     .when_some(new_version, |d, version| d.child(ui::primary_button("home-update", tf!("新版本 {version}", "New version {version}")).h(text_px(28.)).px(px(10.)).rounded_full().text_size(text_px(12.)).on_click(self.on(Cmd::OpenSettings(SettingsPage::About), cx))))
                                     .children(bell)
+                                    // A paper of any library, found by a few letters (#783): the palette, which on this page looks through
+                                    // every library on the shelf. The first of the row: finding comes before the places to go.
+                                    .child(ui::ghost_button("home-find", Some("search"), None).tooltip(ui::tip(find_tip)).on_click(self.on(Cmd::Palette, cx)))
                                     // 教程: the tutorials of the project page, read here (`tutorial.rs`). Beside the bell, apart from the switch after it.
                                     .child(ui::ghost_button("home-tutorials", Some("book-open"), None).tooltip(ui::tip(t("教程"))).on_click(self.on(Cmd::Tutorial(crate::tutorial::Do::Open), cx)))
                                     // 收藏 of every library together (`collected.rs`): the star after the book, the last of the three that open something to read.
@@ -571,8 +578,9 @@ impl Workspace {
                         Some(rows) => rows,
                         None => div().flex().flex_wrap().gap(px(16.)).children(cards).child(new_card),
                     })
-                    // Room under the last cards to scroll them clear of the invitation in the corner.
-                    .when(self.star_ask, |d| d.pb(px(STAR_ROOM))),
+                    // Room under the last libraries to scroll them clear of what stands in the corners: the assistant's
+                    // button always, the invitation while it is on show.
+                    .pb(px(if self.star_ask { STAR_ROOM } else { BUTTON_ROOM })),
             )
             ;
         // Asked once, after days of use, where the person is between libraries; it stays until answered (`settings::star_due`).
@@ -624,6 +632,9 @@ impl Workspace {
             .cursor_pointer()
             .hover(|s| s.opacity(0.9))
             .tooltip(ui::tip(t("助手")))
+            // Over a library where the shelf is longer than the window (#783): the pointer is the button's alone, so a
+            // click opens the assistant and the row under it is neither lit nor opened.
+            .occlude()
             .on_click(self.on(Cmd::Draft(crate::draft::Do::Begin), cx))
             .child(ui::icon("sparkle", 20., Theme::on_accent()));
         div()
