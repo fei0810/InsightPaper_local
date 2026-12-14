@@ -2677,6 +2677,11 @@ fn fetch_pdf(store: &mut Store, paper: &Paper, look_only: bool, fetch: Fetch, do
 /// `fetch_pdf`, with an address to try before the indexes are asked: the PDF a publisher's page names
 /// (`import_url`). What came of it is among the reasons when nothing else is had either.
 fn fetch_pdf_from(store: &mut Store, paper: &Paper, first: Option<openaccess::Candidate>, look_only: bool, fetch: Fetch, download: Download) -> Result<Value> {
+    // Its requests go the way full texts are fetched (设置 › 网络), not the way everything else does.
+    sources::for_fulltext(|| fetch_pdf_as_set(store, paper, first, look_only, fetch, download))
+}
+
+fn fetch_pdf_as_set(store: &mut Store, paper: &Paper, first: Option<openaccess::Candidate>, look_only: bool, fetch: Fetch, download: Download) -> Result<Value> {
     let mut row = json!({"paperId": paper.id, "title": paper.title});
     let mut failures = vec![];
     if let Some(first) = first.as_ref().filter(|_| !look_only) && try_candidate(store, paper, first, download, &mut row, &mut failures)? { return Ok(row) }
@@ -4402,6 +4407,19 @@ pub(crate) mod tests {
         let refused = |_: &str| -> Result<Vec<u8>, String> { Err("link.springer.com 返回 HTTP 403。".into()) };
         let failed = super::call(&root, "find_pdf", &json!({"paperId": third.id}), &open, &refused).unwrap();
         assert_eq!(failed["papers"][0]["reason"], "Springer：link.springer.com 返回 HTTP 403；拿不到文件时，可以在浏览器里打开文献的链接下载，再把 PDF 拖进窗口。");
+        // Every request of it, the indexes' and the file's, is one of a search for a full text (`sources::for_fulltext`:
+        // the way set for those is the one it goes), and nothing after it is.
+        let marked = std::cell::Cell::new((0, 0));
+        let asked = |_: &str| -> Result<String, String> {
+            marked.set((marked.get().0 + sources::fetching_fulltext() as usize, marked.get().1));
+            open("")
+        };
+        let fetched = |_: &str| -> Result<Vec<u8>, String> {
+            marked.set((marked.get().0, marked.get().1 + sources::fetching_fulltext() as usize));
+            Err("link.springer.com 返回 HTTP 403。".into())
+        };
+        super::call(&root, "find_pdf", &json!({"paperId": third.id}), &asked, &fetched).unwrap();
+        assert!(marked.get().0 >= 1 && marked.get().1 >= 1 && !sources::fetching_fulltext(), "{:?}", marked.get());
         std::fs::remove_dir_all(root).ok();
     }
 

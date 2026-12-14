@@ -44,7 +44,7 @@
 
 取它的办法是一段提示词：「设置 › 自定义 › 插件」里点开 `browser`，复制配置提示词，交给 WispTerm、Claude Code 这类能在本机运行命令的助手。它照插件自带的 [`SETUP.md`](../plugins/browser/SETUP.md) 做：把四个文件下载到 `plugins/browser/`，确认 Python 3 和浏览器，问你怎么访问学校的资源并写进 `work/config.json`，试运行，请你在打开的浏览器窗口里登录。之后回到「插件」页打开它的开关。更新也是把同一段提示词再交给它一次。
 
-它给助手九个工具：`browser_open`、`browser_follow`、`browser_read`、`browser_tabs`、`browser_close`、`browser_screenshot` 不询问（去看一个网页，网页给的 PDF 下载到工作文件夹，用完的标签页关掉）；`browser_click`、`browser_type`、`browser_js` 每次询问（会在网站上留下东西）。密码、验证码它不填，人机验证的页面它不碰（停下来请你做），可执行文件它不留。它也是一个用纯标准库 Python 写的、比 `execute_code` 复杂一些的插件样例：一个入口按 `WISP_TOOL` 分发九个工具，状态放在工作文件夹里。细节见它的 [README](../plugins/browser/README.md)。
+它给助手九个工具：`browser_open`、`browser_follow`、`browser_read`、`browser_tabs`、`browser_close`、`browser_screenshot` 不询问（去看一个网页，网页给的 PDF 下载到工作文件夹，用完的标签页关掉）；`browser_click`、`browser_type`、`browser_js` 每次询问（会在网站上留下东西）。密码、验证码它不填，人机验证的页面它不碰（停下来请你做），可执行文件它不留。它的浏览器走不走代理照「设置 › 网络 › 查找全文的代理」（默认不走，出版商看到的是校园网），`work/config.json` 的 `args` 里写了代理参数时照那里的。查找全文没取到的文献，结果里有「用浏览器取全文」，点一下就把那一篇交给助手用它去取。它也是一个用纯标准库 Python 写的、比 `execute_code` 复杂一些的插件样例：一个入口按 `WISP_TOOL` 分发九个工具，状态放在工作文件夹里。细节见它的 [README](../plugins/browser/README.md)。
 
 ## Python 与 R
 
@@ -166,6 +166,7 @@ plugins/
 | `WISP_PYTHON`、`WISP_RSCRIPT` | 「Python 与 R」里指定的解释器；没指定时是 `python3`（Windows 上是 `python`）和 `Rscript`。 |
 | `WISP_PIP_INDEX`、`WISP_CRAN_MIRROR`、`WISP_BIOC_MIRROR` | 三个镜像，没设时为空。设了 pip 的镜像时 `PIP_INDEX_URL` 也已设好，pip 自己会用；R 的两个要由插件交给 R（`options(repos = …)`、`options(BioC_mirror = …)`，自带插件使用 `runtime.R` 设置）。 |
 | `WISP_R_LIBRARY` | R 包的位置，没设时为空；设了时 `R_LIBS_USER` 也是它。 |
+| `WISP_FULLTEXT_PROXY` | 「设置 › 网络 › 查找全文的代理」此刻的值，给自己去取全文的插件用：`direct` 是不走代理（即使系统开着代理），一个地址（`http://…`、`socks5://…`）是走它，空的是没有设置，照程序自己的习惯。 |
 | `PYTHONIOENCODING`、`PYTHONUTF8` | 设为 UTF-8，Python 写的插件在 Windows 上不用自己处理编码。 |
 
 上面那个数字数的插件，`count.py` 只有几行：

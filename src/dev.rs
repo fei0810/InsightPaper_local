@@ -1478,6 +1478,11 @@ impl Workspace {
                     self.dev_complete_many(arg, window, cx);
                     return;
                 }
+                // 用浏览器取全文 on the first paper the round found no open copy of, or on the `<n>`-th of its rows (`fetch-browser:<n>`).
+                "fetch-browser" => self.lib.as_ref().and_then(|lib| lib.fetching.as_ref()).and_then(|run| match arg.parse::<usize>() {
+                    Ok(n) => run.rows.get(n),
+                    Err(_) => run.rows.iter().find(|row| row.outcome != "saved"),
+                }).map(|row| Cmd::BrowserFetch(row.paper_id.clone())),
                 // A network-free preview of a mixed batch in an isolated demo library.
                 "fetch-preview" => {
                     let Some(lib) = self.lib.as_mut() else { return };

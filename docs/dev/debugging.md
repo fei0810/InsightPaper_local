@@ -131,7 +131,7 @@ What a frame spends now, in the scene with the conversation and its notes (`samp
 
 ## Progress previews
 
-Progress previews in an isolated demo library, without network requests or imported files: `fetch-preview` / `fetch-preview:empty|stopped|complete`, `import-preview` / `import-preview:complete`, and `zotero-preview` / `zotero-preview:complete`. Use `fetched`, `report`, or `zotero-report` to open each live dialog; delayed preview steps can exercise updates while a dialog stays open. These only populate in-memory progress state in debug builds.
+Progress previews in an isolated demo library, without network requests or imported files: `fetch-preview` / `fetch-preview:empty|stopped|complete`, `import-preview` / `import-preview:complete`, and `zotero-preview` / `zotero-preview:complete`. Use `fetched`, `report`, or `zotero-report` to open each live dialog; `fetch-browser` (or `fetch-browser:<n>`, the n-th row) presses 用浏览器取全文 on a paper the round found no file for, which needs the browser plugin in the plugins folder and switched on (`"pluginsOn":["browser"]`); delayed preview steps can exercise updates while a dialog stays open. These only populate in-memory progress state in debug builds.
 
 ## The release check
 

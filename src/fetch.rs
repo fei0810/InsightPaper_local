@@ -1,7 +1,9 @@
 //! 查找全文: the open full texts of the papers that have none, fetched a few at a time (`FetchRun`). It is one
-//! of the runs that go on when the library is left (`works.rs`).
+//! of the runs that go on when the library is left (`works.rs`). A paper it found no open copy of can be handed to the
+//! library's assistant, to fetch with the browser plugin where that is switched on (`fetch_by_browser`).
 
-use crate::app::Workspace;
+use crate::app::{Page, Talk, Workspace};
+use crate::commands::Cmd;
 use crate::i18n::t;
 use gpui::*;
 use wisp_core::model::*;
@@ -95,6 +97,41 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether a paper can be handed to the assistant to fetch with the browser: the plugin is switched on, an open
+    /// copy was looked for and not had, and it still has no file. The open copies come first: they cost a publisher nothing.
+    pub(crate) fn browser_fetchable(&self, paper: &str) -> bool {
+        let Some(lib) = self.lib.as_ref().filter(|lib| !lib.info.draft) else { return false };
+        self.browser_on()
+            && lib.fetching.as_ref().is_some_and(|run| run.rows.iter().any(|row| row.paper_id == paper && row.outcome != "saved"))
+            && lib.paper(paper).is_some_and(|paper| matches!(paper.fulltext.as_str(), "missing" | "linked"))
+    }
+
+    /// 用浏览器取全文: the library's assistant is asked to fetch one paper with the browser plugin, in the words the
+    /// person's box would have (`browser::fetch_question`), and its page is gone to. It is asked in a new conversation,
+    /// unless nothing was said in the one there; while an answer is on its way the question waits its turn in that
+    /// conversation instead, so two papers are fetched one after the other in the one browser window.
+    pub(crate) fn fetch_by_browser(&mut self, paper: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.browser_on() { return self.fail(t("浏览器插件没有启用：在设置 › 自定义 › 插件里打开它。"), cx) }
+        let Some(lib) = self.lib.as_ref().filter(|lib| !lib.info.draft) else { return };
+        let Some(found) = lib.paper(&paper) else { return };
+        let named = lib.keys.key(&paper).map(wisp_core::mention::paper_token).unwrap_or_else(|| format!("“{}”", crate::ui::one_line(&found.title)));
+        let question = wisp_core::browser::fetch_question(&named, &found.doi, &found.pmid, crate::i18n::is_english());
+        if self.modal.is_some() { self.run(Cmd::CloseModal, window, cx) }
+        if lib_busy(self) {
+            if let Some(lib) = self.lib.as_mut() { lib.library_chat.queue_apart(question) }
+            // With no answer on its way (a question that could not go waits), the first of them is asked now, as the box's Enter has it.
+            self.send_queued(Talk::Library, cx);
+        } else {
+            self.cite_check_room(window, cx);
+            if !self.send_question(Talk::Library, Some((question.clone(), vec![], vec![])), None, cx) {
+                // Why it did not go is said over the box (no model set up): the words wait in it, where nothing else is written.
+                if let Some(lib) = self.lib.as_ref().filter(|lib| lib.library_chat.input.read(cx).text().trim().is_empty()) { lib.library_chat.input.update(cx, |input, cx| input.set_text(&question, cx)) }
+            }
+        }
+        self.run(Cmd::SetPage(Page::Ask), window, cx);
+        cx.notify();
+    }
+
     /// Ask about the next paper of the round, and about the one after it once this is answered.
     fn fetch_next(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
@@ -137,6 +174,11 @@ impl Workspace {
             this.fetch_next(id, cx);
         });
     }
+}
+
+/// Whether the library's conversation is answering, or has questions that wait: one more waits behind them.
+fn lib_busy(this: &Workspace) -> bool {
+    this.lib.as_ref().is_some_and(|lib| lib.library_chat.busy || !lib.library_chat.queued.is_empty())
 }
 
 #[cfg(test)]

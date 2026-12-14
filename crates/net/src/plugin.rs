@@ -86,7 +86,8 @@ pub fn drawing(run: &Run, args: &Value, env: &[(String, String)], call: &str) ->
 fn started(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Result<String, String> {
     let line = run.command_line();
     let mut command = shell(&line);
-    command.current_dir(&run.dir).envs(env.iter().map(|(name, value)| (name, value)));
+    // The way full texts are fetched is said as it is now, not as it was when `env` was made: a plugin that fetches one keeps to it.
+    command.current_dir(&run.dir).envs(env.iter().map(|(name, value)| (name, value))).env(plugin::FULLTEXT_PROXY, crate::fulltext_proxy());
     supervise(command, &line, args.to_string(), run.timeout, call, &|| false)
 }
 

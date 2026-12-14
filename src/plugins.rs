@@ -292,6 +292,11 @@ impl Workspace {
         self.plugins.iter().find(|plugin| plugin.folder == browser::FOLDER)
     }
 
+    /// The browser plugin is here, has tools and is switched on: the assistant can be asked to fetch with it (`fetch_by_browser`).
+    pub(crate) fn browser_on(&self) -> bool {
+        self.plugin_on(browser::FOLDER) && self.browser_plugin().is_some_and(|plugin| !plugin.tools.is_empty())
+    }
+
     pub(crate) fn copy_of_bridge(&mut self, what: Copied, cx: &mut Context<Self>) {
         let (text, said) = match what {
             Copied::Commands => (bridge::commands(cfg!(target_os = "windows")), t("已复制命令")),
@@ -508,7 +513,7 @@ impl Workspace {
             step(1, installed.is_some(), t("把配置提示词交给能在本机运行命令的助手"), t("WispTerm、Claude Code 这类工具都可以。它会从 Wisp Study 的 GitHub 仓库把插件取到你的插件文件夹里，找到浏览器，问你怎么访问学校的资源，写好配置并试运行。"), Some(button("browser-copy", t("复制提示词")).on_click(self.on(Cmd::Custom(Do::CopyBrowserPrompt), cx)).into_any_element()), Some(prompt.into_any_element())),
             step(2, false, t("在打开的浏览器窗口里登录"), t("配置时会打开一个单独的浏览器窗口，和你平时的浏览器互不相干。在里面把学校的图书馆或 WebVPN、文献求助站点各登录一次，密码只由你自己输入。助手只碰得到在这个窗口里登录过的网站。"), None, None),
             step(3, on, t("启用插件"), switch_step, open, None),
-            step(4, false, t("在对话里用"), t("对助手说「这篇学校应该订了，用浏览器把全文取回来」「到求助站点看看这篇有没有人应助」。打开网页、读页面不询问；点按钮、填字、运行脚本之前每次都先问你。"), None, None),
+            step(4, false, t("在对话里用"), t("「查找全文」没找到开放版本的文献，结果里和它的 PDF 页上有「用浏览器取全文」，点一下就交给助手。也可以直接对助手说「这篇学校应该订了，用浏览器把全文取回来」「到求助站点看看这篇有没有人应助」。打开网页、读页面不询问；点按钮、填字、运行脚本之前每次都先问你。"), None, None),
         ];
         div().flex().flex_col().flex_none().w_full().gap(px(22.))
             .child(header)
