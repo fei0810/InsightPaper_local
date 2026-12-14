@@ -57,6 +57,28 @@ pub fn prompt(plugins: &Path, os: &str, english: bool) -> String {
     }
 }
 
+/// What the person's box would say to have one paper fetched with the browser, when 查找全文 found no open copy of it:
+/// the paper as `@` names it (`paper`), the number its publisher's page is reached by, and the tools by name, since
+/// which ones is the whole of the request. One paper to a question: publishers shut an institution out for batches.
+pub fn fetch_question(paper: &str, doi: &str, pmid: &str, english: bool) -> String {
+    let (doi, pmid) = (doi.trim(), pmid.trim());
+    if english {
+        let way = match (doi.is_empty(), pmid.is_empty()) {
+            (false, _) => format!("Its DOI is {doi}: open it with browser_open"),
+            (true, false) => format!("It has no DOI; its PMID is {pmid}: open https://pubmed.ncbi.nlm.nih.gov/{pmid}/ with browser_open and go on to the publisher's page from there"),
+            (true, true) => "It has no DOI or PMID: find its page at the publisher by its title, with browser_open".to_string(),
+        };
+        format!("Fetch the full text of {paper} with the browser. No open-access copy was found, and my institution may subscribe to it. {way}, find the PDF on the page and download it, then attach the file to this paper with import_pdf. Only this one paper. Where a page wants a sign-in or a check, stop and tell me: I do that myself in the browser window.")
+    } else {
+        let way = match (doi.is_empty(), pmid.is_empty()) {
+            (false, _) => format!("它的 DOI 是 {doi}：用 browser_open 打开"),
+            (true, false) => format!("它没有 DOI，PMID 是 {pmid}：用 browser_open 打开 https://pubmed.ncbi.nlm.nih.gov/{pmid}/ ，从那里去出版商的页面"),
+            (true, true) => "它没有 DOI 和 PMID：用 browser_open 按题目找到它在出版商那里的页面".to_string(),
+        };
+        format!("用浏览器把 {paper} 的全文取回来。开放获取的渠道没有找到它，我所在的机构可能订阅了。{way}，在页面上找到 PDF 下载下来，再用 import_pdf 把文件附到这篇文献上。只取这一篇。页面要登录、要验证时停下来告诉我，我在那个浏览器窗口里自己做。")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +118,8 @@ mod tests {
             declared.sort();
             assert_eq!(declared, known);
             assert_eq!(tools.len(), 8);
+            // The proxy for full texts is one the program reads when it starts the browser.
+            assert!(PROGRAM.contains(plugin::FULLTEXT_PROXY));
             for tool in &tools {
                 assert_eq!(tool.command, "{python} browser.py", "{}", tool.name);
                 assert!(tool.description.chars().count() > 30 && tool.input_schema["type"] == "object", "{}", tool.name);
@@ -106,6 +130,23 @@ mod tests {
             // Its page can try the one that needs no page open.
             assert!(tools.iter().find(|tool| tool.name == "browser_tabs").unwrap().example.is_some());
         }
+    }
+
+    #[test]
+    fn the_question_names_the_paper_its_number_and_tools_there_are() {
+        let (_, _, tools, _) = plugin::parse(MANIFEST, "macos").unwrap();
+        assert!(tools.iter().any(|tool| tool.name == "browser_open"));
+        assert!(crate::tools::catalog().iter().any(|tool| tool.name == "import_pdf" && tool.input_schema["properties"]["paperId"].is_object()));
+        for english in [false, true] {
+            let asked = fetch_question("[@lee2020]", " 10.1000/abc ", "123", english);
+            assert!(asked.contains("[@lee2020]") && asked.contains("10.1000/abc") && asked.contains("browser_open") && asked.contains("import_pdf"), "{asked}");
+            // The DOI is the way in when there is one; the PMID only without it.
+            assert!(!asked.contains("pubmed") && !asked.contains("10.1000/abc ："), "{asked}");
+            assert!(fetch_question("[@lee2020]", "", "123", english).contains("https://pubmed.ncbi.nlm.nih.gov/123/"));
+            let bare = fetch_question("“A title”", "", "", english);
+            assert!(bare.contains("“A title”") && bare.contains("browser_open") && !bare.contains('{'), "{bare}");
+        }
+        assert!(fetch_question("[@lee2020]", "10.1000/abc", "", false).contains("只取这一篇") && fetch_question("[@lee2020]", "10.1000/abc", "", true).contains("Only this one paper"));
     }
 
     #[test]

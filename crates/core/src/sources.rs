@@ -123,6 +123,32 @@ pub fn out_of_time(reasons: &mut Vec<String>) -> bool {
 }
 
 thread_local! {
+    /// Whether the work on this thread is looking for a paper's full text (`for_fulltext`).
+    static FULLTEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `work` as the search for a paper's full text that it is: the indexes asked where an open copy is, and the
+/// file fetched. `wisp_net` sends the requests of this thread the way the settings have full texts fetched
+/// (`Settings::fulltext_route`: with no proxy unless the person says otherwise), whatever everything else goes
+/// through: a publisher lets a campus in by its addresses, and a proxy shows it another. Like `within`, it is
+/// this thread's, so it reaches through the `Fetch` and `Download` a front end handed in.
+pub fn for_fulltext<T>(work: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FULLTEXT.with(|fulltext| fulltext.set(self.0))
+        }
+    }
+    let _restore = Restore(FULLTEXT.with(|fulltext| fulltext.replace(true)));
+    work()
+}
+
+/// Whether the requests of this thread are a search for a full text (`for_fulltext`).
+pub fn fetching_fulltext() -> bool {
+    FULLTEXT.with(|fulltext| fulltext.get())
+}
+
+thread_local! {
     /// Who hears how far the search on this thread is (`reporting`); nobody most of the time.
     static REPORT: std::cell::RefCell<Option<Box<dyn Fn(usize, usize)>>> = const { std::cell::RefCell::new(None) };
 }

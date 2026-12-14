@@ -318,6 +318,8 @@ pub enum Cmd {
     OpenPaperIn(String, String),
     /// Look for the open full text of one paper, or of every paper of the current list that has no PDF.
     FindPdfs(Option<String>),
+    /// 用浏览器取全文: a paper no open copy was found of is handed to the library's assistant, to fetch with the browser plugin.
+    BrowserFetch(String),
     /// The PDFs other libraries hold of papers without one here (`elsewhere.rs`).
     Elsewhere(crate::elsewhere::Do),
     StopFetch,
@@ -1431,6 +1433,7 @@ impl Workspace {
             }
             Cmd::OpenPaperIn(library, paper) => self.open_paper_in(library, paper, window, cx),
             Cmd::FindPdfs(only) => self.fetch_start(only, cx),
+            Cmd::BrowserFetch(paper) => self.fetch_by_browser(paper, window, cx),
             Cmd::Elsewhere(what) => self.run_elsewhere(what, window, cx),
             Cmd::StopFetch => {
                 if let Some(run) = self.lib.as_mut().and_then(|lib| lib.fetching.as_mut()) {

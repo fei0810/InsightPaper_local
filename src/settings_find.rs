@@ -138,6 +138,7 @@ const ROWS: &[Entry] = &[
     Entry { label: "Wisp Bridge", context: None, page: Customize, within: Within::Custom(Tab::Plugins), words: "browser extension plugin 插件 扩展 浏览器 userscript Tampermonkey 油猴 机构 校园网 全文 下载" },
     on("代理地址", Network, "proxy VPN 代理 翻墙 network 网络"),
     on("连接测试", Network, "test connection reach 测试 连接"),
+    on("查找全文的代理", Network, "proxy direct full text PDF publisher campus 代理 直连 全文 出版商 校园网 机构 订阅 浏览器"),
     on("联系邮箱", Network, "email contact PubMed Crossref 邮箱"),
     on("文献数据库", Network, "NCBI API key PubMed Europe PMC 数据库"),
     on("手机连接", Phone, "phone iPhone Android mobile 手机 移动 远程 remote"),

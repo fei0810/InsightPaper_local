@@ -30,6 +30,10 @@ use std::time::SystemTime;
 /// The file that makes a folder a plugin.
 pub const FILE: &str = "plugin.json";
 
+/// The variable a run is told the proxy for full texts by (设置 › 网络 › 查找全文): `direct` for none at all, an
+/// address, or empty when nothing is set. It is `wisp_net` that sets it, with what holds when the run starts.
+pub const FULLTEXT_PROXY: &str = "WISP_FULLTEXT_PROXY";
+
 /// The plugin that comes with the app, by its folder: it runs code the assistant wrote.
 pub const BUILTIN: &str = "execute_code";
 

@@ -640,6 +640,11 @@ impl Chat {
         self.queued.push(queued);
     }
 
+    /// A question that is not the box's joins those that wait, with its words alone: what the box holds stays the box's.
+    pub(crate) fn queue_apart(&mut self, text: String) {
+        self.queued.push(Queued { id: CHAT_KEYS.fetch_add(1, Ordering::Relaxed), text, attachments: vec![], quotes: vec![], passages: vec![], documents: vec![], pastes: vec![] });
+    }
+
     /// Have the context built again with the next question. The labels
     /// stay what they were: the answers already given use them.
     pub(crate) fn forget_context(&mut self) {

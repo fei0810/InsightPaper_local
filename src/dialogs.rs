@@ -347,6 +347,7 @@ impl Workspace {
                     "not_found" => 1,
                     _ => 2,
                 });
+                let by_browser = self.browser_on();
                 let listed: Vec<AnyElement> = rows
                     .into_iter()
                     .map(|(i, row)| {
@@ -356,22 +357,34 @@ impl Workspace {
                             "not_found" => (t("未找到可下载地址"), Theme::warning()),
                             _ => (t("下载失败"), Theme::danger()),
                         };
+                        // No open copy of it: with the browser plugin switched on, the assistant can fetch it through what the
+                        // person's institution subscribes to. The row under the button opens the paper: the button takes its click.
+                        let by_browser = (by_browser && row.outcome != "saved" && lib.paper(&row.paper_id).is_some_and(|paper| matches!(paper.fulltext.as_str(), "missing" | "linked"))).then(|| {
+                            let ask = Cmd::BrowserFetch(row.paper_id.clone());
+                            ui::secondary_button(("fetched-browser", i), t("用浏览器取全文")).occlude().tooltip(ui::tip(t("交给助手：它在浏览器插件的窗口里打开这篇文献，经你所在机构的订阅把 PDF 取回来。一次一篇；点按钮、填字之前每次先问你，要登录时请你自己来。")))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.run(ask.clone(), window, cx);
+                                }))
+                        });
                         div()
                             .id(("fetched", i))
                             .flex()
-                            .flex_col()
                             .flex_none()
-                            .gap(px(4.))
+                            .items_center()
+                            .gap(px(12.))
                             .px(px(10.))
                             .py(px(10.))
                             .rounded(px(8.))
                             .cursor_pointer()
                             .hover(|s| s.bg(Theme::hover()))
                             .on_click(self.on(Cmd::OpenImported(row.paper_id.clone()), cx))
-                            .child(div().line_height(text_px(20.)).child(row.title.clone()))
-                            .child(div().flex().items_center().gap(px(5.)).text_size(text_px(12.)).line_height(text_px(17.)).text_color(color)
-                                .child(ui::icon(if row.outcome == "saved" { "check" } else { "info" }, 12., color)).child(state))
-                            .when(!row.detail.is_empty(), |d| d.child(div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(crate::i18n::reasons(&row.detail))))
+                            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(4.))
+                                .child(div().line_height(text_px(20.)).child(row.title.clone()))
+                                .child(div().flex().items_center().gap(px(5.)).text_size(text_px(12.)).line_height(text_px(17.)).text_color(color)
+                                    .child(ui::icon(if row.outcome == "saved" { "check" } else { "info" }, 12., color)).child(state))
+                                .when(!row.detail.is_empty(), |d| d.child(div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(crate::i18n::reasons(&row.detail)))))
+                            .children(by_browser)
                             .into_any_element()
                     })
                     .collect();

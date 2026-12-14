@@ -44,6 +44,34 @@ pub fn set_proxy(address: &str) {
     *PROXY.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = address.trim().to_string();
 }
 
+/// The way the search for a paper's full text goes, from the settings (`Settings::fulltext_route`), as a request's
+/// own proxy is said: `direct`, empty for the global one, or an address. Never set, it is `direct`, as the settings
+/// have it until they are changed.
+static FULLTEXT: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Set the way the requests of a search for a full text go (`sources::for_fulltext`).
+pub fn set_fulltext_proxy(route: &str) {
+    *FULLTEXT.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(route.trim().to_string());
+}
+
+fn fulltext_route() -> String {
+    FULLTEXT.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone().unwrap_or_else(|| wisp_core::settings::DIRECT.to_string())
+}
+
+/// The proxy a search for a full text takes, for a program that fetches one in its own way (a plugin's browser,
+/// told through `plugin::FULLTEXT_PROXY`): `direct` for none at all, an address, or empty where nothing is set
+/// for it nor for everything, which leaves the program to its own habit.
+pub fn fulltext_proxy() -> String {
+    let route = fulltext_route();
+    if route.is_empty() { PROXY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() } else { route }
+}
+
+/// The proxy setting the requests of this thread take as their own: a search for a full text has one
+/// (`sources::for_fulltext`); anything else goes by the global one.
+fn own_route() -> String {
+    if sources::fetching_fulltext() { fulltext_route() } else { String::new() }
+}
+
 /// Who the literature databases are told is asking, from the settings (`Settings::contact`).
 static CONTACT: std::sync::RwLock<Contact> = std::sync::RwLock::new(Contact { email: String::new(), ncbi_key: String::new() });
 
@@ -130,10 +158,11 @@ const HURRIED_ANSWER: Duration = Duration::from_secs(30);
 /// pasted address) gets no more than what is left of it, and does not wait two minutes for a host that holds
 /// the connection without a word; once the time is up nothing is asked.
 fn timed_agent(own: Duration) -> Result<ureq::Agent, String> {
+    let route = own_route();
     match wisp_core::sources::time_left() {
-        None => agent(Some(own), ""),
+        None => agent(Some(own), &route),
         Some(left) if left.is_zero() => Err(format!("{}。", wisp_core::sources::TIME_UP)),
-        Some(left) => patient_agent(Some(own.min(left)), "", HURRIED_ANSWER.min(left)),
+        Some(left) => patient_agent(Some(own.min(left)), &route, HURRIED_ANSWER.min(left)),
     }
 }
 
@@ -939,6 +968,58 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
         assert!(received.starts_with("POST /v1/responses "), "{received}");
         assert!(received.to_lowercase().contains("authorization: bearer test-key"));
         assert_eq!((request.body["store"].as_bool(), request.body["input"][0]["content"].as_str()), (Some(false), Some("你好")));
+    }
+
+    /// A search for a full text goes the way set for it, and nothing else does.
+    #[test]
+    fn a_full_text_is_fetched_its_own_way() {
+        // Never set, it is no proxy at all; a program that fetches in its own way is told the same.
+        assert_eq!((fulltext_route().as_str(), fulltext_proxy().as_str(), own_route().as_str()), ("direct", "direct", ""));
+        assert_eq!(sources::for_fulltext(own_route), "direct");
+        // A proxy that grants the tunnel it is asked for and answers inside it itself: the paper's host resolves nowhere.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut read_head = || {
+                let mut received = vec![];
+                let mut buffer = [0u8; 4096];
+                while !String::from_utf8_lossy(&received).ends_with("\r\n\r\n") {
+                    let n = stream.read(&mut buffer).unwrap();
+                    if n == 0 { break }
+                    received.extend_from_slice(&buffer[..n]);
+                }
+                String::from_utf8_lossy(&received).to_string()
+            };
+            let asked = read_head();
+            let mut stream = stream;
+            stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").unwrap();
+            let mut received = vec![];
+            let mut buffer = [0u8; 4096];
+            while !String::from_utf8_lossy(&received).ends_with("\r\n\r\n") {
+                let n = stream.read(&mut buffer).unwrap();
+                if n == 0 { break }
+                received.extend_from_slice(&buffer[..n]);
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\n%PDF").unwrap();
+            (asked, String::from_utf8_lossy(&received).to_string())
+        });
+        set_fulltext_proxy(&proxy);
+        assert_eq!(fulltext_proxy(), proxy);
+        let file = sources::for_fulltext(|| download("http://paper.invalid/a.pdf"));
+        let (asked, inner) = server.join().unwrap();
+        // The proxy is gone now: what is no search for a full text does not ask for it, and is answered.
+        let (base, plain) = serve("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+        let other = get_text(&format!("{base}/record"));
+        set_fulltext_proxy(wisp_core::settings::DIRECT);
+        assert_eq!(file.as_deref(), Ok(&b"%PDF"[..]));
+        assert!(asked.starts_with("CONNECT paper.invalid:80 ") && inner.starts_with("GET /a.pdf "), "{asked} {inner}");
+        assert_eq!(other.as_deref(), Ok("ok"));
+        assert!(plain.join().unwrap().starts_with("GET /record "));
+        // With none again, a full text is asked of its host itself.
+        let (base, direct) = serve("HTTP/1.1 200 OK\r\ncontent-length: 4\r\nconnection: close\r\n\r\n%PDF");
+        assert_eq!(sources::for_fulltext(|| download(&format!("{base}/b.pdf"))).as_deref(), Ok(&b"%PDF"[..]));
+        assert!(direct.join().unwrap().starts_with("GET /b.pdf "));
     }
 
     /// A profile's own proxy takes its request; `direct` and a bad address are what they say.
