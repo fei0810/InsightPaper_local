@@ -470,13 +470,24 @@
         <div class="a">
           <p>You can make a single library, put everything in it and tell the papers apart by tags; one library can hold several manuscripts too. It is just not the use Wisp Study is designed around.</p>
           <p>It is organised as one library, one topic: the topic description, the inclusion criteria, the saved queries and the custom fields all belong to a library, and the assistant goes by them when it drafts queries, screens and answers. With several directions mixed in one library, the topic cannot be specific and the criteria cannot be settled: a paper one project should include, another may need to exclude, and a paper has only one inclusion decision in a library.</p>
-          <p>The saved searches people rely on in a big library (papers already in it, gathered by a set of conditions) are not here, and there are no plans for them at present. The sorting is done as papers come in: each library looks for new papers in the databases with its own queries, on a schedule if you like, and what they bring is screened before it joins the list. When a question spans several libraries, give it to the assistant on the home page.</p>
+          <p>The saved searches people rely on in a big library (papers already in it, gathered by a set of conditions) are not here: every library is one itself, as the next question says. When a question spans several libraries, give it to the assistant on the home page.</p>
           <p>This is a trade-off, not a verdict on big libraries. Time is limited, and it goes into doing this one way well. If one big library is how you work, Zotero suits you better, and the two can be used together: keep your everyday papers in Zotero and, once a project takes shape, import the collections it needs into Wisp Study as a library.</p>
         </div>
       </details>
 
+      <details id="faq-saved">
+        <summary><span class="q">Q5</span><h3>Why are there no saved searches (smart filters)?</h3></summary>
+        <div class="a">
+          <p>Because every library is itself a saved search, and the papers in its list are what it found.</p>
+          <p>A saved search is a condition that stays, with the set of papers worked out from it whenever you look. In one big library, as in Zotero or Paperlib, everything is collected first, and saved searches then cut out an author's papers, a journal's or a direction's.</p>
+          <p>Wisp Study puts that condition on the library. A library has a topic description, inclusion criteria and saved queries: the queries look in PubMed, Europe PMC, Crossref and arXiv, on a schedule if you like; what they bring is judged in Screening by the criteria, and what is kept joins the list. The condition stays and the result keeps itself up to date, which is what a saved search is. And it searches not what you have already collected but everything in the databases: when that author publishes again, you do not have to import the paper first.</p>
+          <p>So one more saved search is one more library. To follow an author or a group, say: make a library, write its query by author (in PubMed <code>Zhang F[au]</code>; add an affiliation or a keyword where many share the name) and turn on automatic updates on the Search page. The several ways one person's name is printed on papers are for the database's author index to sort out, not a list of spellings for you to keep. A paper can be in several libraries at once, and a PDF copied to another library takes no more disk space.</p>
+          <p>A saved search inside a library would be a search kept inside the result of a search. To look at part of a library for a while, use the search box, the tags and the filter row; to keep a set, press “Tag these N…” at the right end of the filter row.</p>
+        </div>
+      </details>
+
       <details id="faq-size">
-        <summary><span class="q">Q5</span><h3>Will a large library burn tokens and give worse answers? How should I set up my libraries?</h3></summary>
+        <summary><span class="q">Q6</span><h3>Will a large library burn tokens and give worse answers? How should I set up my libraries?</h3></summary>
         <div class="a">
           <p>What one question costs depends on the current list, not on the whole library, and it has a ceiling. When you ask the library, the scope is the papers shown in the list (as set by the view, tags, search and filters): the ones most relevant to the question are given as full records (title, abstract, notes), those that do not fit are given as titles only, and of the full texts only the few dozen pages most relevant to the question are sent. In the first run, on November 10, 181 of the 313 papers were given as full records and 132 as titles only <a class="cite" href="#step-h" data-step="h">Fig. 3h</a>. So the cost does not grow without limit as the library grows, though a long list does cost more than a short one. When the material is not enough, the assistant goes on to search the full texts and read pages itself.</p>
           <p>Saving tokens and getting better answers are the same thing: narrow the scope first, then ask.</p>
@@ -497,7 +508,7 @@
       </details>
 
       <details id="faq-web">
-        <summary><span class="q">Q6</span><h3>Can I add the paper I am reading in the browser straight to a library?</h3></summary>
+        <summary><span class="q">Q7</span><h3>Can I add the paper I am reading in the browser straight to a library?</h3></summary>
         <div class="a">
           <p>Yes, in two ways.</p>
           <p><b>Paste the address.</b> Copy the article page's address from the address bar (or the DOI on the page), go back to Wisp Study and press <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>V</kbd> on the paper list: it goes into the “Add by DOI / PMID / web address” dialog. Wisp Study opens the address once over your own network, looks up the title, authors and the rest by the DOI on the page, then downloads the PDF the page points to: on a campus network where the publisher opens downloads by IP, the PDF comes too. It does not sign in and carries none of the browser's cookies, so a PDF that needs your institution's sign-in in the browser, or a check the site puts up first, is out of its reach. The record is kept all the same: download the PDF in the browser and drag it into the window, and it is attached to that record.</p>
@@ -510,7 +521,7 @@
         </div>
       </details>
       <details id="faq-copy">
-        <summary><span class="q">Q7</span><h3>Does copying a paper to another library take the PDF's disk space a second time?</h3></summary>
+        <summary><span class="q">Q8</span><h3>Does copying a paper to another library take the PDF's disk space a second time?</h3></summary>
         <div class="a">
           <p>No. The PDFs, attachments and figures that “Copy to library…” and “Move to library…” bring along share one copy of their data on the disk with the originals: each library's folder has a file of its own, and the data is stored once (a clone on macOS, a hard link on Windows). This needs both libraries on the same disk, which is the default; only where the disk cannot do it (another disk, an exFAT external drive, some network drives) is the file copied whole, as before.</p>
           <p>Deleting either side leaves the other as it is. After a paper is copied from library A to library B, deleting library A altogether, or deleting that paper for good from A's trash, leaves the PDF in B; the data is freed from the disk only when the last library that uses it lets it go.</p>

@@ -171,9 +171,21 @@ You can make a single library, put everything in it and tell the papers apart by
 
 It is organised as one library, one topic: the topic description, the inclusion criteria, the saved queries and the custom fields all belong to a library, and the assistant goes by them when it drafts queries, screens and answers. With several directions mixed in one library, the topic cannot be specific and the criteria cannot be settled: a paper one project should include, another may need to exclude, and a paper has only one inclusion decision in a library.
 
-The saved searches people rely on in a big library (papers already in it, gathered by a set of conditions) are not here, and there are no plans for them at present. The sorting is done as papers come in: each library looks for new papers in the databases with its own queries, on a schedule if you like, and what they bring is screened before it joins the list. When a question spans several libraries, give it to the assistant on the home page.
+The saved searches people rely on in a big library (papers already in it, gathered by a set of conditions) are not here: every library is one itself, as the next question says. When a question spans several libraries, give it to the assistant on the home page.
 
 This is a trade-off, not a verdict on big libraries. Time is limited, and it goes into doing this one way well. If one big library is how you work, Zotero suits you better, and the two can be used together: keep your everyday papers in Zotero and, once a project takes shape, import the collections it needs into Wisp Study as a library.
+
+### Why are there no saved searches (smart filters)?
+
+Because every library is itself a saved search, and the papers in its list are what it found.
+
+A saved search is a condition that stays, with the set of papers worked out from it whenever you look. In one big library, as in Zotero or Paperlib, everything is collected first, and saved searches then cut out an author's papers, a journal's or a direction's.
+
+Wisp Study puts that condition on the library. A library has a topic description, inclusion criteria and saved queries: the queries look in PubMed, Europe PMC, Crossref and arXiv, on a schedule if you like; what they bring is judged in Screening by the criteria, and what is kept joins the list. The condition stays and the result keeps itself up to date, which is what a saved search is. And it searches not what you have already collected but everything in the databases: when that author publishes again, you do not have to import the paper first.
+
+So one more saved search is one more library. To follow an author or a group, say: make a library, write its query by author (in PubMed `Zhang F[au]`; add an affiliation or a keyword where many share the name) and turn on automatic updates on the Search page. The several ways one person's name is printed on papers are for the database's author index to sort out, not a list of spellings for you to keep. A paper can be in several libraries at once, and a PDF copied to another library takes no more disk space.
+
+A saved search inside a library would be a search kept inside the result of a search. To look at part of a library for a while, use the search box, the tags and the filter row; to keep a set, press “Tag these N…” at the right end of the filter row.
 
 ### Will a large library burn tokens and give worse answers? How should I set up my libraries?
 
