@@ -1,9 +1,11 @@
 //! Readers of reference files: what reference managers, databases and publisher sites hand out for a paper or
 //! a list of them. A file is told by what it holds, not by its name (`parse_references`): BibTeX, RIS, EndNote's
 //! tagged text and its XML, PubMed's `.nbib`, Web of Science's tagged text, RefWorks, NoteExpress and CSL JSON;
-//! and EndNote's library itself (`.enl`), a database, by its first bytes (`parse_reference_file`).
+//! and EndNote's library itself (`.enl`), a database, by its first bytes (`parse_reference_file`). A file read
+//! where it lies (`read_reference_file`) also says which PDFs EndNote kept for its records, and where they are.
 
 use crate::model::{Paper, clean_pages, clean_strings, normalize_doi, normalize_pmid, split_list, valid_doi};
+use std::path::{Path, PathBuf};
 
 /// The kinds of file read, as a sentence names them to a person.
 pub const FORMATS: &str = "BibTeX、RIS、EndNote（.enl 文库、.enw 和 XML）、PubMed（.nbib）、Web of Science、RefWorks、NoteExpress、CSL JSON";
@@ -27,11 +29,169 @@ pub fn decode(bytes: &[u8]) -> String {
 pub fn parse_reference_file(bytes: &[u8], source: &str) -> Result<Vec<Paper>, String> {
     if !bytes.starts_with(SQLITE) { return parse_references(&decode(bytes), source) }
     let mut papers = parse_endnote_library(bytes)?;
-    if papers.is_empty() { return Err("这个 EndNote 文库里没有文献条目。".into()) }
+    if papers.is_empty() { return Err(EMPTY_LIBRARY.into()) }
     for paper in &mut papers {
         paper.source = source.to_string();
     }
     Ok(papers)
+}
+
+const EMPTY_LIBRARY: &str = "这个 EndNote 文库里没有文献条目。";
+
+/// A reference file read where it lies: its records, and the PDFs its own program kept for them.
+#[derive(Debug, Default)]
+pub struct ReferenceFile {
+    pub papers: Vec<Paper>,
+    /// The PDFs EndNote kept for the records, a record's in the order EndNote shows them.
+    pub pdfs: Vec<KeptPdf>,
+    /// Files kept that are no PDF (a Word file, a picture): left where they are, and counted.
+    pub other_files: usize,
+    /// The library's own folder, when PDFs are kept in it and it does not stand beside the file: its name
+    /// (`My Library.Data`) and how many PDFs of the records it holds. Read again with the folder beside it, the file
+    /// gives them: its records are in the library by then, and each PDF goes to its paper.
+    pub folder_missing: Option<(String, usize)>,
+}
+
+/// One PDF EndNote kept for a record.
+#[derive(Clone, Debug)]
+pub struct KeptPdf {
+    /// What tells the record's paper in a library once the records are taken in (`Store::kept_owner`): its title,
+    /// DOI and PMID, nothing else.
+    pub record: Paper,
+    /// The file's name.
+    pub name: String,
+    /// Where the file is, or why it is not to be had, in a sentence.
+    pub file: Result<PathBuf, String>,
+}
+
+/// `parse_reference_file` for a file where it lies (`path`; `bytes` are what it holds): the records, and the PDFs
+/// EndNote kept for them. An EndNote library names them in its table `file_res` (in the `.enl` itself as EndNote
+/// 2025 saves one, in `<name>.Data/sdb/sdb.eni` beside one of an earlier build), EndNote's XML in a record's
+/// `<pdf-urls>`. A file EndNote copied into the library stands in `<name>.Data/PDF` under a folder of its own
+/// (`internal-pdf://0123456789/Zhang-2020.pdf` in the XML); one it only linked to is named by its whole path.
+/// Nothing is read of a PDF here, and none is moved: a file that is not where EndNote says is an `Err` among `pdfs`.
+pub fn read_reference_file(bytes: &[u8], path: &Path, source: &str) -> Result<ReferenceFile, String> {
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let stem = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
+    let mut own = folder.join(format!("{stem}.Data"));
+    let (papers, named): (Vec<Paper>, Vec<(usize, String)>) = if bytes.starts_with(SQLITE) {
+        let (records, named) = endnote_library(bytes)?;
+        if records.is_empty() { return Err(EMPTY_LIBRARY.into()) }
+        // A library of an earlier build keeps the table in a database of its folder, under the same numbers.
+        let named = named.or_else(|| {
+            let db = rusqlite::Connection::open_with_flags(own.join("sdb").join("sdb.eni"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+            kept_names(&db).ok().flatten()
+        }).unwrap_or_default();
+        let place: std::collections::HashMap<i64, usize> = records.iter().enumerate().map(|(at, (id, _))| (*id, at)).collect();
+        let named = named.into_iter().filter_map(|(id, name)| Some((*place.get(&id)?, name))).collect();
+        (records.into_iter().map(|(_, paper)| Paper { source: source.to_string(), ..paper }).collect(), named)
+    } else {
+        let text = decode(bytes);
+        let papers = parse_references(&text, source)?;
+        let xml = text.trim_start_matches('\u{FEFF}').trim_start().starts_with('<');
+        // An export stands beside the library it was made of, or beside a copy of its folder under another name.
+        if xml && !own.is_dir() && let Some(only) = only_data_folder(folder) { own = only }
+        (papers, if xml { xml_kept(&text) } else { vec![] })
+    };
+    let mut read = ReferenceFile { papers, ..Default::default() };
+    if named.is_empty() { return Ok(read) }
+    let pdfs = own.join("PDF");
+    let (there, mut by_name, mut unreached) = (pdfs.is_dir(), None, 0);
+    for (at, name) in named {
+        let Some(kept) = Kept::of(&name) else { continue };
+        if !kept.name.to_ascii_lowercase().ends_with(".pdf") { read.other_files += 1; continue }
+        let file = match kept.found(&pdfs, &mut by_name) {
+            Some(file) => Ok(file),
+            // The whole folder is not there: said once, not once a file.
+            None if !there && kept.linked.is_none() => { unreached += 1; continue }
+            None if kept.linked.is_some() => Err(format!("{LINK_GONE}{}", kept.said)),
+            None => Err(format!("{COPY_GONE}{}", kept.said)),
+        };
+        let record = &read.papers[at];
+        read.pdfs.push(KeptPdf { record: Paper { title: record.title.clone(), doi: record.doi.clone(), pmid: record.pmid.clone(), ..Default::default() }, name: kept.name, file });
+    }
+    if unreached > 0 { read.folder_missing = Some((format!("{stem}.Data"), unreached)) }
+    Ok(read)
+}
+
+/// Why a PDF EndNote copied into its library did not come: the sentence begins so, and the file's place in the
+/// library's folder follows.
+pub const COPY_GONE: &str = "EndNote 文库的文件夹里找不到这个 PDF：";
+/// The same for a PDF EndNote only linked to: its whole path follows.
+pub const LINK_GONE: &str = "找不到 EndNote 链接的 PDF：";
+
+/// A file as EndNote names it.
+struct Kept {
+    /// The file's own name.
+    name: String,
+    /// The name as EndNote wrote it, for a sentence.
+    said: String,
+    /// The folders and the name of a file of the library's own folder, under `PDF`.
+    parts: Vec<String>,
+    /// The whole path of a file EndNote linked to where it lay.
+    linked: Option<PathBuf>,
+}
+
+impl Kept {
+    /// `None` for what is no file of this computer: an address on the web.
+    fn of(named: &str) -> Option<Kept> {
+        let named = named.trim();
+        let lower = named.to_ascii_lowercase();
+        if named.is_empty() || lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ftp://") { return None }
+        let (inside, address) = match named.get(..15).filter(|head| head.eq_ignore_ascii_case("internal-pdf://")) {
+            Some(_) => (&named[15..], true),
+            None => (named, false),
+        };
+        let (inside, address, url) = match inside.get(..7).filter(|head| head.eq_ignore_ascii_case("file://")) {
+            // `file:///C:/a.pdf`, `file://localhost/Users/a.pdf`.
+            Some(_) => {
+                let rest = inside[7..].strip_prefix("localhost").unwrap_or(&inside[7..]);
+                let drive = rest.strip_prefix('/').filter(|rest| rest.as_bytes().get(1) == Some(&b':'));
+                (drive.unwrap_or(rest), true, true)
+            }
+            None => (inside, address, false),
+        };
+        let whole = url || inside.starts_with('/') || inside.starts_with("\\\\") || (inside.as_bytes().get(1) == Some(&b':') && matches!(inside.as_bytes().get(2), Some(b'/' | b'\\')));
+        // An address writes a blank as `%20`; a name of the table is the name itself, where `%20` would be those three letters.
+        let read = |text: &str| if address { crate::webpage::percent_decoded(text) } else { text.to_string() };
+        let parts: Vec<String> = inside.split(['/', '\\']).map(read).filter(|part| !part.is_empty() && part != "." && part != "..").collect();
+        let name = parts.last()?.clone();
+        Some(Kept { name, said: if whole { read(inside) } else { parts.join("/") }, linked: whole.then(|| PathBuf::from(read(inside))), parts })
+    }
+
+    /// Where the file is: where EndNote linked to it, at its place under the library's `PDF` folder, or, when it
+    /// is at neither, the one file of that name anywhere under the folder (`by_name`, read once when first asked for).
+    fn found(&self, pdfs: &Path, by_name: &mut Option<std::collections::HashMap<String, Vec<PathBuf>>>) -> Option<PathBuf> {
+        if let Some(linked) = self.linked.as_ref().filter(|linked| linked.is_file()) { return Some(linked.clone()) }
+        if !pdfs.is_dir() { return None }
+        let at = self.parts.iter().fold(pdfs.to_path_buf(), |at, part| at.join(part));
+        if at.is_file() { return Some(at) }
+        let by_name = by_name.get_or_insert_with(|| {
+            let mut found: std::collections::HashMap<String, Vec<PathBuf>> = Default::default();
+            for (file, _) in scan_pdf_folder(pdfs).files {
+                if let Some(name) = file.file_name() { found.entry(name.to_string_lossy().to_lowercase()).or_default().push(file) }
+            }
+            found
+        });
+        match by_name.get(&self.name.to_lowercase()).map(Vec::as_slice) {
+            Some([only]) => Some(only.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// The one folder beside a file whose name ends in `.Data`, when there is one and only one.
+fn only_data_folder(folder: &Path) -> Option<PathBuf> {
+    let mut found = std::fs::read_dir(folder).ok()?.filter_map(|entry| entry.ok()).map(|entry| entry.path()).filter(|path| path.is_dir() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("data")));
+    let only = found.next()?;
+    found.next().is_none().then_some(only)
+}
+
+/// The files the records of EndNote's XML keep (`<pdf-urls>`), each with its record's place among those that are
+/// read (`parse_endnote_xml`).
+fn xml_kept(text: &str) -> Vec<(usize, String)> {
+    let records = inside_all(text, "record").into_iter().filter(|record| endnote_record(record).is_some());
+    records.enumerate().flat_map(|(at, record)| inside_all(record, "pdf-urls").into_iter().flat_map(|urls| inside_all(urls, "url")).map(move |url| (at, xml_text(url)))).collect()
 }
 
 /// Read a file by its content. The marks are looked for from the most telling to the least: XML and JSON by
@@ -691,19 +851,37 @@ const SQLITE: &[u8] = b"SQLite format 3\0";
 
 /// The records of an EndNote library (`.enl`): since EndNote X8 a SQLite database, one row a record (of `refs`
 /// as EndNote 2025 writes a library, of `enl_refs` in one of an earlier build), the fields its columns and the values of a list (authors, keywords, links) one to a line, lines
-/// ended by `\r`. A record in EndNote's trash is left out. The PDFs stand beside it in `<name>.Data/PDF` and
-/// are not taken. The columns read are the ones EndNote's XML export of the same record fills (`endnote_record`),
-/// so the two give the same papers.
+/// ended by `\r`. A record in EndNote's trash is left out. The PDFs stand beside it in `<name>.Data/PDF`:
+/// `read_reference_file` finds them. The columns read are the ones EndNote's XML export of the same record fills
+/// (`endnote_record`), so the two give the same papers.
 pub fn parse_endnote_library(bytes: &[u8]) -> Result<Vec<Paper>, String> {
+    Ok(endnote_library(bytes)?.0.into_iter().map(|(_, paper)| paper).collect())
+}
+
+/// The files EndNote keeps for its records (the table `file_res`), a record's in the order EndNote shows them:
+/// the record's number, and the file as the library names it. `None` for a database without the table.
+fn kept_names(db: &rusqlite::Connection) -> rusqlite::Result<Option<Vec<(i64, String)>>> {
     use rusqlite::OptionalExtension;
-    let read = || -> rusqlite::Result<Option<Vec<Paper>>> {
+    if db.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'file_res'", [], |_| Ok(())).optional()?.is_none() { return Ok(None) }
+    let mut query = db.prepare("SELECT refs_id, file_path FROM file_res ORDER BY refs_id, file_pos")?;
+    let names = query.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?.unwrap_or_default())))?.collect::<rusqlite::Result<_>>()?;
+    Ok(Some(names))
+}
+
+/// `parse_endnote_library`, each record under its number in the library, and what the library's own table says of
+/// the files kept for them (`kept_names`).
+#[allow(clippy::type_complexity)]
+fn endnote_library(bytes: &[u8]) -> Result<(Vec<(i64, Paper)>, Option<Vec<(i64, String)>>), String> {
+    use rusqlite::OptionalExtension;
+    let read = || -> rusqlite::Result<Option<(Vec<(i64, Paper)>, Option<Vec<(i64, String)>>)>> {
         let mut db = rusqlite::Connection::open_in_memory()?;
         db.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), true)?;
         // `refs` in a library EndNote 2025 has saved, `enl_refs` in one of an earlier build (which EndNote 2025 opens and rewrites).
         let table: Option<String> = db.query_row("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('refs', 'enl_refs') ORDER BY name = 'refs' DESC LIMIT 1", [], |row| row.get(0)).optional()?;
         let Some(table) = table else { return Ok(None) };
-        let mut query = db.prepare(&format!("SELECT reference_type, title, author, secondary_title, alternate_title, publisher, volume, number, pages, year, date, electronic_resource_number, accession_number, url, abstract, keywords, notes, research_notes FROM {table} WHERE trash_state = 0 ORDER BY id"))?;
+        let mut query = db.prepare(&format!("SELECT reference_type, title, author, secondary_title, alternate_title, publisher, volume, number, pages, year, date, electronic_resource_number, accession_number, url, abstract, keywords, notes, research_notes, id FROM {table} WHERE trash_state = 0 ORDER BY id"))?;
         let rows = query.query_map([], |row| {
+            let id: i64 = row.get(18)?;
             let text = |at: usize| -> rusqlite::Result<String> { Ok(row.get::<_, Option<String>>(at)?.unwrap_or_default().replace("\r\n", "\n").replace('\r', "\n").trim().to_string()) };
             let lines = |at: usize| -> rusqlite::Result<Vec<String>> { Ok(text(at)?.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect()) };
             let (doi, page) = doi_field(&text(11)?);
@@ -724,12 +902,13 @@ pub fn parse_endnote_library(bytes: &[u8]) -> Result<Vec<Paper>, String> {
                 notes: [text(16)?, text(17)?].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join("\n\n"),
                 publication_status: status_of(endnote_kind(row.get::<_, Option<i64>>(0)?.unwrap_or(0))).into(),
                 ..Default::default()
-            }))
+            }).map(|paper| (id, paper)))
         })?;
-        Ok(Some(rows.filter_map(|row| row.transpose()).collect::<rusqlite::Result<_>>()?))
+        let records = rows.filter_map(|row| row.transpose()).collect::<rusqlite::Result<_>>()?;
+        Ok(Some((records, kept_names(&db)?)))
     };
     match read() {
-        Ok(Some(papers)) => Ok(papers),
+        Ok(Some(read)) => Ok(read),
         Ok(None) => Err("这个 SQLite 数据库不是 EndNote 文库（.enl）。".into()),
         Err(err) => Err(format!("无法读取 EndNote 文库：{err}")),
     }
@@ -958,6 +1137,116 @@ PT J\nAU Li, N\nTI An article with a number for its pages\nSO PLOS ONE\nPY 2019\
         let back = parse_references(&crate::export::endnote_xml(&[&mine]), "").unwrap();
         let b = &back[0];
         assert_eq!((back.len(), &b.title, &b.authors, &b.journal, b.year, &b.volume, &b.issue, &b.pages, &b.doi, &b.pmid, &b.abstract_text, &b.tags), (1, &mine.title, &mine.authors, &mine.journal, mine.year, &mine.volume, &mine.issue, &mine.pages, &mine.doi, &mine.pmid, &mine.abstract_text, &mine.tags));
+    }
+
+    /// A library with the columns read and the table of kept files as EndNote 2025 has it (read off a library it saved).
+    fn library_with_files(table: &str, records: &[(i64, &str, &str)], files: Option<&[(i64, &str, i64)]>) -> rusqlite::Connection {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let text = ["title", "author", "secondary_title", "alternate_title", "publisher", "volume", "number", "pages", "year", "date", "electronic_resource_number", "accession_number", "url", "abstract", "keywords", "notes", "research_notes"].map(|column| format!("{column} TEXT NOT NULL DEFAULT \"\"")).join(", ");
+        db.execute_batch(&format!("CREATE TABLE {table}(id INTEGER PRIMARY KEY AUTOINCREMENT, trash_state INTEGER NOT NULL DEFAULT 0, reference_type INTEGER NOT NULL DEFAULT 0, {text})")).unwrap();
+        for (trashed, title, doi) in records { db.execute(&format!("INSERT INTO {table} (trash_state, title, electronic_resource_number) VALUES (?1, ?2, ?3)"), rusqlite::params![trashed, title, doi]).unwrap(); }
+        if let Some(files) = files {
+            db.execute_batch("CREATE TABLE file_res (  refs_id INTEGER NOT NULL,    file_path TEXT NOT NULL DEFAULT \"\",    file_type INTEGER NOT NULL,    file_pos INTEGER NOT NULL  ); CREATE UNIQUE INDEX fileres_refsidpos_index ON file_res (refs_id, file_pos);").unwrap();
+            for (record, path, at) in files { db.execute("INSERT INTO file_res (refs_id, file_path, file_type, file_pos) VALUES (?1, ?2, 1, ?3)", rusqlite::params![record, path, at]).unwrap(); }
+        }
+        db
+    }
+
+    #[test]
+    fn endnote_library_brings_its_pdfs() {
+        let root = std::env::temp_dir().join(crate::model::new_id("wisp-enl-test"));
+        let pdfs = root.join("My Library.Data").join("PDF");
+        let put = |path: &Path| { std::fs::create_dir_all(path.parent().unwrap()).unwrap(); std::fs::write(path, format!("%PDF-1.4 {}", path.display())).unwrap(); };
+        put(&pdfs.join("0123456789").join("Bely-2010-Evolution of animal.pdf"));
+        put(&pdfs.join("0123456789").join("Bely-2010-Supplement.pdf"));
+        put(&pdfs.join("2222222222").join("张伟-2023-根尖.pdf"));
+        // One EndNote names under a folder it is no longer in, and one of a record in EndNote's trash.
+        put(&pdfs.join("3333333333").join("Moved-2020.pdf"));
+        put(&pdfs.join("4444444444").join("Gone-2020.pdf"));
+        // Files EndNote only linked to, where the person keeps them.
+        let elsewhere = root.join("my papers");
+        put(&elsewhere.join("Linked 2019.pdf"));
+        put(&elsewhere.join("Linked as an address.pdf"));
+        let linked = elsewhere.join("Linked 2019.pdf").to_string_lossy().to_string();
+        let address = format!("file://{}", elsewhere.join("Linked as an address.pdf").to_string_lossy().replace(' ', "%20"));
+        let absent = elsewhere.join("Absent.pdf").to_string_lossy().to_string();
+        let records = [(0, "Evolution of animal regeneration", "10.1016/j.tree.2009.08.005"), (0, "拟南芥根尖干细胞的维持", ""), (1, "Thrown away", ""), (0, "", ""), (0, "A paper with links", "10.1000/links"), (0, "A paper without files", "")];
+        let files = [
+            // The second on EndNote's page is written first: the order is `file_pos`.
+            (1, "0123456789/Bely-2010-Supplement.pdf", 1), (1, "0123456789/Bely-2010-Evolution of animal.pdf", 0), (1, "0123456789/Bely-2010-Data.xlsx", 2),
+            (2, "internal-pdf://2222222222/%E5%BC%A0%E4%BC%9F-2023-%E6%A0%B9%E5%B0%96.pdf", 0),
+            (3, "4444444444/Gone-2020.pdf", 0),
+            (5, "9999999999/Moved-2020.pdf", 0), (5, linked.as_str(), 1), (5, address.as_str(), 2), (5, absent.as_str(), 3), (5, "5555555555/Lost-2021.pdf", 4), (5, "https://example.org/paper.pdf", 5),
+        ];
+        let library = root.join("My Library.enl");
+        std::fs::write(&library, library_with_files("refs", &records, Some(&files)).serialize(rusqlite::MAIN_DB).unwrap().to_vec()).unwrap();
+        let read = read_reference_file(&std::fs::read(&library).unwrap(), &library, "导入 · My Library.enl").unwrap();
+        assert_eq!(read.papers.iter().map(|p| (p.title.as_str(), p.source.as_str())).collect::<Vec<_>>(), [("Evolution of animal regeneration", "导入 · My Library.enl"), ("拟南芥根尖干细胞的维持", "导入 · My Library.enl"), ("A paper with links", "导入 · My Library.enl"), ("A paper without files", "导入 · My Library.enl")]);
+        let got: Vec<(&str, &str, Result<PathBuf, String>)> = read.pdfs.iter().map(|pdf| (pdf.record.title.as_str(), pdf.name.as_str(), pdf.file.clone())).collect();
+        assert_eq!(got, [
+            ("Evolution of animal regeneration", "Bely-2010-Evolution of animal.pdf", Ok(pdfs.join("0123456789").join("Bely-2010-Evolution of animal.pdf"))),
+            ("Evolution of animal regeneration", "Bely-2010-Supplement.pdf", Ok(pdfs.join("0123456789").join("Bely-2010-Supplement.pdf"))),
+            ("拟南芥根尖干细胞的维持", "张伟-2023-根尖.pdf", Ok(pdfs.join("2222222222").join("张伟-2023-根尖.pdf"))),
+            ("A paper with links", "Moved-2020.pdf", Ok(pdfs.join("3333333333").join("Moved-2020.pdf"))),
+            ("A paper with links", "Linked 2019.pdf", Ok(elsewhere.join("Linked 2019.pdf"))),
+            ("A paper with links", "Linked as an address.pdf", Ok(elsewhere.join("Linked as an address.pdf"))),
+            ("A paper with links", "Absent.pdf", Err(format!("{LINK_GONE}{absent}"))),
+            ("A paper with links", "Lost-2021.pdf", Err(format!("{COPY_GONE}5555555555/Lost-2021.pdf"))),
+        ]);
+        // What tells the record's paper, and nothing of the record besides.
+        assert_eq!((read.pdfs[0].record.doi.as_str(), read.pdfs[0].record.source.as_str()), ("10.1016/j.tree.2009.08.005", ""));
+        assert_eq!((read.other_files, &read.folder_missing), (1, &None));
+        // `parse_reference_file` reads the same records, and asks for no folder.
+        assert_eq!(parse_reference_file(&std::fs::read(&library).unwrap(), "").unwrap().len(), 4);
+
+        // A library of an earlier build: the table is in a database of its folder, under the same numbers.
+        let earlier = root.join("earlier.enl");
+        std::fs::write(&earlier, library_with_files("enl_refs", &records, None).serialize(rusqlite::MAIN_DB).unwrap().to_vec()).unwrap();
+        put(&root.join("earlier.Data").join("PDF").join("0123456789").join("Bely-2010-Evolution of animal.pdf"));
+        std::fs::create_dir_all(root.join("earlier.Data").join("sdb")).unwrap();
+        std::fs::write(root.join("earlier.Data").join("sdb").join("sdb.eni"), library_with_files("refs", &records, Some(&files[..2])).serialize(rusqlite::MAIN_DB).unwrap().to_vec()).unwrap();
+        let read = read_reference_file(&std::fs::read(&earlier).unwrap(), &earlier, "").unwrap();
+        assert_eq!(read.pdfs.iter().map(|pdf| (pdf.name.as_str(), pdf.file.is_ok())).collect::<Vec<_>>(), [("Bely-2010-Evolution of animal.pdf", true), ("Bely-2010-Supplement.pdf", false)]);
+
+        // The library alone, its folder left behind: the files of the folder are counted, not each said missing; a
+        // file linked to where it lies comes all the same.
+        let alone = root.join("alone").join("Copied.enl");
+        std::fs::create_dir_all(alone.parent().unwrap()).unwrap();
+        std::fs::copy(&library, &alone).unwrap();
+        let read = read_reference_file(&std::fs::read(&alone).unwrap(), &alone, "").unwrap();
+        assert_eq!(read.folder_missing, Some(("Copied.Data".to_string(), 5)));
+        assert_eq!(read.pdfs.iter().map(|pdf| (pdf.name.as_str(), pdf.file.is_ok())).collect::<Vec<_>>(), [("Linked 2019.pdf", true), ("Linked as an address.pdf", true), ("Absent.pdf", false)]);
+        // A library with no files kept says nothing of a folder.
+        let bare = root.join("alone").join("Bare.enl");
+        std::fs::write(&bare, library_with_files("refs", &records, Some(&[])).serialize(rusqlite::MAIN_DB).unwrap().to_vec()).unwrap();
+        let read = read_reference_file(&std::fs::read(&bare).unwrap(), &bare, "").unwrap();
+        assert_eq!((read.papers.len(), read.pdfs.len(), read.folder_missing), (4, 0, None));
+
+        // EndNote's XML, exported beside the library: a record's `<pdf-urls>` name the files of the library's folder.
+        let record = |title: &str, urls: &str| format!("<record><ref-type name=\"Journal Article\">17</ref-type><titles><title>{title}</title></titles><urls>{urls}</urls></record>");
+        let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" ?><xml><records>{}{}{}</records></xml>",
+            record("", "<pdf-urls><url>internal-pdf://4444444444/Gone-2020.pdf</url></pdf-urls>"),
+            record("Evolution of animal regeneration", "<related-urls><url>https://example.org/a</url></related-urls><pdf-urls><url><style face=\"normal\">internal-pdf://0123456789/Bely-2010-Evolution%20of%20animal.pdf</style></url><url>internal-pdf://0123456789/Bely-2010-Supplement.pdf</url></pdf-urls>"),
+            record("No files", ""));
+        let read = read_reference_file(xml.as_bytes(), &root.join("My Library.xml"), "").unwrap();
+        assert_eq!(read.pdfs.iter().map(|pdf| (pdf.record.title.as_str(), pdf.file.clone())).collect::<Vec<_>>(), [
+            ("Evolution of animal regeneration", Ok(pdfs.join("0123456789").join("Bely-2010-Evolution of animal.pdf"))),
+            ("Evolution of animal regeneration", Ok(pdfs.join("0123456789").join("Bely-2010-Supplement.pdf"))),
+        ]);
+        // Under a name of its own beside the one folder there is, that folder is the library's.
+        let one = root.join("one");
+        put(&one.join("Lab.Data").join("PDF").join("0123456789").join("Bely-2010-Supplement.pdf"));
+        let read = read_reference_file(xml.as_bytes(), &one.join("exported.xml"), "").unwrap();
+        assert_eq!(read.pdfs.iter().map(|pdf| pdf.file.clone()).collect::<Vec<_>>(), [Err(format!("{COPY_GONE}0123456789/Bely-2010-Evolution of animal.pdf")), Ok(one.join("Lab.Data").join("PDF").join("0123456789").join("Bely-2010-Supplement.pdf"))]);
+        // Two folders beside it and none of its own name: which one is meant nothing says.
+        std::fs::create_dir_all(root.join("alone").join("x.Data").join("PDF")).unwrap();
+        std::fs::create_dir_all(root.join("alone").join("y.Data").join("PDF")).unwrap();
+        let read = read_reference_file(xml.as_bytes(), &root.join("alone").join("exported.xml"), "").unwrap();
+        assert_eq!((read.pdfs.len(), read.folder_missing), (0, Some(("exported.Data".to_string(), 2))));
+        // A file of another format is read as it was.
+        let read = read_reference_file(b"TY  - JOUR\nTI  - A paper\nL1  - internal-pdf://1/a.pdf\nER  - \n", &root.join("a.ris"), "").unwrap();
+        assert_eq!((read.papers.len(), read.pdfs.len()), (1, 0));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

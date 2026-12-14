@@ -16,12 +16,25 @@ use wisp_core::{archive, fulltext, import, zotero};
 /// The PDFs of an import read at the same time.
 pub(crate) const IMPORT_WORKERS: usize = 3;
 
+/// A PDF on its way into the library.
+pub(crate) struct Coming {
+    pub path: PathBuf,
+    /// The folders it lay in, and the tags chosen in the sidebar as the import began.
+    pub tags: Vec<String>,
+    /// The paper it belongs to, when that is known before it is read: a PDF EndNote kept for a record
+    /// (`Imported::Brought`). Without one, the file says whose it is (its DOI, its bytes) or becomes a paper.
+    pub owner: Option<String>,
+}
+
 /// What became of one PDF of an import.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Imported {
     Added,
     /// The library already held its paper: the file was attached to that.
     Attached,
+    /// A PDF EndNote kept for a record of the reference file being taken in (`import::KeptPdf`): attached to the
+    /// record's paper.
+    Brought,
     /// Its paper is in the trash: nothing was imported.
     InTrash,
     /// An identifier of a paper the library already holds: nothing to do.
@@ -43,6 +56,16 @@ pub struct ImportRow {
 }
 
 impl ImportRow {
+    /// Whether this is a PDF EndNote kept for a record of a reference file, brought in or not to be found
+    /// (`import::COPY_GONE`, `LINK_GONE`), rather than a file the person handed over.
+    pub fn kept(&self) -> bool {
+        match &self.outcome {
+            Imported::Brought => true,
+            Imported::Failed(why) => self.paper_id.is_some() && (why.starts_with(import::COPY_GONE) || why.starts_with(import::LINK_GONE)),
+            _ => false,
+        }
+    }
+
     /// Whether the person still has something to do about this file.
     pub fn open(&self) -> bool {
         self.unrecognised || !self.textless.is_empty() || !self.no_pdf.is_empty() || matches!(self.outcome, Imported::Failed(_) | Imported::InTrash)
@@ -126,6 +149,7 @@ impl ImportRun {
         for (n, text) in [
             (self.count(|row| row.outcome == Imported::Added), t("新增")),
             (self.count(|row| row.outcome == Imported::Attached), t("附到已有文献")),
+            (self.count(|row| row.outcome == Imported::Brought), t("随题录带入")),
             (self.count(|row| row.outcome == Imported::InTrash), t("在回收站里、未导入")),
             (self.count(|row| row.outcome == Imported::Held), t("已有、跳过")),
             (self.count(|row| matches!(row.outcome, Imported::Failed(_))), t("没有成功")),
@@ -379,16 +403,16 @@ impl Workspace {
         if paths.is_empty() { return }
         // The tags chosen in the sidebar as this begins (#411): what is taken in holds them, whatever is chosen later.
         let chosen = self.lib.as_ref().map(|lib| lib.import_tags()).unwrap_or_default();
-        let mut pdfs: Vec<(PathBuf, Vec<String>)> = vec![];
+        let mut pdfs: Vec<Coming> = vec![];
         let mut others = vec![];
         let mut empty_folders = vec![];
         for path in paths {
             if path.is_dir() {
                 let found = import::folder_pdfs(&path);
                 if found.is_empty() { empty_folders.push(path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()) }
-                pdfs.extend(found);
+                pdfs.extend(found.into_iter().map(|(path, tags)| Coming { path, tags, owner: None }));
             } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-                pdfs.push((path, vec![]));
+                pdfs.push(Coming { path, tags: vec![], owner: None });
             } else {
                 others.push(path);
             }
@@ -396,16 +420,17 @@ impl Workspace {
         if !empty_folders.is_empty() && pdfs.is_empty() && others.is_empty() {
             return self.fail(tf!("文件夹「{}」里没有 PDF。", "No PDFs in folder “{}”.", empty_folders.join("」「")), cx);
         }
-        for (_, tags) in &mut pdfs { tags.extend(chosen.iter().cloned()) }
-        // A reference file is told by what it holds, whatever its name ends in (`import::parse_reference_file`).
+        for pdf in &mut pdfs { pdf.tags.extend(chosen.iter().cloned()) }
+        // A reference file is told by what it holds, whatever its name ends in (`import::parse_reference_file`), and
+        // read where it lies: an EndNote library has its PDFs in a folder beside it (`import::read_reference_file`).
         let files = others.into_iter().map(|path| {
             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let parsed = std::fs::read(&path).map_err(|e| tf!("无法读取 {name}：{e}", "Cannot read {name}: {e}")).and_then(|bytes| import::parse_reference_file(&bytes, &tf!("导入 · {name}", "Import · {name}")).map_err(|e| format!("{name}：{e}")));
+            let parsed = std::fs::read(&path).map_err(|e| tf!("无法读取 {name}：{e}", "Cannot read {name}: {e}")).and_then(|bytes| import::read_reference_file(&bytes, &path, &tf!("导入 · {name}", "Import · {name}")).map_err(|e| format!("{name}：{e}")));
             (name, parsed)
         }).collect();
         self.take_references(files, &chosen, cx);
         if pdfs.is_empty() { return }
-        self.read_pdfs(pdfs, &chosen, cx);
+        self.read_pdfs(pdfs.into_iter().map(|pdf| vec![pdf]).collect(), vec![], &chosen, cx);
     }
 
     /// ⌘V over the list of papers while no text field has the keyboard: what the clipboard holds is put into
@@ -428,9 +453,13 @@ impl Workspace {
 
     /// The records of reference files, or of a text pasted that is one (`Modal::AddById`), taken into the library:
     /// each set under its file's name, or the reason the file could not be read. What came of them is said at
-    /// once. `chosen` are the tags chosen in the sidebar as this began (#411).
-    pub(crate) fn take_references(&mut self, sets: Vec<(String, Result<Vec<Paper>, String>)>, chosen: &[String], cx: &mut Context<Self>) {
+    /// once. `chosen` are the tags chosen in the sidebar as this began (#411). The PDFs EndNote kept for the records
+    /// (`ReferenceFile::pdfs`) follow them as an import of files (`read_pdfs`), each to the paper its record is here.
+    pub(crate) fn take_references(&mut self, sets: Vec<(String, Result<import::ReferenceFile, String>)>, chosen: &[String], cx: &mut Context<Self>) {
         let mut added = vec![];
+        // The PDFs kept for the records, a paper's together in EndNote's order, and those that cannot come.
+        let (mut kept, mut gone): (Vec<Vec<Coming>>, Vec<ImportRow>) = (vec![], vec![]);
+        let (mut other_files, mut folders) = (0, vec![]);
         let mut skipped = 0;
         let mut errors = vec![];
         // The papers of the reference files that hold the chosen tags now.
@@ -440,13 +469,33 @@ impl Workspace {
         let several = sets.len() > 1;
         for (name, parsed) in sets {
             match parsed {
-                Ok(papers) => {
+                Ok(import::ReferenceFile { papers, pdfs, other_files: others, folder_missing }) => {
                     let mut result = None;
                     self.change(cx, |lib| {
                         let taken = result.insert(lib.store.import_records(papers)?);
                         under.extend(lib.store.tag_imported(taken, chosen)?);
                         Ok(())
                     });
+                    if result.is_some() && let Some(lib) = self.lib.as_ref() {
+                        other_files += others;
+                        folders.extend(folder_missing);
+                        for pdf in pdfs {
+                            // A record that stayed out (`left_out`) has no paper for its file.
+                            let Ok(Some((owner, trashed))) = lib.store.kept_owner(&pdf) else { continue };
+                            let row = |outcome| ImportRow { name: pdf.name.clone(), outcome, paper_id: Some(owner.clone()), unrecognised: false, textless: String::new(), no_pdf: String::new() };
+                            match &pdf.file {
+                                _ if trashed => gone.push(ImportRow { paper_id: None, ..row(Imported::InTrash) }),
+                                Err(why) => gone.push(row(Imported::Failed(why.clone()))),
+                                Ok(path) => {
+                                    let coming = Coming { path: path.clone(), tags: vec![], owner: Some(owner.clone()) };
+                                    match kept.last_mut().filter(|group| group[0].owner.as_ref() == Some(&owner)) {
+                                        Some(group) => group.push(coming),
+                                        None => kept.push(vec![coming]),
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if let Some(result) = result {
                         skipped += result.skipped.len();
                         added.extend(result.added.into_iter().map(|p| p.id));
@@ -462,6 +511,18 @@ impl Workspace {
         }
         let done = tn!("导入 {n} 篇{}", "Imported {n}{}", added.len(), "paper", if skipped > 0 { tf!("，跳过 {skipped} 篇已有的", ", skipped {skipped} existing") } else { String::new() });
         let under = under_tags(chosen, clean_strings(&under).len());
+        // What EndNote kept for the records: the PDFs come after this sentence, a few at a time; a library dropped
+        // without its folder says so here and, with what to do, in the report, which stays until it is read.
+        let coming: usize = kept.iter().map(Vec::len).sum();
+        let mut files = vec![];
+        if coming > 0 { files.push(tn!("EndNote 为它们存的 {n} 个 PDF 正在带入", "bringing in the {n} EndNote kept for them", coming, "PDF")) }
+        for (folder, pdfs) in &folders {
+            files.push(tn!("旁边没有「{}」文件夹，{n} 个 PDF 没有带入", "“{}” is not beside the file, so {n} did not come", *pdfs, "PDF", folder));
+            let what = tn!("这个文件夹不在文库文件旁边，EndNote 存在里面的 {n} 个 PDF 没有带入。把它和文库文件放在一起再导入一次，已有的题录不会重复，PDF 会附到各自的文献上。", "This folder is not beside the library file, so the {n} EndNote keeps in it did not come. Put the two together and import the file again: records already here are not repeated, and each PDF goes to its paper.", *pdfs, "PDF");
+            gone.push(ImportRow { name: folder.clone(), outcome: Imported::Failed(what), paper_id: None, unrecognised: false, textless: String::new(), no_pdf: String::new() });
+        }
+        if other_files > 0 { files.push(tn!("另有 {n} 个不是 PDF 的附件留在原处", "{n} that are not PDFs stayed where they are", other_files, "attachment")) }
+        let done = if files.is_empty() { done } else { tf!("{done}；{}", "{done}; {}", files.join(if crate::i18n::is_english() { "; " } else { "；" })) };
         if !errors.is_empty() {
             self.fail(errors.join("；"), cx);
         } else if !left_out.is_empty() {
@@ -470,17 +531,22 @@ impl Workspace {
         } else if !added.is_empty() || skipped > 0 {
             self.say(tf!("{done}。{under}", "{done}.{under}"), cx);
         }
+        if !kept.is_empty() || !gone.is_empty() { self.read_pdfs(kept, gone, &[], cx) }
     }
 
     /// The PDFs of an import read a few at a time in the background, each joining the import's report as it is done.
-    fn read_pdfs(&mut self, pdfs: Vec<(PathBuf, Vec<String>)>, chosen: &[String], cx: &mut Context<Self>) {
+    /// They come in groups read one file after another: a paper's own files in the order they were kept, so that
+    /// the first is its full text; a file of no known paper is a group by itself. `already` are files whose
+    /// outcome is known without reading them (one EndNote names that is not there): rows of the report at once.
+    fn read_pdfs(&mut self, pdfs: Vec<Vec<Coming>>, already: Vec<ImportRow>, chosen: &[String], cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         // More files while some are still being read join them; a report already read gives way.
         let run = match lib.import.as_mut().filter(|run| run.running()) {
             Some(run) => run,
             None => lib.import.insert(ImportRun::default()),
         };
-        run.total += pdfs.len();
+        run.total += pdfs.iter().map(Vec::len).sum::<usize>() + already.len();
+        run.rows.extend(already);
         run.under(chosen);
         let library = lib.info.id.clone();
         cx.notify();
@@ -490,36 +556,69 @@ impl Workspace {
             let (queue, library) = (queue.clone(), library.clone());
             cx.spawn(async move |this, cx| {
                 loop {
-                    let Some((path, tags)) = queue.borrow_mut().pop() else { break };
-                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    let known = this.update(cx, |this, cx| {
-                        let Some(run) = this.lib.as_mut().filter(|l| l.info.id == library).and_then(|l| l.import.as_mut()) else { return false };
-                        run.working.push(name);
-                        cx.notify();
-                        true
-                    });
-                    if !matches!(known, Ok(true)) { break }
-                    // Read the text, look for a DOI on the first pages, and ask Crossref about it.
-                    let file = path.clone();
-                    let (pages, found) = cx
-                        .background_executor()
-                        .spawn(async move {
-                            let pages = fulltext::file_pages(&file);
-                            let doi = pages.as_ref().ok().and_then(|pages| lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n")));
-                            let found = doi.and_then(|doi| wisp_net::lookup_paper(&Identifier::Doi(doi)).ok());
-                            (pages, found)
-                        })
-                        .await;
-                    let done = this.update(cx, |this, cx| {
-                        if this.lib.as_ref().is_none_or(|l| l.info.id != library) { return false }
-                        this.add_pdf(&path, &tags, pages, found, cx);
-                        true
-                    });
-                    if !matches!(done, Ok(true)) { break }
+                    let Some(group) = queue.borrow_mut().pop() else { break };
+                    for Coming { path, tags, owner } in group {
+                        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        let known = this.update(cx, |this, cx| {
+                            let Some(run) = this.lib.as_mut().filter(|l| l.info.id == library).and_then(|l| l.import.as_mut()) else { return false };
+                            run.working.push(name);
+                            cx.notify();
+                            true
+                        });
+                        if !matches!(known, Ok(true)) { return }
+                        // Read the text, look for a DOI on the first pages, and ask Crossref about it. A file whose
+                        // paper is known is only read: nothing is asked of anyone.
+                        let (file, owned) = (path.clone(), owner.is_some());
+                        let (pages, found) = cx
+                            .background_executor()
+                            .spawn(async move {
+                                let pages = fulltext::file_pages(&file);
+                                if owned { return (pages, None) }
+                                let doi = pages.as_ref().ok().and_then(|pages| lookup::find_doi(&pages.iter().take(2).cloned().collect::<Vec<_>>().join("\n")));
+                                let found = doi.and_then(|doi| wisp_net::lookup_paper(&Identifier::Doi(doi)).ok());
+                                (pages, found)
+                            })
+                            .await;
+                        let done = this.update(cx, |this, cx| {
+                            if this.lib.as_ref().is_none_or(|l| l.info.id != library) { return false }
+                            match &owner {
+                                Some(owner) => this.add_kept_pdf(&path, owner, pages, cx),
+                                None => this.add_pdf(&path, &tags, pages, found, cx),
+                            }
+                            true
+                        });
+                        if !matches!(done, Ok(true)) { return }
+                    }
                 }
             })
             .detach();
         }
+    }
+
+    /// One PDF EndNote kept for a record, read: attached to the record's paper (`owner`), the first a paper is
+    /// given as its full text and those after it beside it. What came of it joins the import's report.
+    fn add_kept_pdf(&mut self, path: &std::path::Path, owner: &str, pages: Result<Vec<String>, String>, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let mut row = ImportRow { name: name.clone(), outcome: Imported::Brought, paper_id: Some(owner.to_string()), unrecognised: false, textless: String::new(), no_pdf: String::new() };
+        let stored = (|| -> anyhow::Result<()> {
+            let kind = if lib.store.paper_files(owner)?.iter().any(|f| f.kind == "fulltext") { "supplement" } else { "fulltext" };
+            let file = lib.store.import_file(owner, path, kind)?;
+            // The same file kept for the paper before (the library dropped a second time) is the file it has.
+            let full = file.kind == "fulltext";
+            if lib.store.needs_structure(&file.id)? { lib.store.save_fulltext_pages(&file.id, &pages)? }
+            if full && let Err(reason) = &pages { row.textless = reason.clone() }
+            Ok(())
+        })()
+        .and_then(|()| lib.reload());
+        if let Err(err) = stored { row.outcome = Imported::Failed(format!("{err:#}")) }
+        let title = lib.paper(owner).map(|p| p.title.clone()).unwrap_or_default();
+        let said = match &row.outcome {
+            Imported::Failed(err) => tf!("「{name}」没有导入：{}", "“{name}” not imported: {}", crate::i18n::reasons(err)),
+            _ => tf!("「{name}」已附到「{title}」。", "“{name}” attached to “{title}”."),
+        };
+        let said = if row.textless.is_empty() { said } else { tf!("{said} 但没有读出文字（{}），全文暂时不能用于提问。", "{said} But no text was extracted ({}); full text is unavailable for chat.", t(fulltext::failure_brief(&row.textless))) };
+        self.imported(row, said, cx);
     }
 
     /// One read PDF: a new paper with the file attached, or the file attached
@@ -582,13 +681,20 @@ impl Workspace {
             Imported::Added if row.unrecognised => tf!("已添加「{stem}」。没有识别出 DOI：可以在文献详情里「按题目补全」。", "Added “{stem}”. DOI not detected; use “Look up by title” in paper details."),
             Imported::Added if !under.is_empty() && row.textless.is_empty() => tf!("已添加「{title}」。", "Added “{title}”."),
             Imported::Added => tf!("已添加：{title}", "Added: {title}"),
-            Imported::Attached => tf!("「{stem}」已在文献库中，PDF 已附到原条目。", "“{stem}” is already in this library. PDF attached to existing record."),
+            Imported::Attached | Imported::Brought => tf!("「{stem}」已在文献库中，PDF 已附到原条目。", "“{stem}” is already in this library. PDF attached to existing record."),
             Imported::InTrash => tf!("「{stem}」对应的文献在回收站中，未导入。", "“{stem}” is in trash and was not imported."),
             Imported::Held => tf!("「{stem}」已在文献库中。", "“{stem}” is already in this library."),
             Imported::Failed(err) => tf!("「{stem}」没有导入：{}", "“{stem}” not imported: {}", crate::i18n::reasons(err)),
         };
         let said = if row.textless.is_empty() { said } else { tf!("{said} 但没有读出文字（{}），全文暂时不能用于提问。", "{said} But no text was extracted ({}); full text is unavailable for chat.", t(fulltext::failure_brief(&row.textless))) };
         let said = format!("{said}{under}");
+        self.imported(row, said, cx);
+    }
+
+    /// A file of the import is done: its row joins the report, and the import that was this one file alone says
+    /// `said` instead of leaving a report of one line.
+    fn imported(&mut self, row: ImportRow, said: String, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
         let failed = matches!(row.outcome, Imported::Failed(_));
         let Some(run) = lib.import.as_mut() else { return };
         if let Some(at) = run.working.iter().position(|name| name == &row.name) { run.working.remove(at); }
@@ -597,7 +703,9 @@ impl Workspace {
         if finished {
             run.working.clear();
             // The paper the last file became is opened when nothing else is.
-            if let Some(id) = run.rows.iter().rev().find_map(|row| row.paper_id.clone()) && lib.selected.is_none() {
+            // Not for a PDF EndNote kept for a record, brought or not found: those came with a list of records, which
+            // is what is looked at.
+            if let Some(id) = run.rows.iter().rev().filter(|row| !row.kept()).find_map(|row| row.paper_id.clone()) && lib.selected.is_none() {
                 lib.selected = Some(id);
                 let notes = lib.selected_paper().map(|p| p.notes.clone()).unwrap_or_default();
                 lib.notes.update(cx, |input, cx| input.set_text(&notes, cx));

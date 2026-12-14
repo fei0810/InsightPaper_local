@@ -46,15 +46,39 @@ pub(super) fn import_references(store: &mut Store, args: &Value) -> Result<Value
     let path = input_path(args)?;
     let bytes = std::fs::read(&path).with_context(|| format!("无法读取 {}", path.display()))?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let papers = import::parse_reference_file(&bytes, &format!("导入 · {name}")).map_err(anyhow::Error::msg)?;
-    let total = papers.len();
-    let result = store.import_records(papers)?;
+    let read = import::read_reference_file(&bytes, &path, &format!("导入 · {name}")).map_err(anyhow::Error::msg)?;
+    let total = read.papers.len();
+    let result = store.import_records(read.papers)?;
     let mut out = json!({
         "path": path, "total": total, "added": result.added.len(), "skipped": result.skipped.len(),
         "addedPapers": result.added.iter().map(|p| json!({"id": p.id, "title": p.title})).collect::<Vec<_>>(),
         "skippedPapers": result.skipped.iter().map(|p| json!({"title": p.title, "existingId": p.existing_id, "inTrash": p.in_trash})).collect::<Vec<_>>(),
     });
     if !result.invalid.is_empty() { out["invalid"] = super::invalid_records(&result.invalid) }
+    // The PDFs EndNote kept for the records, each to the paper its record is here: copied, as Zotero's are, and
+    // read by the reading tools. A file that is not where EndNote says is said, and the rest come.
+    if !read.pdfs.is_empty() {
+        let (mut added, mut existing, mut in_trash, mut missing) = (0, 0, 0, vec![]);
+        for pdf in &read.pdfs {
+            let Some((owner, trashed)) = store.kept_owner(pdf)? else { continue };
+            if trashed { in_trash += 1; continue }
+            let before = store.paper_files(&owner)?;
+            let kind = if before.iter().any(|f| f.kind == "fulltext") { "supplement" } else { "fulltext" };
+            let saved = pdf.file.clone().map_err(anyhow::Error::msg).and_then(|file| store.import_file(&owner, &file, kind));
+            match saved {
+                Ok(file) if before.iter().any(|f| f.id == file.id) => existing += 1,
+                Ok(_) => added += 1,
+                Err(why) => missing.push(json!({"paperId": owner, "title": pdf.record.title, "file": pdf.name, "why": format!("{why:#}")})),
+            }
+        }
+        out["pdfs"] = json!({"added": added, "existing": existing});
+        if in_trash > 0 { out["pdfs"]["inTrash"] = json!(in_trash) }
+        if !missing.is_empty() { out["pdfs"]["missing"] = json!(missing) }
+    }
+    if read.other_files > 0 { out["otherAttachments"] = json!(read.other_files) }
+    if let Some((folder, pdfs)) = read.folder_missing {
+        out["folderMissing"] = json!({"folder": folder, "pdfs": pdfs, "next": format!("文库记着 {pdfs} 个 PDF，它们在文库文件旁边的「{folder}」文件夹里，而这个文件夹不在：这次只收了题录。把文件夹和文库文件放在一起再导入一次，已有的题录不会重复，PDF 会附到各自的文献上。")});
+    }
     Ok(out)
 }
 
@@ -812,11 +836,41 @@ mod tests {
         assert_eq!((scholar["added"].as_u64(), pubmed["added"].as_u64(), pubmed["skipped"].as_u64()), (Some(1), Some(0), Some(1)));
         let taken = fixture.store().get_paper(scholar["addedPapers"][0]["id"].as_str().unwrap()).unwrap();
         assert_eq!((taken.title.as_str(), taken.authors.as_str(), taken.year, taken.source.as_str()), ("Attention is all you need", "Vaswani, Ashish", Some(2017), "导入 · scholar.enw"));
+        // An EndNote library with its folder beside it: the PDFs EndNote kept go to the papers of their records, the
+        // one the library held already included; a second import adds nothing, and a file that is gone is said.
+        let enl = fixture.root.join("mine.enl");
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let text = ["title", "author", "secondary_title", "alternate_title", "publisher", "volume", "number", "pages", "year", "date", "electronic_resource_number", "accession_number", "url", "abstract", "keywords", "notes", "research_notes"].map(|column| format!("{column} TEXT NOT NULL DEFAULT ''")).join(", ");
+        db.execute_batch(&format!("CREATE TABLE refs(id INTEGER PRIMARY KEY, trash_state INTEGER NOT NULL DEFAULT 0, reference_type INTEGER NOT NULL DEFAULT 0, {text});
+            CREATE TABLE file_res (refs_id INTEGER NOT NULL, file_path TEXT NOT NULL DEFAULT '', file_type INTEGER NOT NULL, file_pos INTEGER NOT NULL);
+            INSERT INTO refs (id, title, electronic_resource_number) VALUES (1, 'Root atlas, as EndNote has it', '10.1234/atlas'), (2, 'Shoot atlas', ''), (3, 'Leaf atlas', '');
+            INSERT INTO file_res VALUES (1, '111/Root-2024.pdf', 1, 0), (2, '222/Shoot-2023.pdf', 1, 0), (2, '222/Shoot-2023-S1.pdf', 1, 1), (2, '222/Lost.pdf', 1, 2), (2, '222/Shoot-notes.docx', 1, 3), (3, '333/Leaf.pdf', 1, 0);")).unwrap();
+        std::fs::write(&enl, db.serialize(rusqlite::MAIN_DB).unwrap().to_vec()).unwrap();
+        for (folder, name) in [("111", "Root-2024.pdf"), ("222", "Shoot-2023.pdf"), ("222", "Shoot-2023-S1.pdf"), ("333", "Leaf.pdf")] {
+            std::fs::create_dir_all(fixture.root.join("mine.Data").join("PDF").join(folder)).unwrap();
+            std::fs::write(fixture.root.join("mine.Data").join("PDF").join(folder).join(name), format!("%PDF-1.4 {name}")).unwrap();
+        }
+        let brought = fixture.call("import_references", json!({"path": enl})).unwrap();
+        assert_eq!((brought["added"].as_u64(), brought["skipped"].as_u64(), &brought["pdfs"]["added"], &brought["pdfs"]["existing"], &brought["pdfs"]["inTrash"], &brought["otherAttachments"]), (Some(1), Some(2), &json!(3), &json!(0), &json!(1), &json!(1)));
+        assert_eq!((brought["pdfs"]["missing"].as_array().unwrap().len(), brought["pdfs"]["missing"][0]["file"].as_str(), brought["pdfs"]["missing"][0]["title"].as_str()), (1, Some("Lost.pdf"), Some("Shoot atlas")));
+        assert!(brought["pdfs"]["missing"][0]["why"].as_str().unwrap().starts_with(import::COPY_GONE));
+        let store = fixture.store();
+        let kinds = |id: &str| store.paper_files(id).unwrap().into_iter().map(|file| (file.title, file.kind)).collect::<Vec<_>>();
+        assert_eq!(kinds(id), [("Root-2024.pdf".to_string(), "fulltext".to_string())]);
+        assert_eq!(kinds(brought["addedPapers"][0]["id"].as_str().unwrap()), [("Shoot-2023.pdf".to_string(), "fulltext".to_string()), ("Shoot-2023-S1.pdf".to_string(), "supplement".to_string())]);
+        drop(store);
+        let again = fixture.call("import_references", json!({"path": enl})).unwrap();
+        assert_eq!((again["added"].as_u64(), &again["pdfs"]["added"], &again["pdfs"]["existing"]), (Some(0), &json!(0), &json!(3)));
+        // The library file alone, its folder left where it was: the records, and what to do for the PDFs.
+        let alone = fixture.root.join("alone.enl");
+        std::fs::copy(&enl, &alone).unwrap();
+        let alone = fixture.call("import_references", json!({"path": alone})).unwrap();
+        assert_eq!((alone["skipped"].as_u64(), &alone["pdfs"], alone["folderMissing"]["folder"].as_str(), &alone["folderMissing"]["pdfs"]), (Some(3), &Value::Null, Some("alone.Data"), &json!(5)));
         std::fs::write(&ris, "Not a reference file").unwrap();
         assert!(fixture.call("import_references", json!({"path": ris})).is_err());
         assert!(fixture.call("import_references", json!({"path": fixture.root.join("absent.bib")})).is_err());
         assert!(fixture.call("import_references", json!({"path": ""})).is_err());
-        assert_eq!(fixture.store().list_papers().unwrap().len(), 3); // The other record stays in trash.
+        assert_eq!(fixture.store().list_papers().unwrap().len(), 4); // The other record stays in trash.
     }
 
     #[test]
