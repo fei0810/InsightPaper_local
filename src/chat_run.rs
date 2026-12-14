@@ -175,6 +175,13 @@ const STREAM_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 pub(crate) const PLACED: [&str; 2] = ["restyle_docx", SLIDES];
 const SLIDES: &str = "make_slides";
 /// What a call hears of a tool the conversation was given that is no longer there to call (`ai::Table`).
+/// What the conversation that writes a manuscript is told when a call of its reaches another library.
+const OWN_ONLY: &str = "写作只用这个文献库自己的文献：这里不读别的文献库里的文献，不到别处找，也不从别处复制过来。稿件确实需要别的文献库里的某一篇时，照实告诉用户，由用户在「助手」里把它放进这个文献库，再回来写。";
+/// The tools of a conversation's kind (`tools::table`, `tools::bring`): a conversation of the home page reads the
+/// libraries of the shelf, the one that writes a manuscript keeps to its library, the others are a library's.
+fn catalog_of(draft: bool, talk: Talk) -> Vec<wisp_core::tools::ToolDef> {
+    if draft && talk == Talk::Library { tools::draft_catalog() } else if talk == Talk::Write { tools::writing_catalog() } else { tools::library_catalog() }
+}
 const GONE: &str = "这个工具现在用不了：它所在的连接器已经关闭或断开，或者技能都已关闭。请照实告诉用户，这次对话里不要再调用它。";
 /// The tool that leaves the assistant's remarks on a manuscript as comments: they are read again after it ran (`comments_arrived`).
 const COMMENT: &str = "comment_manuscript";
@@ -1051,8 +1058,9 @@ impl Workspace {
         let chat = chat_of!(lib, talk);
         // The earlier conversations named, read now: a part of each within a bound, never the whole of one.
         let talks = quoted_talks(&prompt, &lib.store, &lib.info, &chat.id, offers, chat.ctx.as_mut().map(|ctx| &mut ctx.sources));
-        // The papers of other libraries named, read there now.
-        let elsewhere = named_elsewhere(&prompt, &others);
+        // The papers of other libraries named, read there now. Not for the conversation that writes a manuscript: a token
+        // of one typed or pasted there names nothing and stays as written.
+        let elsewhere = if offers.elsewhere { named_elsewhere(&prompt, &others) } else { vec![] };
         let prompt = mention_note(&prompt, &lib.keys, &lib.papers, &lib.tags, &lib.writing.manuscripts, &shelf, &elsewhere, offers, &figures.seen, &talks, &kept, chat.ctx.as_mut().map(|ctx| &mut ctx.sources));
         // The passages selected in a PDF go first, written as the answers cite: the labels are known by now.
         // A question asked again has them in its words already; the box's stay for the box.
@@ -1406,7 +1414,7 @@ impl Workspace {
         // that writes a manuscript and a conversation of the home page, which collects papers, have theirs from the start.
         let open: &[&str] = if talk == Talk::Write { &["writing", "citing"] } else if draft { &["import"] } else { &[] };
         let said = serde_json::to_string(&chat.wire).unwrap_or_default();
-        let mut table = tools::table(&if draft { tools::draft_catalog() } else { tools::library_catalog() }, open, &said);
+        let mut table = tools::table(&catalog_of(lib.info.draft, talk), open, &said);
         table.retain(|tool| (searches || tool.name != "web_search") && (reads || tool.name != "ocr_pdf"));
         // What is on offer is looked at when a question is asked, not at every step of its answer: a connector that comes up or
         // drops out in the middle of one would have the service read the whole request anew (`ai::Table`). A tool the answer has
@@ -1643,7 +1651,7 @@ impl Workspace {
         // The manuscript the conversation that writes is about.
         let about = Some(lib.writing.agent.about.clone()).filter(|id| talk == Talk::Write && !id.is_empty());
         // The tools a call of `more_tools` brings: those of the conversation's kind (`tools::bring`).
-        let kind = if lib.info.draft && talk == Talk::Library { tools::draft_catalog() } else { tools::library_catalog() };
+        let kind = catalog_of(lib.info.draft, talk);
         let chat = chat_of!(lib, talk);
         // The pictures of the person's question, for a connector's tool that takes them.
         let takes = outside.iter().flatten().any(|(outside, ..)| matches!(outside, crate::custom::Outside::Connector(_, _, attach) if attach.pictures.is_some()));
@@ -1704,6 +1712,11 @@ impl Workspace {
             // A tool the conversation was given and that is no longer there to call (`ai::Table` keeps it as it was sent): a connector
             // switched off or not connected, the last skill switched off. The call fails with why, not with there being no such tool.
             let args = if tool.is_none() && chat.table.has(&call.name) { Err(GONE.to_string()) } else { args };
+            // The conversation that writes a manuscript keeps to its library. A call it was never given the tool of, or one an
+            // earlier build gave it, reaches no other; nor does a call that names a paper by a label which brings another
+            // library along (`resolve_labels`: one an earlier conversation quoted here read there).
+            let reaches = |args: &Value| args["library"].as_str().map(str::trim).is_some_and(|named| !named.is_empty() && named != own.0 && named != own.1);
+            let args = if talk == Talk::Write && ([tools::SEARCH_SHELF, tools::COPY].contains(&call.name.as_str()) || args.as_ref().is_ok_and(reaches)) { Err(OWN_ONLY.to_string()) } else { args };
             // A call that reads another library says which, by its name: the line is what the person sees of it.
             if let Some(named) = args.as_ref().ok().and_then(|args| args["library"].as_str()).map(str::trim).filter(|named| !named.is_empty() && *named != own.0 && *named != own.1) {
                 let name = shelf.iter().find(|(id, name)| id == named || name.eq_ignore_ascii_case(named)).map_or(named, |(_, name)| name.as_str());

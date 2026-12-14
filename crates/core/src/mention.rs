@@ -795,10 +795,11 @@ fn shelved_line(info: &LibraryInfo) -> String {
 
 /// What the note says of a paper named: its record, its abstract, and how its full text is read by its label. One of
 /// another library (`elsewhere`) is said to be there: its label brings the library along (`ai::resolve_labels`), so
-/// it is read as any paper of the conversation and nothing is copied for it.
+/// it is read as any paper of the conversation and nothing is copied for it. And it is said not to be one a manuscript
+/// may cite: a manuscript cites its own library's papers (`cite::convert_ai_citations` turns no such label into a key).
 fn paper_note(out: &mut String, paper: &Paper, label: &str, elsewhere: Option<&LibraryInfo>) {
     out.push_str(&format!("- [{label}] {}\n", paper.title.split_whitespace().collect::<Vec<_>>().join(" ")));
-    if let Some(library) = elsewhere { out.push_str(&format!("  这篇在用户的另一个文献库「{}」里，不是这个文献库的文献，在这里只读：读它、引用它都用标签 {label}，和这个文献库自己的文献一样，不用先把它复制进来。\n", library.name)) }
+    if let Some(library) = elsewhere { out.push_str(&format!("  这篇在用户的另一个文献库「{}」里，不是这个文献库的文献，在这里只读：在回答里读它、引用它都用标签 {label}，和这个文献库自己的文献一样，不用先把它复制进来。它不能作为引用写进稿件：稿件只引用这个文献库自己的文献。\n", library.name)) }
     let names: Vec<&str> = paper.authors.split(';').map(str::trim).filter(|name| !name.is_empty()).collect();
     let authors = if names.len() > AUTHORS_MAX { format!("{} 等 {} 人", names[..AUTHORS_MAX].join("; "), names.len()) } else { names.join("; ") };
     let facts: Vec<String> = [("作者", authors), ("年份", paper.year.map(|y| y.to_string()).unwrap_or_default()), ("期刊", paper.journal.trim().to_string()), ("DOI", paper.doi.trim().to_string())]
@@ -1141,6 +1142,8 @@ mod tests {
         // Read by its label as any paper of the conversation, and nothing asks for a copy.
         assert!(note.contains("paperId 填 P4") && note.contains("摘要：Exosomes carry neutrophil elastase."), "{note}");
         assert!(!note.contains("copy_papers") && !note.contains("search_shelf"), "{note}");
+        // A library is one library: what its manuscripts cite is its own.
+        assert!(note.contains("它不能作为引用写进稿件"), "{note}");
         // The library's own paper is told as it was.
         assert!(note.contains("- [P1] The same id in this library\n  作者：Zhang, Wei；年份：2024\n"), "{note}");
     }

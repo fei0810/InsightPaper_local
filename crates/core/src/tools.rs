@@ -1248,6 +1248,16 @@ pub const GROUPS: [Group; 9] = [
 pub const SEARCH_SHELF: &str = "search_shelf";
 pub const COPY: &str = "copy_papers";
 
+/// The tools of the conversation that writes a manuscript (助手写): the library's without the two that reach the
+/// other libraries of the shelf, so `more_tools` names no group `shelf` there. A library is one library: a manuscript
+/// is written from the papers its library has by then and cites those. A paper of another library is found and
+/// brought in where papers are collected, in 助手, not in the middle of writing (the owner's rule, #784).
+pub fn writing_catalog() -> Vec<ToolDef> {
+    let mut tools = library_catalog();
+    tools.retain(|tool| ![SEARCH_SHELF, COPY].contains(&tool.name));
+    tools
+}
+
 /// `search_shelf` for a conversation inside the library `own`: that library is left out, and what it already holds is
 /// marked. The arguments are read as the tool's schema means them (`fitted`).
 pub fn search_shelf(root: &Path, args: &Value, own: Option<(&Store, &LibraryInfo)>) -> Result<Value, String> {
@@ -5465,6 +5475,12 @@ pub(crate) mod tests {
         // A conversation of the home page reads the shelf with `library`: it has neither, and is not offered the group.
         assert!(names(&draft_catalog()).iter().all(|name| !["search_shelf", "copy_papers"].contains(name)));
         assert!(!more_tools(&draft_catalog()).description.contains("shelf"));
+        // Nor has the conversation that writes a manuscript, which keeps to its library: every other tool of the library, the
+        // two left out, no group to ask for, and naming them brings nothing.
+        let writing = writing_catalog();
+        assert_eq!(names(&library).into_iter().filter(|name| !["search_shelf", "copy_papers"].contains(name)).collect::<Vec<_>>(), names(&writing));
+        assert!(!more_tools(&writing).description.contains("shelf") && bring(&writing, &json!({"group": "shelf"})).is_err());
+        assert_eq!(names(&table(&writing, &["writing", "citing"], "search_shelf copy_papers")), names(&table(&writing, &["writing", "citing"], "")));
         // The lines the window shows of the two calls and of what a copy did.
         assert_eq!(describe_call("search_shelf", &json!({"queries": ["evo-devo", "heterochrony"], "libraries": ["CNS"]})), "在别的文献库里找：CNS · evo-devo、heterochrony");
         assert_eq!(describe_call("copy_papers", &json!({"from": "CNS", "papers": ["a", "b"]})), "从别的文献库复制：CNS · 2 篇");
