@@ -415,6 +415,8 @@ pub enum Cmd {
     OpenFile(String),
     /// Show a stored file in the file manager.
     RevealFile(String),
+    /// 移除附件: the dialog that asks first (#778, `Workspace::ask_remove_file`), and the removal it leads to.
+    AskRemoveFile(String),
     RemoveFile(String),
     /// 换成另一个文件…: a file picked to take this one's place (#359, `Workspace::pick_swap`).
     SwapFile(String),
@@ -1797,6 +1799,7 @@ impl Workspace {
                 if let Some(lib) = &self.lib && let Some(file) = lib.files.iter().find(|f| f.id == id) { self.open_elsewhere(&lib.store.file_path(file), cx) }
             }
             Cmd::RevealFile(id) => self.reveal_file(&id, cx),
+            Cmd::AskRemoveFile(id) => self.ask_remove_file(id, cx),
             Cmd::RemoveFile(id) => self.remove_file(id, cx),
             Cmd::SwapFile(id) => self.pick_swap(id, cx),
             Cmd::EditFileNote(id) => self.file_note_dialog(id, window, cx),
