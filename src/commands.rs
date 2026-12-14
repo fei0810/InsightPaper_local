@@ -145,6 +145,8 @@ pub enum Cmd {
     Tutorial(crate::tutorial::Do),
     /// 收藏 of every library: the star beside the book, and the page it opens (`collected.rs`).
     Collected(crate::collected::Do),
+    /// 隐藏文献库: a library marked to be hidden, the marked ones hidden or shown (`hidden.rs`).
+    Hidden(crate::hidden::Do),
     /// 笔记: a library's notes as one list, the notebook on the home page that lists every library's, and the way
     /// from a paper to its notes (`notebook.rs`).
     Notebook(crate::notebook::Do),
@@ -1114,7 +1116,14 @@ impl Workspace {
                 self.bell.forget(Some(&id));
                 let Some(info) = self.libraries.iter().find(|l| l.id == id).cloned() else { return };
                 match libraries::remove(&self.root, &info) {
-                    Ok(target) => self.say(tf!("已移到 {}", "Moved to {}", target.display()), cx),
+                    Ok(target) => {
+                        self.say(tf!("已移到 {}", "Moved to {}", target.display()), cx);
+                        // Restored from 存储空间 one day, it is there to be seen.
+                        if self.settings.marked(&id) {
+                            self.settings.unhide(&id);
+                            self.save_settings(cx);
+                        }
+                    }
                     Err(err) => self.fail(format!("{err:#}"), cx),
                 }
                 self.libraries = libraries::list(&self.root);
@@ -1140,6 +1149,7 @@ impl Workspace {
             Cmd::Bell(what) => self.bell_do(what, window, cx),
             Cmd::Tutorial(what) => self.tutorial_do(what, window, cx),
             Cmd::Collected(what) => self.collected_do(what, window, cx),
+            Cmd::Hidden(what) => self.hidden_do(what, window, cx),
             Cmd::Notebook(what) => self.notebook_do(what, window, cx),
             Cmd::Written(what) => self.written_do(what, window, cx),
             Cmd::PdfMode(what) => self.pdf_mode_do(what, window, cx),

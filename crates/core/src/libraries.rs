@@ -102,6 +102,24 @@ fn check(name: &str, topic: &str, criteria: &str, color: &str) -> Result<()> {
     Ok(())
 }
 
+thread_local! {
+    /// The libraries `list` passes over on this thread (`without`).
+    static PASSED_OVER: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// Run `f` with the libraries of these ids not there for it: whatever it lists, finds by name or names in a refusal
+/// (`list`, and all that goes through it) is without them. What the window's assistant runs while libraries are hidden
+/// (`Settings::hides`), so that no tool says a name the person put out of sight. Of this thread only.
+pub fn without<R>(ids: &[String], f: impl FnOnce() -> R) -> R {
+    // Put back however `f` ends: a thread of a pool runs other things after it.
+    struct Back(Vec<String>);
+    impl Drop for Back {
+        fn drop(&mut self) { PASSED_OVER.set(std::mem::take(&mut self.0)) }
+    }
+    let _back = Back(PASSED_OVER.replace(ids.to_vec()));
+    f()
+}
+
 /// Every library under `root`, most recently opened first. A folder without
 /// a readable `library.json` is not a library and is left alone.
 pub fn list(root: &Path) -> Vec<LibraryInfo> {
@@ -111,7 +129,7 @@ pub fn list(root: &Path) -> Vec<LibraryInfo> {
         let dir = entry.path();
         let Ok(text) = std::fs::read_to_string(dir.join(INFO_FILE)) else { continue };
         let Ok(mut info) = serde_json::from_str::<LibraryInfo>(&text) else { continue };
-        if info.id.is_empty() || info.name.is_empty() { continue }
+        if info.id.is_empty() || info.name.is_empty() || PASSED_OVER.with_borrow(|ids| ids.contains(&info.id)) { continue }
         info.paper_count = Store::count_papers(&dir.join(DB_FILE));
         info.dir = dir;
         found.push(info);
@@ -375,6 +393,29 @@ mod tests {
         let moved = remove(&root, &roots).unwrap();
         assert!(moved.join(DB_FILE).exists());
         assert_eq!(list(&root).len(), 1);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_library_passed_over_is_not_there_for_the_tools() {
+        use crate::tools;
+        use serde_json::json;
+        let root = std::env::temp_dir().join(format!("wisp-hidden-{}", new_id("T")));
+        let [own, seen, hidden] = ["这里", "叶", "未发表"].map(|name| create(&root, name, "", "blue").unwrap());
+        for info in [&seen, &hidden] { Store::open(&info.dir).unwrap().add_paper(Paper { title: "Auxin".into(), ..Default::default() }).unwrap(); }
+        let store = Store::open(&own.dir).unwrap();
+        without(std::slice::from_ref(&hidden.id), || {
+            assert_eq!(list(&root).len(), 2);
+            let found = tools::search_shelf(&root, &json!({"queries": ["auxin"]}), Some((&store, &own))).unwrap();
+            assert_eq!((found["matched"].as_u64(), found["libraries"][0]["library"].as_str()), (Some(1), Some("叶")));
+            // Asked for by its id it is not there, and a refusal names the others alone.
+            let refused = tools::across(&root, &own, "list_papers", &json!({"library": hidden.id})).unwrap_err();
+            assert!(refused.contains("「叶」") && !refused.contains("未发表"), "{refused}");
+        });
+        // Back once that is done, also when it was cut short.
+        assert_eq!(list(&root).len(), 3);
+        assert!(std::panic::catch_unwind(|| without(std::slice::from_ref(&hidden.id), || panic!("cut short"))).is_err());
+        assert_eq!(list(&root).len(), 3);
         std::fs::remove_dir_all(root).ok();
     }
 

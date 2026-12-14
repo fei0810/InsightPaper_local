@@ -1217,7 +1217,8 @@ impl Workspace {
     /// Go back to where `session.json` says the window was. A library or a paper that is gone since is simply not opened.
     pub(crate) fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = Session::load(&session_file());
-        if session.library.is_empty() { return }
+        // A hidden library is not come back to: the window may be opened before others.
+        if session.library.is_empty() || self.settings.hides(&session.library) { return }
         self.open_library(&session.library, window, cx);
         if self.lib.as_ref().is_none_or(|lib| lib.info.id != session.library) { return }
         self.run(Cmd::SetPage(Page::from_key(&session.page)), window, cx);
@@ -1369,9 +1370,11 @@ impl Workspace {
         let back = std::mem::replace(&mut self.lib, open);
         if let Some(back) = back.filter(|lib| lib.info.id == id) {
             let name = back.info.name.clone();
-            if answering && !back.answering() { self.say(tf!("「{name}」里的助手答完了，打开它就能看到", "The assistant has finished in “{name}”; open it to see the answer"), cx) }
+            // Of a hidden library nothing is said by name; the bell has it once the library is shown again.
+            let said = !self.settings.hides(id);
+            if said && answering && !back.answering() { self.say(tf!("「{name}」里的助手答完了，打开它就能看到", "The assistant has finished in “{name}”; open it to see the answer"), cx) }
             for work in back.works() {
-                if running.contains(&work.kind) && !work.running { self.say(work.ended(&name), cx) }
+                if said && running.contains(&work.kind) && !work.running { self.say(work.ended(&name), cx) }
             }
             if Self::stays(&back) { self.parked.insert(at.min(self.parked.len()), back) } else { self.parked_done(back, cx) }
             // The marks on the home page and the entries in the sidebar follow what came back.

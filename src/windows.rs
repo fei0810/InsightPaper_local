@@ -122,6 +122,7 @@ impl Workspace {
         if before.connectors != self.settings.connectors { self.connect_all(cx) }
         if before.skills_off != self.settings.skills_off { self.load_skills() }
         if before.plugins_on != self.settings.plugins_on { self.load_plugins() }
+        if (before.hiding, &before.hidden_libraries) != (self.settings.hiding, &self.settings.hidden_libraries) { self.hidden_changed(window, cx) }
         cx.notify();
     }
 

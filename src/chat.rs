@@ -1262,7 +1262,7 @@ impl Workspace {
                     // One PDF being read goes into a library, whichever (shelve.rs); over the pages alone the paper's header says so.
                     .when(read && talk == Talk::Library, |d| d.children(self.shelve_button("shelve-chat", cx).map(|button| button.ml(px(4.)))))
                     // What it holds can go into a library there already (绑定到文献库, `written.rs`), or become a new one.
-                    .when(draft && !read && self.libraries.iter().any(|info| !info.draft), |d| d.child(ui::ghost_button("draft-bind", Some("link-2"), None).tooltip(ui::tip(t("绑定到已有的文献库"))).on_click(self.on(Cmd::Written(crate::written::Do::AskBind(lib.info.id.clone())), cx))))
+                    .when(draft && !read && !self.settings.shelf(&self.libraries).is_empty(), |d| d.child(ui::ghost_button("draft-bind", Some("link-2"), None).tooltip(ui::tip(t("绑定到已有的文献库"))).on_click(self.on(Cmd::Written(crate::written::Do::AskBind(lib.info.id.clone())), cx))))
                     .when(draft && !read, |d| d.child(ui::secondary_button("draft-promote", t("建成文献库")).h(text_px(28.)).px(px(10.)).ml(px(4.)).text_size(text_px(12.)).on_click(self.on(Cmd::Draft(crate::draft::Do::Promote(lib.info.id.clone())), cx)))),
             )
             // Under the header, everything the panel of papers floats over: it pushes nothing down.

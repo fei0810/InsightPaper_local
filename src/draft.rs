@@ -818,7 +818,7 @@ impl Workspace {
             );
         let model_button = self.model_button("home-model".into(), &model, cx);
         let effort_button = self.effort_button("home-effort".into(), crate::mention::Place::Home, &profile.effort, cx);
-        let shelved = self.libraries.iter().any(|info| !info.draft);
+        let shelved = !self.settings.shelf(&self.libraries).is_empty();
         let starts = self.render_starts(shelved, window, cx);
         div()
             .relative()

@@ -19,7 +19,7 @@ use gpui::{prelude::FluentBuilder, *};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
-use wisp_core::libraries::{self, LibraryInfo};
+use wisp_core::libraries::LibraryInfo;
 use wisp_core::talks;
 use wisp_core::time;
 
@@ -138,7 +138,7 @@ impl Workspace {
     pub(crate) fn talks_read(&mut self, cx: &mut Context<Self>) {
         self.home.talks.reading += 1;
         let run = self.home.talks.reading;
-        let shelf: Vec<LibraryInfo> = libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().cloned().collect();
+        let shelf: Vec<LibraryInfo> = self.settings.shelf(&self.libraries).into_iter().cloned().collect();
         let work = cx.background_executor().spawn(async move { talks::merged(shelf.iter().filter_map(|info| talks::latest(info, usize::MAX).ok()).collect(), usize::MAX) });
         cx.spawn(async move |this, cx| {
             let latest = work.await;
@@ -166,7 +166,7 @@ impl Workspace {
             self.home.talks.found = None;
             return cx.notify();
         }
-        let mut all: Vec<LibraryInfo> = libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().cloned().collect();
+        let mut all: Vec<LibraryInfo> = self.settings.shelf(&self.libraries).into_iter().cloned().collect();
         all.extend(self.conversations().cloned());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
@@ -245,12 +245,12 @@ impl Workspace {
     /// libraries' conversations by when each was last opened or spoken in, the latest first.
     fn talk_rows(&self, cx: &App) -> Vec<At> {
         let view = &self.home.talks;
-        let held = |library: &str| self.libraries.iter().position(|info| info.id == library);
+        let held = |library: &str| self.libraries.iter().position(|info| info.id == library && !self.settings.hides(library));
         if self.talks_searching(cx) {
             let Some(found) = view.found.as_ref() else { return vec![] };
             return found.iter().enumerate().filter_map(|(n, talk)| held(&talk.library).map(|at| if self.libraries[at].draft { At::Own(at, Some(n)) } else { At::Of(n) })).collect();
         }
-        let shelved = |talk: &talks::Talk| self.libraries.iter().any(|info| info.id == talk.library && !info.draft);
+        let shelved = |talk: &talks::Talk| self.libraries.iter().any(|info| info.id == talk.library && !info.draft) && !self.settings.hides(&talk.library);
         let own = self.libraries.iter().enumerate().filter(|(_, info)| info.draft).map(|(at, info)| (info.opened_at.as_str(), At::Own(at, None)));
         let of = view.latest.iter().enumerate().filter(|(_, talk)| shelved(talk)).map(|(n, talk)| (talk.info.updated_at.as_str(), At::Of(n)));
         let mut rows: Vec<(&str, At)> = own.chain(of).collect();
@@ -297,7 +297,7 @@ impl Workspace {
 
     /// The libraries on the shelf that hold a conversation, in the shelf's order, with how many.
     fn talks_holders(&self) -> Vec<(&LibraryInfo, usize)> {
-        libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().map(|info| (info, self.home.talks.latest.iter().filter(|talk| talk.library == info.id).count())).filter(|(_, count)| *count > 0).collect()
+        self.settings.shelf(&self.libraries).into_iter().map(|info| (info, self.home.talks.latest.iter().filter(|talk| talk.library == info.id).count())).filter(|(_, count)| *count > 0).collect()
     }
 
     /// What a click on a row does.
@@ -524,7 +524,7 @@ impl Workspace {
 
     /// How many conversations there are, unsearched: the home side's own and the libraries'.
     fn talk_rows_unsearched(&self) -> usize {
-        let shelved = |talk: &&talks::Talk| self.libraries.iter().any(|info| info.id == talk.library && !info.draft);
+        let shelved = |talk: &&talks::Talk| self.libraries.iter().any(|info| info.id == talk.library && !info.draft) && !self.settings.hides(&talk.library);
         self.conversations().count() + self.home.talks.latest.iter().filter(shelved).count()
     }
 

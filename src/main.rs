@@ -94,6 +94,7 @@ mod audit_where;
 mod elsewhere;
 mod excerpts;
 mod guide;
+mod hidden;
 mod home;
 mod habit;
 mod input;

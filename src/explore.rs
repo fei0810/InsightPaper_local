@@ -948,7 +948,7 @@ impl Workspace {
     /// Ask the model for the first ideas, with the papers of the library they may come of beside the question.
     pub(crate) fn explore_seed(&mut self, cx: &mut Context<Self>) {
         let profile = self.settings.profile_for_or_default(Task::Chat);
-        let libraries = self.libraries.clone();
+        let libraries = self.libraries_in_sight();
         let Some(lib) = self.lib.as_mut() else { return };
         let (library, here) = (lib.info.id.clone(), lib.info.clone());
         let Some(ex) = lib.exploring.as_mut() else { return };
@@ -1017,7 +1017,7 @@ impl Workspace {
     pub(crate) fn explore_pump(&mut self, cx: &mut Context<Self>) {
         self.explore_hand_checks(cx);
         let profile = self.settings.profile_for_or_default(Task::Chat);
-        let libraries = self.libraries.clone();
+        let libraries = self.libraries_in_sight();
         let Some(lib) = self.lib.as_mut() else { return };
         let (library, here) = (lib.info.id.clone(), lib.info.clone());
         let Some(ex) = lib.exploring.as_mut() else { return };

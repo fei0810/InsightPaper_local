@@ -53,7 +53,7 @@ impl Workspace {
     /// The libraries a paper of the open library can go to: every other one, not the conversations.
     pub(crate) fn move_targets(&self) -> Vec<LibraryInfo> {
         let here = self.lib.as_ref().map(|lib| lib.info.id.clone()).unwrap_or_default();
-        libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().filter(|info| info.id != here).cloned().collect()
+        self.settings.shelf(&self.libraries).into_iter().filter(|info| info.id != here).cloned().collect()
     }
 
     pub(crate) fn ask_move_papers(&mut self, papers: Vec<String>, copy: bool, cx: &mut Context<Self>) {

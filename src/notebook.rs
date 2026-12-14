@@ -35,7 +35,7 @@ use std::rc::Rc;
 use wisp_core::annotation::{self, Change};
 use wisp_core::figure::search_words;
 use wisp_core::find::{Hit, MarkHit, Place};
-use wisp_core::libraries::{self, LibraryInfo};
+use wisp_core::libraries::LibraryInfo;
 use wisp_core::model::Paper;
 use wisp_core::notebook::{self, Entry, Held, Removed};
 use wisp_core::store::Store;
@@ -734,7 +734,7 @@ impl Workspace {
         let Some(view) = self.notebooks.as_mut() else { return };
         view.run += 1;
         let run = view.run;
-        let shelf: Vec<LibraryInfo> = libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().cloned().collect();
+        let shelf: Vec<LibraryInfo> = self.settings.shelf(&self.libraries).into_iter().cloned().collect();
         let work = cx.background_executor().spawn(async move {
             let (mut held, mut failed) = (vec![], vec![]);
             for info in &shelf {

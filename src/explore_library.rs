@@ -179,7 +179,7 @@ impl Workspace {
         let (turn, run) = (ex.shelf_asked, ex.run.id.clone());
         let papers: Vec<Paper> = ex.run.papers.iter().map(|held| held.paper.clone()).collect();
         if papers.is_empty() { return }
-        let libraries = self.libraries.clone();
+        let libraries = self.libraries_in_sight();
         let work = cx.background_executor().spawn(async move {
             let shelf = Shelf::new(&libraries, &here);
             papers.iter().map(|paper| shelf.find(paper)).collect::<Vec<_>>()
@@ -237,7 +237,7 @@ impl Workspace {
     /// The texts waiting to be held against the ideas, handed out while there is room (`explore_pump`).
     pub(crate) fn explore_hand_checks(&mut self, cx: &mut Context<Self>) {
         let profile = self.settings.profile_for_or_default(Task::Chat);
-        let libraries = self.libraries.clone();
+        let libraries = self.libraries_in_sight();
         let Some(lib) = self.lib.as_mut() else { return };
         let here = lib.info.clone();
         let Some(ex) = lib.exploring.as_mut() else { return };

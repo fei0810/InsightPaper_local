@@ -119,7 +119,7 @@ impl Workspace {
                 }
             }
             Do::AskBind(holder) => {
-                if libraries::shelf(&self.libraries, &self.settings.library_order).is_empty() { return self.fail(t("还没有文献库可以绑定。先把它建成文献库，或者新建一个。"), cx) }
+                if self.settings.shelf(&self.libraries).is_empty() { return self.fail(t("还没有文献库可以绑定。先把它建成文献库，或者新建一个。"), cx) }
                 self.modal_error.clear();
                 self.modal = Some(Modal::Bind { from: holder, to: None });
             }
@@ -197,7 +197,7 @@ impl Workspace {
 
     /// The libraries a conversation of the home page can be bound to: those on the shelf, in its order.
     fn bind_targets(&self) -> Vec<LibraryInfo> {
-        libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().cloned().collect()
+        self.settings.shelf(&self.libraries).into_iter().cloned().collect()
     }
 
     /// 绑定到文献库: everything the conversation `from` holds goes into the library `to` (`Store::take_all`), its
@@ -301,7 +301,7 @@ impl Workspace {
         let Some(view) = self.written.as_mut() else { return };
         view.run += 1;
         let run = view.run;
-        let holders: Vec<LibraryInfo> = libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().chain(self.libraries.iter().filter(|info| info.draft)).cloned().collect();
+        let holders: Vec<LibraryInfo> = self.settings.shelf(&self.libraries).into_iter().chain(self.libraries.iter().filter(|info| info.draft)).cloned().collect();
         let work = cx.background_executor().spawn(async move {
             let (mut held, mut failed) = (vec![], vec![]);
             for info in &holders {

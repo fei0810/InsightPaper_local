@@ -387,7 +387,7 @@ impl Workspace {
                     .into_any_element();
             }
             // Where it came from: the conversation it was said in, which a click opens there; or the hand that typed it.
-            let library = memory.origin.as_ref().and_then(|origin| self.libraries.iter().find(|info| info.id == origin.library));
+            let library = memory.origin.as_ref().and_then(|origin| self.libraries.iter().find(|info| info.id == origin.library && !self.settings.hides(&info.id)));
             let from: Option<AnyElement> = match (&memory.origin, library) {
                 (Some(origin), Some(info)) => Some(
                     div()

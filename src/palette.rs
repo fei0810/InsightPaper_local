@@ -8,6 +8,7 @@
 //! here (`transfer.rs`). It is the person's way to bring a paper in from any page, 写作 included, without leaving it.
 
 use crate::app::{Cmd, ExportKind, Page, Workspace};
+use crate::hidden::Do as Hidden;
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::settings::SettingsPage;
@@ -83,6 +84,11 @@ fn shelf_rows(shelf: &Shelf, query: &str, cmd: impl Fn(String, String) -> Cmd) -
     found.collect()
 }
 
+/// Whether a row hides a library by name.
+fn hides(row: &Row) -> bool {
+    matches!(row.cmd, Cmd::Hidden(Hidden::Hide(_)))
+}
+
 impl Workspace {
     /// Open the palette, or put it away again.
     pub fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -120,7 +126,7 @@ impl Workspace {
     /// record or the same DOI, as `@` leaves it out of another library's papers (`elsewhere_hits`).
     fn palette_read_shelf(&self, cx: &mut Context<Self>) -> Task<()> {
         let own = self.lib.as_ref().map(|lib| lib.info.id.as_str());
-        let shelf: Vec<libraries::LibraryInfo> = libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().filter(|info| Some(info.id.as_str()) != own).cloned().collect();
+        let shelf: Vec<libraries::LibraryInfo> = self.settings.shelf(&self.libraries).into_iter().filter(|info| Some(info.id.as_str()) != own).cloned().collect();
         let held: HashSet<String> = self.lib.iter().flat_map(|lib| &lib.papers).flat_map(|paper| [paper.id.clone(), doi_key(&paper.doi)]).filter(|key| !key.is_empty()).collect();
         let work = cx.background_executor().spawn(async move {
             let mut shelf = shelf_find::read(&shelf);
@@ -187,11 +193,31 @@ impl Workspace {
     /// Carry out a row. With nothing found the palette stays, for other words.
     pub fn palette_take(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.as_ref().is_none_or(|palette| at >= palette.rows.len()) { return }
+        if self.palette.as_ref().is_some_and(|palette| hides(&palette.rows[at])) { return self.palette_hide(at, window, cx) }
         let Some(row) = self.palette.take().and_then(|palette| palette.rows.into_iter().nth(at)) else { return };
         window.focus(&self.focus);
         // Whatever is not a page or a choice of the settings is done in the library under them.
         if self.settings_view.is_some() && !matches!(row.cmd, Cmd::OpenSettings(_) | Cmd::SetAppearance(_)) { self.close_settings(window, cx) }
         self.run(row.cmd, window, cx);
+    }
+
+    /// A library hidden from its row: the palette stays, on the next library, so several are hidden one after the other.
+    fn palette_hide(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(palette) = self.palette.as_ref() else { return };
+        let (cmd, nth) = (palette.rows[at].cmd.clone(), palette.rows[..at].iter().filter(|row| hides(row)).count());
+        self.run(cmd, window, cx);
+        let Some((query, elsewhere)) = self.palette.as_ref().map(|palette| (palette.input.read(cx).text().to_string(), palette.elsewhere)) else { return };
+        let (rows, commands) = self.palette_rows(&query, elsewhere);
+        let left: Vec<usize> = rows.iter().enumerate().filter(|(_, row)| hides(row)).map(|(i, _)| i).collect();
+        // None left to hide, the next row would show them all again: not what one more Enter means.
+        let Some(&active) = left.get(nth).or(left.last()) else { return self.close_palette(window, cx) };
+        // On the home page the papers of every library are read again, without the hidden one's.
+        let reading = self.lib.is_none().then(|| self.palette_read_shelf(cx));
+        let Some(palette) = self.palette.as_mut() else { return };
+        (palette.rows, palette.commands, palette.active, palette.shelf, palette._reading) = (rows, commands, active, None, reading);
+        palette.scroll.scroll_to_item(active);
+        palette.input.read(cx).focus(window);
+        cx.notify();
     }
 
     /// What `query` finds: the commands on offer where the window is, then the open library's papers
@@ -230,7 +256,7 @@ impl Workspace {
                 ("plus", "手动录入…", "", Cmd::AddManual),
             ]);
             // A paper another library holds is brought in by the person, from whatever page (`find_to_copy`).
-            if self.libraries.iter().any(|info| !info.draft && info.id != lib.info.id) { fixed.push(("copy", "从其他文献库复制文献…", "", Cmd::FindToCopy)) }
+            if self.settings.shelf(&self.libraries).iter().any(|info| info.id != lib.info.id) { fixed.push(("copy", "从其他文献库复制文献…", "", Cmd::FindToCopy)) }
             fixed.extend([
                 ("search", "新建检索式", "", Cmd::NewSearch),
                 ("sliders", "自定义词条", "", Cmd::ManageFields),
@@ -280,8 +306,20 @@ impl Workspace {
             }
         }
         let open = self.lib.as_ref().map(|lib| lib.info.id.as_str());
-        for info in self.libraries.iter().filter(|info| Some(info.id.as_str()) != open) {
+        // The marked libraries hidden or shown, all with this one row (`hidden.rs`); before the rows that name one.
+        let marked = self.settings.marked_count(&self.libraries);
+        if marked > 0 {
+            let (icon, label) = if self.settings.hiding { ("eye", tn!("显示隐藏的文献库（{n} 个）", "Show hidden libraries ({n})", marked, "library")) } else { ("eye-off", tn!("隐藏已标记的文献库（{n} 个）", "Hide marked libraries ({n})", marked, "library")) };
+            made(icon, label, "隐藏 显示 文献库 演示 截图 hide show hidden libraries demo screenshot", "", Cmd::Hidden(Hidden::All(!self.settings.hiding)));
+        }
+        for info in self.libraries.iter().filter(|info| Some(info.id.as_str()) != open && !self.settings.hides(&info.id)) {
             if info.draft { made("message-square", tf!("打开对话：{}", "Open conversation: {}", info.name), "打开对话 open conversation", "", Cmd::Draft(crate::draft::Do::Open(info.id.clone()))) } else { made("library", tf!("打开文献库：{}", "Open library: {}", info.name), "打开文献库 open library", "", Cmd::OpenLibrary(info.id.clone())) }
+        }
+        // Which ones those are, a row for each library, once something is typed: they would double the list that stands there before.
+        if !query.trim().is_empty() {
+            for info in self.settings.shelf(&self.libraries) {
+                if self.settings.marked(&info.id) { made("eye", tf!("不再隐藏：{}", "Stop hiding: {}", info.name), "不再隐藏文献库 stop hiding library", "", Cmd::Hidden(Hidden::Unhide(info.id.clone()))) } else { made("eye-off", tf!("隐藏文献库：{}", "Hide library: {}", info.name), "隐藏文献库 演示 截图 hide library demo screenshot", "", Cmd::Hidden(Hidden::Hide(info.id.clone()))) }
+            }
         }
         for (label, also, value) in [("跟随系统", "system", ""), ("浅色", "light", "light"), ("深色", "dark", "dark")] { made("palette", tf!("外观：{}", "Appearance: {}", t(label)), &format!("外观 主题 {label} appearance theme {also}"), "", Cmd::SetAppearance(value.into())) }
         made("compass", t("新手引导").to_string(), "新手引导 教程 上手 tour getting started onboarding", "", Cmd::Tour(crate::tour::Do::Begin));

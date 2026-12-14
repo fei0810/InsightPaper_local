@@ -451,7 +451,7 @@ impl Workspace {
             MenuKind::Draft(id) => {
                 items.push(item(t("重命名…"), Cmd::Draft(crate::draft::Do::Rename(id.clone()))));
                 items.push(item(t("建成文献库…"), Cmd::Draft(crate::draft::Do::Promote(id.clone()))));
-                if self.libraries.iter().any(|info| !info.draft) { items.push(item(t("绑定到文献库…"), Cmd::Written(crate::written::Do::AskBind(id.clone())))) }
+                if !self.settings.shelf(&self.libraries).is_empty() { items.push(item(t("绑定到文献库…"), Cmd::Written(crate::written::Do::AskBind(id.clone())))) }
                 breaks.push(items.len());
                 items.push(item(t("删除…"), Cmd::AskRemoveLibrary(id)));
             }
@@ -460,6 +460,8 @@ impl Workspace {
                 items.push(item(t("编辑名称与主题…"), Cmd::EditLibrary(id.clone())));
                 items.push(item(t("导出文献库，含 PDF…"), Cmd::ExportLibrary(id.clone(), true)));
                 items.push(item(t("导出文献库，不含 PDF…"), Cmd::ExportLibrary(id.clone(), false)));
+                // Marked and on show, the mark is taken away; the marked ones are hidden again together (`hidden.rs`).
+                items.push(if self.settings.marked(&id) { item(t("不再隐藏"), Cmd::Hidden(crate::hidden::Do::Unhide(id.clone()))) } else { item(t("隐藏文献库"), Cmd::Hidden(crate::hidden::Do::Hide(id.clone()))) });
                 items.push(item(t("移除文献库…"), Cmd::AskRemoveLibrary(id)));
             }
             MenuKind::PdfZoom => {

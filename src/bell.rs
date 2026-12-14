@@ -76,6 +76,7 @@ pub(crate) struct Bell {
 }
 
 impl Bell {
+    #[cfg(test)]
     pub(crate) fn unseen(&self) -> usize {
         self.done.iter().filter(|done| !done.seen).count()
     }
@@ -249,10 +250,10 @@ impl Workspace {
     pub(crate) fn bell_do(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
         match what {
             Do::Open => {
-                let bell = &mut self.bell;
+                let (bell, settings) = (&mut self.bell, &self.settings);
                 bell.fresh = bell.done.iter().filter(|done| !done.seen).map(|done| done.id).collect();
-                for done in &mut bell.done { done.seen = true }
-                bell.open = !bell.done.is_empty();
+                for done in bell.done.iter_mut().filter(|done| !settings.hides(&done.library)) { done.seen = true }
+                bell.open = bell.done.iter().any(|done| !settings.hides(&done.library));
             }
             Do::Close => self.bell.open = false,
             Do::Go(id) => self.bell_go(id, window, cx),
@@ -337,6 +338,11 @@ impl Workspace {
         }
     }
 
+    /// The rows the list shows: those of a hidden library wait until it is shown again.
+    fn bell_rows(&self) -> impl Iterator<Item = &Done> {
+        self.bell.done.iter().filter(|done| !self.settings.hides(&done.library))
+    }
+
     fn bell_measured(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         if self.bell.at == Some(bounds) { return }
         self.bell.at = Some(bounds);
@@ -345,8 +351,8 @@ impl Workspace {
 
     /// The bell in the home page's head, once something ended off screen: a dot on it while a row is new.
     pub(crate) fn render_bell(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.bell.done.is_empty() { return None }
-        let unseen = self.bell.unseen();
+        self.bell_rows().next()?;
+        let unseen = self.bell_rows().filter(|done| !done.seen).count();
         let entity = cx.entity();
         let measure = canvas(|_, _, _| (), move |bounds, _, window, cx| {
             window.defer(cx, move |_, cx| entity.update(cx, |this, cx| this.bell_measured(bounds, cx)));
@@ -372,7 +378,7 @@ impl Workspace {
         let bell = &self.bell;
         if !bell.open || self.lib.is_some() || self.settings_view.is_some() || self.tutorials.is_some() || self.collected.is_some() || self.notebooks.is_some() || self.written.is_some() || self.home.talks.every.is_some() || self.pdf_mode_open() { return None }
         let room = LIST_WIDTH - 8. - 16.;
-        let rows: Vec<AnyElement> = bell.done.iter().enumerate().map(|(n, done)| {
+        let rows: Vec<AnyElement> = self.bell_rows().enumerate().map(|(n, done)| {
             let fresh = bell.fresh.contains(&done.id);
             let when = if matches!(time::ago_today(&done.at), time::Ago::Today) { time::clock_time(&done.at) } else { time::short_time(&done.at) };
             let said = ui::one_line(&done.said);

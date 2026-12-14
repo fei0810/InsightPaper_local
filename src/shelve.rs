@@ -142,7 +142,7 @@ impl Workspace {
     }
 
     fn shelves(&self) -> Vec<LibraryInfo> {
-        libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().cloned().collect()
+        self.settings.shelf(&self.libraries).into_iter().cloned().collect()
     }
 
     /// The libraries, the one last taken into first, and a new one.
