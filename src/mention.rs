@@ -1053,8 +1053,9 @@ impl Workspace {
                 // Its dialog, over the conversation, as a click on its row on 方法 / 导言 opens it.
                 Target::Excerpt(id) => Cmd::Excerpt(crate::excerpts::Do::Open(id)),
                 Target::Talk(id) => Cmd::MentionTalk(id),
-                // Its library opened at the paper, as the palette's row of it does; in that library already, the paper.
-                Target::Elsewhere(library, paper) => if self.lib.as_ref().is_some_and(|lib| lib.info.id == library) { Cmd::GotoFile(paper, None, None, String::new()) } else { Cmd::OpenPaperIn(library, paper) },
+                // Read in the reading window, the conversation staying where it is (`read_elsewhere`); in that library
+                // already, the paper.
+                Target::Elsewhere(library, paper) => if self.lib.as_ref().is_some_and(|lib| lib.info.id == library) { Cmd::GotoFile(paper, None, None, String::new()) } else { Cmd::ReadElsewhere(library, paper) },
             });
             marks.push((from..shown.len(), go));
             at = range.end;

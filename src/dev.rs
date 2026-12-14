@@ -1774,6 +1774,15 @@ impl Workspace {
                     let sentence = found["sentences"].get(arg.parse::<usize>().unwrap_or(0))?;
                     Some(Cmd::WriteCiteFrom(sentence["paperId"].as_str()?.to_string(), wisp_core::passage::Candidate { text: sentence["text"].as_str()?.to_string(), part: found["section"].as_str().unwrap_or("").to_string(), page: sentence["page"].as_u64().unwrap_or(0) as usize }))
                 }),
+                // `gocited:<label>` follows the citation of a paper the library's conversation read, as a click on `[P2]` in
+                // an answer does (`gocited:P2;3` at page 3): a paper of another library comes up in the reading window.
+                // `gocited:elsewhere` is the first paper the conversation read in another library, whatever its label.
+                "gocited" => {
+                    let (label, page) = arg.split_once(';').map_or((arg, None), |(label, page)| (label, page.parse::<usize>().ok()));
+                    let label = if label == "elsewhere" { self.lib.as_ref().and_then(|lib| lib.chat(Talk::Library).sources().iter().find(|source| !source.library.is_empty()).map(|source| source.label.clone())).unwrap_or_default() } else { label.to_string() };
+                    eprintln!("gocited: {label}");
+                    Some(Cmd::GotoCited(Talk::Library, label, None, page, String::new()))
+                }
                 // `source` looks for the passages of the citations that have none, `source:stop` stops that;
                 // `source:go;<n>` shows the n-th passage kept (from 0) in its paper, `source:drop;<n>` lets go of it.
                 "source" => {

@@ -2431,7 +2431,7 @@ impl Workspace {
             let attachment = file.and_then(|n| { let found = self.lib.as_ref()?.attachments(&source.paper_id).get(n - 1).map(|f| (f.id.clone(), f.title.clone()))?; Some((n, found.0, found.1)) });
             let label = match &attachment {
                 Some((n, _, title)) => tf!("{} 附件 S{n} {title}", "{} Attachment S{n} {title}", source.label),
-                // A paper read in another library says which, right after its label: the click opens that library.
+                // A paper read in another library says which, right after its label: the click reads it in the reading window.
                 None if !source.library_name.is_empty() => format!("{}（{}）", source.label, source.library_name),
                 None => source.label.clone(),
             };
@@ -2454,7 +2454,7 @@ impl Workspace {
                     .cursor_pointer()
                     .text_color(Theme::text_secondary())
                     .hover(|s| s.text_color(Theme::text()))
-                    // A paper of another library is followed by its label, which says the library to open (`Cmd::GotoCited`).
+                    // A paper of another library is followed by its label, which says the library it is read in (`Cmd::GotoCited`).
                     .on_click(self.on(if source.library.is_empty() { Cmd::GotoFile(source.paper_id.clone(), attachment.map(|(_, id, _)| id), page, quote) } else { Cmd::GotoCited(talk, source.label.clone(), None, page, quote) }, cx))
                     // The label in the accent, as the answer writes it: the row is found from the text by it.
                     .child(div().flex_none().max_w(relative(0.5)).truncate().text_color(Theme::accent()).child(label))

@@ -27,6 +27,12 @@ use wisp_core::store::Store;
 use wisp_core::tools;
 use wisp_core::transfer::Held;
 
+/// The names of fields as a message lists them, each in the quotation marks of the message's language (the message
+/// opens the first and closes the last).
+fn field_names(names: &[String]) -> String {
+    names.join(if crate::i18n::is_english() { "”, “" } else { "」「" })
+}
+
 /// What the toast says when the one paper taken was held there already.
 pub(crate) fn joined_one(library: &str, held: Held) -> String {
     match held {
@@ -155,7 +161,7 @@ impl Workspace {
             self.libraries = libraries::list(&self.root);
             self.run(open.clone(), window, cx);
         } else {
-            if let Some(parked) = self.parked.iter_mut().find(|lib| lib.info.id == to) { let _ = parked.reload(); }
+            self.came_into(&to, cx);
             self.change(cx, |_| Ok(()));
             // The paper read has left: the list is shown, and the next paper opened is not read for it.
             if reading && let Some(lib) = self.lib.as_mut() { lib.reading = false }
@@ -179,7 +185,7 @@ impl Workspace {
             said += &if count == 1 { tf!("原来的那条在本库的回收站里。", " The original is in this library's trash.") } else { tf!("原来的条目在本库的回收站里。", " The originals are in this library's trash.") };
         }
         if !fields_left.is_empty() {
-            said += &tf!("「{}」没有词条「{}」，内容没有带过来。", " “{}” has no field “{}”; its values were not brought.", target.name, fields_left.join("」「"));
+            said += &tf!("「{}」没有词条「{}」，内容没有带过来。", " “{}” has no field “{}”; its values were not brought.", target.name, field_names(&fields_left));
         }
         if empty { self.say(said, cx) } else { self.say_with(said, t("打开"), open, cx) }
     }
@@ -208,8 +214,8 @@ impl Workspace {
             Err(err) => return self.modal_error = crate::i18n::phrase(&format!("{err:#}")),
         };
         self.modal = None;
-        // A library at work off screen reads what came in, as for a move.
-        if let Some(parked) = self.parked.iter_mut().find(|lib| lib.info.id == to) { let _ = parked.reload(); }
+        // Where the library is held it reads what came in, as for a move.
+        self.came_into(&to, cx);
         self.libraries = libraries::list(&self.root);
         window.focus(&self.focus);
         let mut fields_left: Vec<String> = vec![];
@@ -228,7 +234,7 @@ impl Workspace {
             tf!("已把 {} 篇文献复制到「{}」，其中 {} 篇并到了已有的条目上。", "Copied {} papers to “{}” ({} merged with existing entries).", count, target.name, joined)
         };
         if !fields_left.is_empty() {
-            said += &tf!("「{}」没有词条「{}」，内容没有带过来。", " “{}” has no field “{}”; its values were not brought.", target.name, fields_left.join("」「"));
+            said += &tf!("「{}」没有词条「{}」，内容没有带过来。", " “{}” has no field “{}”; its values were not brought.", target.name, field_names(&fields_left));
         }
         self.say_with(said, t("打开"), Cmd::OpenLibrary(to), cx);
     }
@@ -272,7 +278,7 @@ impl Workspace {
             tf!("已从「{}」复制过来：「{}」。", "Copied from “{}”: “{}”.", source.name, title)
         };
         if !taken.fields_left.is_empty() {
-            said += &tf!("这个文献库没有词条「{}」，内容没有带过来。", " This library has no field “{}”; its values were not brought.", taken.fields_left.join(if crate::i18n::is_english() { "”, “" } else { "」「" }));
+            said += &tf!("这个文献库没有词条「{}」，内容没有带过来。", " This library has no field “{}”; its values were not brought.", field_names(&taken.fields_left));
         }
         self.say_with(said, t("打开"), Cmd::OpenImported(taken.paper), cx);
     }
