@@ -184,6 +184,7 @@ fn main() {
     // The proxy chosen in the app's settings holds here too; a settings file that cannot be read is reported by `data_root`.
     if let Ok(mut settings) = Settings::load(&settings_file()) {
         wisp_net::set_proxy(&settings.global_proxy());
+        wisp_net::set_fulltext_proxy(&settings.fulltext_route());
         wisp_net::set_contact(settings.contact());
         // What is written here is this person's, from this installation, as in the window (`changes`).
         settings.device = wisp_core::settings::this_device(&wisp_core::settings::device_file(), &settings.device);

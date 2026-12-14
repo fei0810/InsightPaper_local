@@ -118,8 +118,9 @@ impl Workspace {
         });
     }
 
-    /// The library's conversation is made ready for a check: a new one, unless nothing was said in it yet or it is the one
-    /// conversation of a draft. What is being written in its box stays there.
+    /// The library's conversation is made ready for a check, or for another task handed to the assistant from a page
+    /// (`fetch_by_browser`): a new one, unless nothing was said in it yet or it is the one conversation of a draft. What
+    /// is being written in its box stays there.
     pub(crate) fn cite_check_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.lib.as_ref().filter(|lib| !lib.info.draft).map(|lib| &lib.library_chat) else { return };
         if chat.messages.is_empty() && chat.history.is_none() { return }

@@ -147,6 +147,10 @@ pub struct Settings {
     pub proxy: String,
     /// The proxy above is kept and not used (设置 › 网络's switch): requests go as if none were set.
     pub proxy_off: bool,
+    /// The proxy the search for a paper's full text goes through (查找全文: the indexes asked and the file fetched),
+    /// read as a model service's own: `direct` for none at all, which is what it is until changed, since a publisher
+    /// lets a campus in by its addresses; empty for the proxy above; else an address of its own.
+    pub fulltext_proxy: String,
     /// The address the literature databases may write to (设置 › 网络 › 文献数据库): sent to NCBI, Crossref and
     /// Europe PMC with every request (`Settings::contact`), and to nobody else. Empty asks without one.
     pub contact_email: String,
@@ -334,7 +338,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], obsidian: BTreeMap::new(), skills_off: vec![], memory_off: false, plugins_on: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, play_best: BTreeMap::new(), plugin_runtime: Default::default(), fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), palette: vec![], shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pane_order: BTreeMap::new(), pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], phones: vec![], phone_on: false, phone_relay: String::new(), phone_relay_key: String::new(), phone_near: false, phone_quiet: false, cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], version_habit: Default::default(), library_order: vec![], shelved_to: String::new(), days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], obsidian: BTreeMap::new(), skills_off: vec![], memory_off: false, plugins_on: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, play_best: BTreeMap::new(), plugin_runtime: Default::default(), fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, fulltext_proxy: DIRECT.into(), contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), palette: vec![], shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pane_order: BTreeMap::new(), pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], phones: vec![], phone_on: false, phone_relay: String::new(), phone_relay_key: String::new(), phone_near: false, phone_quiet: false, cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], version_habit: Default::default(), library_order: vec![], shelved_to: String::new(), days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
         settings.tidy();
         settings
     }
@@ -611,6 +615,9 @@ impl Session {
     }
 }
 
+/// No proxy at all, where a proxy of one's own can be named (a model service's, the full texts').
+pub const DIRECT: &str = "direct";
+
 /// The schemes a proxy address may have.
 pub const PROXY_SCHEMES: [&str; 6] = ["http", "https", "socks4", "socks4a", "socks5", "socks5h"];
 
@@ -731,6 +738,14 @@ impl Settings {
     /// cannot be an address; empty leaves it to the environment.
     pub fn global_proxy(&self) -> String {
         if self.proxy_off || proxy_problem(&self.proxy, false).is_some() { String::new() } else { proxy_address(&self.proxy) }
+    }
+
+    /// The way the search for a full text goes (`wisp_net::set_fulltext_proxy`), as a request's own proxy is said:
+    /// `direct`, empty for the proxy everything goes through, or an address. One that cannot be an address is no
+    /// proxy at all, as when nothing was ever set.
+    pub fn fulltext_route(&self) -> String {
+        let set = self.fulltext_proxy.trim();
+        if set.eq_ignore_ascii_case(DIRECT) || proxy_problem(set, true).is_some() { DIRECT.into() } else { proxy_address(set) }
     }
 
     /// Who the literature databases are told is asking: the address when it could be one (a half-typed one
@@ -1640,6 +1655,12 @@ mod tests {
         assert_eq!((old.proxy_off, old.global_proxy().as_str()), (false, "socks5://127.0.0.1:1080"));
         // One that cannot be an address is not handed on.
         assert_eq!(Settings { proxy: "ftp://x".into(), ..Default::default() }.global_proxy(), "");
+        // Full texts are fetched with no proxy until the person says otherwise, a settings file of an earlier build included.
+        assert_eq!((old.fulltext_proxy.as_str(), old.fulltext_route().as_str()), ("direct", "direct"));
+        let route = |set: &str| Settings { fulltext_proxy: set.into(), ..Default::default() }.fulltext_route();
+        assert_eq!((route(" Direct "), route(""), route(" 127.0.0.1:7890 "), route("socks5://10.0.0.1:1080"), route("ftp://x")), ("direct".into(), String::new(), "http://127.0.0.1:7890".into(), "socks5://10.0.0.1:1080".into(), "direct".into()));
+        let emptied: Settings = serde_json::from_str(&serde_json::to_string(&Settings { fulltext_proxy: String::new(), ..Default::default() }).unwrap()).unwrap();
+        assert_eq!(emptied.fulltext_route(), "");
         // The environment's: the first variable that holds an address, in the order they are tried.
         let env = |name: &str| match name { "ALL_PROXY" => Some(" ".to_string()), "https_proxy" => Some("http://127.0.0.1:1082".to_string()), "HTTP_PROXY" => Some("http://other:1".to_string()), _ => None };
         assert_eq!(env_proxy_from(&env), Some("https_proxy"));

@@ -866,10 +866,12 @@ impl Workspace {
                 None if lib.tab == Tab::Figures => t("添加后会自动找出里面的图，列在这里。也可以替你找开放获取的版本：只取能免费合法获取的，查找时会把 DOI 或 PMID 发给 OpenAlex、Europe PMC 和出版商。").to_string(),
                 None => t("添加后可以在这里预览，全文也会用于提问。也可以替你找开放获取的版本：只取能免费合法获取的，查找时会把 DOI 或 PMID 发给 OpenAlex、Europe PMC 和出版商。").to_string(),
             };
+            // An open copy was looked for and not had: the assistant can fetch it with the browser plugin, where that is on.
+            let by_browser = (!looking && self.browser_fetchable(&p.id)).then(|| ui::secondary_button("pdf-browser", t("用浏览器取全文")).tooltip(ui::tip(t("交给助手：它在浏览器插件的窗口里打开这篇文献，经你所在机构的订阅把 PDF 取回来。一次一篇；点按钮、填字之前每次先问你，要登录时请你自己来。"))).on_click(self.on(Cmd::BrowserFetch(p.id.clone()), cx)));
             let attach = if near.is_some() { ui::secondary_button("pdf-attach", t("添加 PDF")) } else { ui::primary_button("pdf-attach", t("添加 PDF")) }.on_click(self.on(Cmd::AttachPdf(p.id.clone()), cx));
             let take = near.map(|(library, taking)| if taking { ui::primary_button("pdf-near", t("正在放…")).opacity(0.5) } else { ui::primary_button("pdf-near", tf!("用「{library}」里的 PDF", "Use the PDF in “{library}”")).on_click(self.on(Cmd::Elsewhere(crate::elsewhere::Do::Take(p.id.clone())), cx)) });
             return (None, ui::empty_state("file-text", t("这篇文献还没有 PDF"), &about)
-                .child(div().flex().flex_wrap().justify_center().gap(px(8.)).children(take).child(attach).child(if looking { ui::secondary_button("pdf-find", t("正在查找…")) } else { ui::secondary_button("pdf-find", t("查找开放全文")).on_click(self.on(Cmd::FindPdfs(Some(p.id.clone())), cx)) }))
+                .child(div().flex().flex_wrap().justify_center().gap(px(8.)).children(take).child(attach).child(if looking { ui::secondary_button("pdf-find", t("正在查找…")) } else { ui::secondary_button("pdf-find", t("查找开放全文")).on_click(self.on(Cmd::FindPdfs(Some(p.id.clone())), cx)) }).children(by_browser))
                 .when_some(last, |d, detail| d.child(div().max_w(px(420.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(detail)))
                 .size_full()
                 .into_any_element());

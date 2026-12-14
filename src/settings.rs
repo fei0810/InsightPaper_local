@@ -136,6 +136,8 @@ pub struct SettingsView {
     fields: ProviderFields,
     /// The proxy for everything.
     proxy: Entity<TextInput>,
+    /// The proxy of the search for full texts: `direct`, nothing for the one above, or an address of its own.
+    fulltext_proxy: Entity<TextInput>,
     /// The port of MCP 服务 (`mcp_server.rs`).
     pub(crate) mcp_port: Entity<TextInput>,
     /// The address the literature databases may write to, and the key of the person's NCBI account (文献数据库).
@@ -583,6 +585,7 @@ impl Workspace {
                 let shown = self.settings.providers.get(index).cloned().unwrap_or_default();
                 let fields = ProviderFields::new(&shown, cx);
                 let proxy = cx.new(|cx| TextInput::new("http://127.0.0.1:7890", cx).with_text(&self.settings.proxy));
+                let fulltext_proxy = cx.new(|cx| TextInput::new(t("留空则和上面的代理一样"), cx).with_text(&self.settings.fulltext_proxy));
                 let mcp_port = cx.new(|cx| TextInput::new(wisp_core::mcp::PORT.to_string(), cx).with_text(&self.settings.mcp_port.to_string()));
                 let contact_email = cx.new(|cx| TextInput::new("name@university.edu", cx).with_text(&self.settings.contact_email));
                 let ncbi_key = cx.new(|cx| TextInput::new(t("可以不填"), cx).with_text(&self.settings.ncbi_api_key));
@@ -630,6 +633,9 @@ impl Workspace {
                         }
                     }),
                     cx.subscribe(&proxy, |this, _, event: &InputEvent, cx| {
+                        if *event == InputEvent::Changed { this.settle(cx) }
+                    }),
+                    cx.subscribe(&fulltext_proxy, |this, _, event: &InputEvent, cx| {
                         if *event == InputEvent::Changed { this.settle(cx) }
                     }),
                     cx.subscribe(&mcp_port, |this, _, event: &InputEvent, cx| {
@@ -696,7 +702,7 @@ impl Workspace {
                 subscriptions.push(heard);
                 let kept = |keys: &std::collections::BTreeMap<String, String>| keys.get("deepseek").is_some_and(|key| !key.trim().is_empty());
                 let deepseek_fields = [kept(&self.settings.web_search.keys), kept(&self.settings.ocr.keys), kept(&self.settings.asr.keys)];
-                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, memory: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, runtime: None, trial: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
+                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, fulltext_proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, memory: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, runtime: None, trial: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
                 self.read_balance_shown(cx);
                 self.tend_template_fields(cx);
             }
@@ -718,6 +724,7 @@ impl Workspace {
         self.stop_recording(cx);
         // What was typed a moment ago and has not settled yet is kept before its fields go.
         self.save_proxy(cx);
+        self.save_fulltext_proxy(cx);
         self.save_contact(cx);
         self.save_runtime(cx);
         self.settings_view = None;
@@ -1443,6 +1450,7 @@ impl Workspace {
             this.update(cx, |this, cx| {
                 if this.settings_view.as_ref().is_none_or(|view| view.typed != typed) { return }
                 this.save_proxy(cx);
+                this.save_fulltext_proxy(cx);
                 this.save_contact(cx);
             })
             .ok();
@@ -1467,6 +1475,20 @@ impl Workspace {
         wisp_net::set_proxy(&self.settings.global_proxy());
         self.save_settings(cx);
         self.phones_proxy_changed(cx);
+    }
+
+    /// Keep the proxy of the search for full texts as typed, and put it to use, once it is `direct`, nothing or an
+    /// address that can work; until then the last good one stays in force.
+    fn save_fulltext_proxy(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.settings_view.as_ref() else { return };
+        let typed = view.fulltext_proxy.read(cx).text().trim().to_string();
+        cx.notify();
+        if wisp_core::settings::proxy_problem(&typed, true).is_some() { return }
+        let kept = if typed.eq_ignore_ascii_case(wisp_core::settings::DIRECT) { wisp_core::settings::DIRECT.to_string() } else { wisp_core::settings::proxy_address(&typed) };
+        if self.settings.fulltext_proxy == kept { return }
+        self.settings.fulltext_proxy = kept;
+        wisp_net::set_fulltext_proxy(&self.settings.fulltext_route());
+        self.save_settings(cx);
     }
 
     /// 网络's switch: the address stays, and requests go as if none were set, or take it again.
@@ -2483,8 +2505,31 @@ impl Workspace {
             Some(Reach::Failed(err)) => (tf!("没有连上 {REACH_HOST}。{}", "Could not reach {REACH_HOST}. {}", crate::i18n::reasons(err)), Theme::danger()),
         };
         let test = button("proxy-test", t("测试")).when(asking, |d| d.opacity(0.5).cursor_default()).when(!asking, |d| d.on_click(self.on(Cmd::TestReach, cx)));
-        group(Some(t("代理")), vec![row_said(t("代理地址"), Some((said.0.into(), said.1)), address).into_any_element(), row_said(t("连接测试"), Some((found.0.into(), found.1)), test).into_any_element()])
-            .child(note(t("文献检索、检查更新和模型请求都经过它。模型服务可以在「AI › 模型」里另设代理。")))
+        // 查找全文 has a way of its own, and it is none until the person says otherwise: a publisher lets a campus in by
+        // its addresses. What is said is what is in force (`Settings::fulltext_route`), as for the address above.
+        let fulltext_typed = view.fulltext_proxy.read(cx).text().trim().to_string();
+        let fulltext_problem = wisp_core::settings::proxy_problem(&fulltext_typed, true).map(|problem| crate::i18n::phrase(&problem));
+        let route = self.settings.fulltext_route();
+        let fulltext_said: (String, Hsla) = match (&fulltext_problem, route.as_str()) {
+            (Some(problem), _) => (problem.clone(), Theme::danger()),
+            (None, wisp_core::settings::DIRECT) => (t("不走代理，直接连接：出版商看到的是这台电脑自己的网络。").to_string(), Theme::text_tertiary()),
+            (None, "") => (
+                match (in_force.is_empty(), environment) {
+                    (false, _) => tf!("和上面一样，正在使用 {in_force}。", "As above: using {in_force}."),
+                    (true, Some(name)) => tf!("和上面一样，正在使用环境变量 {name}。", "As above: using the environment variable {name}."),
+                    (true, None) => t("和上面一样，直接连接。").to_string(),
+                },
+                Theme::text_tertiary(),
+            ),
+            (None, own) => (tf!("正在使用 {own}。", "Using {own}."), Theme::success()),
+        };
+        let fulltext_lines = vec![
+            div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(fulltext_said.1).child(fulltext_said.0).into_any_element(),
+            div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(t("填 direct 表示不走代理，留空则和上面的代理一样，也可以另填一个地址。浏览器插件取全文时照这一项启动浏览器。")).into_any_element(),
+        ];
+        let fulltext = row_lines(t("查找全文的代理"), fulltext_lines, field_of(&view.fulltext_proxy, INPUT_W, fulltext_problem.is_some(), window, cx));
+        group(Some(t("代理")), vec![row_said(t("代理地址"), Some((said.0.into(), said.1)), address).into_any_element(), row_said(t("连接测试"), Some((found.0.into(), found.1)), test).into_any_element(), fulltext.into_any_element()])
+            .child(note(t("文献检索、检查更新和模型请求都经过它，查找全文除外。模型服务可以在「AI › 模型」里另设代理。")))
     }
 
     /// 文献数据库: who PubMed, Crossref and Europe PMC are told is asking. Nothing here is needed to search;

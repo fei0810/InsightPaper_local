@@ -48,6 +48,7 @@ fn main() -> Result<(), String> {
     let file = settings_file();
     let mut settings = Settings::load(&file).map_err(|e| format!("{e:#}"))?;
     wisp_net::set_proxy(&settings.global_proxy());
+    wisp_net::set_fulltext_proxy(&settings.fulltext_route());
     let root = settings.data_root(&default_root());
 
     let (desk, hear) = Desk::start(Config { root: root.clone(), name: name.clone(), app: env!("CARGO_PKG_VERSION").into(), around: Arc::new(|work| work()) });

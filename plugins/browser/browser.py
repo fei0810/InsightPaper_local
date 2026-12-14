@@ -180,6 +180,39 @@ def first_preferences(profile):
     })
 
 
+def extra_args(config):
+    """配置里给浏览器多加的参数。"""
+    extra = [str(arg) for arg in config.get("args") or [] if str(arg).startswith("--")]
+    # 这几项是插件自己要定的，配置里再写也不算。
+    return [arg for arg in extra if not arg.startswith(("--remote-debugging", "--user-data-dir", "--headless"))]
+
+
+def proxy_said(args):
+    """proxy_args 的结果，说给人听。"""
+    if not args:
+        return "照系统的代理设置"
+    if args[0] == "--no-proxy-server":
+        return "不走代理"
+    return "走代理 " + args[0].split("=", 1)[-1]
+
+
+def proxy_args(extra, wanted):
+    """浏览器走哪个代理。配置的 args 里写了就照它；没写时照 Wisp Study「设置 › 网络 › 查找全文」的那一项
+    （WISP_FULLTEXT_PROXY）：direct 是不走代理，哪怕系统开着代理，这样出版商看到的是这台电脑自己的网络
+    （校园网）；一个地址就走它；空的（在终端里运行、旧版的 Wisp Study）什么都不加，浏览器照系统的设置。
+    浏览器只在启动时读这些，改了之后要 quit 再开。"""
+    if any(arg.startswith(("--proxy-", "--no-proxy-server")) for arg in extra):
+        return []
+    wanted = (wanted or "").strip()
+    if wanted.lower() == "direct":
+        return ["--no-proxy-server"]
+    if "://" in wanted:
+        # 浏览器的这个参数不收账号密码：带了的去掉，由用户在弹出的框里自己填。
+        scheme, rest = wanted.split("://", 1)
+        return ["--proxy-server=%s://%s" % (scheme, rest.rsplit("@", 1)[-1].rstrip("/"))]
+    return []
+
+
 def start(config):
     """启动浏览器，等它的调试端口。浏览器要比这次调用活得久，所以和这个进程脱开。"""
     program = browser_path(config)
@@ -191,9 +224,8 @@ def start(config):
         os.remove(os.path.join(profile, "DevToolsActivePort"))
     except OSError:
         pass
-    extra = [str(arg) for arg in config.get("args") or [] if str(arg).startswith("--")]
-    # 这几项是插件自己要定的，配置里再写也不算。
-    extra = [arg for arg in extra if not arg.startswith(("--remote-debugging", "--user-data-dir", "--headless"))]
+    extra = extra_args(config)
+    extra += proxy_args(extra, os.environ.get("WISP_FULLTEXT_PROXY", ""))
     # 被别的窗口挡着时页面照常加载；关掉再开时接着上次的标签页和会话（学校的登录往往只在这次会话里有效）。
     command = [program, "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-backgrounding-occluded-windows", "--restore-last-session"] + extra
     quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
@@ -615,6 +647,13 @@ class Browser:
         self.cdp = Cdp(port, "/" + endpoint.split("/", 3)[-1] if endpoint else "/devtools/browser")
         self.state = load(STATE)
         self.said = []
+        # 浏览器只在启动时定下走哪个代理：记下这一次的，之后设置变了就说一声，不替用户关窗口。
+        wanted = os.environ.get("WISP_FULLTEXT_PROXY")
+        proxy = proxy_args(extra_args(self.config), wanted or "")
+        if self.started:
+            self.state["proxy"] = proxy
+        elif wanted is not None and self.state.get("proxy", []) != proxy:
+            self.said.append("注意：这个浏览器窗口是按另一种代理设置启动的（当时：%s；Wisp Study 现在的设置：%s），网站看到的 IP 可能不是用户想要的。请用户关掉这个浏览器窗口：下一次调用会按现在的设置重新打开，标签页和登录接着上次的。" % (proxy_said(self.state.get("proxy", [])), proxy_said(proxy)))
         self.watching = False
         self.previous = None
 
@@ -947,7 +986,7 @@ def after(browser, page, lead, before):
 
 def tool_tabs(args, browser):
     pages = browser.pages()
-    lines = notes(browser)
+    lines = notes(browser) + list(browser.said)
     if browser.started:
         lines.append("浏览器窗口刚刚打开。需要登录的网站，请用户在这个窗口里登录一次，之后会记住。")
     if not pages:
