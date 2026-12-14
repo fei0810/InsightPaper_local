@@ -240,6 +240,14 @@ impl Names<'_> {
                     row["paperId"] = json!(figure.paper);
                     row["resourceId"] = json!(figure.file);
                 }
+                // A paper of another library: a paper, with the library that says which.
+                Named::Other { kind: mention::ELSEWHERE, value } => {
+                    let value = mention::decode(value);
+                    let Some((library, paper)) = mention::elsewhere_named(&value) else { continue };
+                    row["kind"] = json!("paper");
+                    row["paperId"] = json!(paper);
+                    row["libraryId"] = json!(library);
+                }
                 Named::Other { kind, value } if mention::KINDS.contains(&kind) => {
                     row["kind"] = json!(kind);
                     row["id"] = json!(mention::decode(value));

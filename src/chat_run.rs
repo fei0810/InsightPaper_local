@@ -32,8 +32,10 @@ use wisp_core::{compact, time, tools, usage};
 /// label as a paper named is.
 /// In a library's own conversation (`offers.shelf`) `shelf` is the other libraries: one named, or all of them, is told
 /// as what `search_shelf` reads (`Thing::Shelved`, `Thing::Shelf`).
+/// A paper of another library (`elsewhere`, as `named_elsewhere` read them) joins `sources` under a label that says
+/// its library, as one `search_shelf` found does: it is read where it is, and nothing is copied.
 #[allow(clippy::too_many_arguments)]
-fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper], tags: &[(String, usize)], manuscripts: &[Manuscript], shelf: &[LibraryInfo], offers: crate::mention::Offers, figures: &[(String, wisp_core::mention::FigureSeen)], talks: &[wisp_core::mention::TalkSeen], kept: &Kept, sources: Option<&mut Vec<ai::Source>>) -> String {
+fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper], tags: &[(String, usize)], manuscripts: &[Manuscript], shelf: &[LibraryInfo], elsewhere: &[(LibraryInfo, Paper)], offers: crate::mention::Offers, figures: &[(String, wisp_core::mention::FigureSeen)], talks: &[wisp_core::mention::TalkSeen], kept: &Kept, sources: Option<&mut Vec<ai::Source>>) -> String {
     use wisp_core::mention::{self, Named, Thing};
     let Some(sources) = sources else { return prompt.to_string() };
     let tokens = mention::tokens(prompt);
@@ -64,6 +66,7 @@ fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper],
         ctx.add_sources(&missing);
         *sources = ctx.sources;
     }
+    for (library, paper) in elsewhere { ai::add_sources_of(sources, &library.id, &library.name, &[(paper.id.clone(), paper.title.clone())]) }
     let sources: &[ai::Source] = sources;
     let label = |id: &str| sources.iter().find(|source| source.paper_id == id && source.library.is_empty()).map(|source| source.label.clone());
     let find = |named: &Named| -> Option<Thing> {
@@ -84,6 +87,14 @@ fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper],
             }
             // An earlier conversation, as `quoted_talks` read it; one no longer in 历史 stays the words of its token.
             Named::Other { kind: mention::CONVERSATION, value } => talks.iter().find(|seen| seen.id == *value).cloned().map(Thing::Talk),
+            // A paper of another library, as it was read there; one gone since, or whose library is, stays the words of its token.
+            Named::Other { kind: mention::ELSEWHERE, value } => {
+                let value = mention::decode(value);
+                let (from, id) = mention::elsewhere_named(&value)?;
+                let (library, paper) = elsewhere.iter().find(|(library, paper)| library.id == from && paper.id == id)?;
+                let label = sources.iter().find(|source| source.paper_id == paper.id && source.library == library.id)?.label.clone();
+                Some(Thing::Elsewhere { paper, label, library })
+            }
             Named::Other { kind: mention::EXCERPT, value } => {
                 let excerpt = excerpt(value)?;
                 let paper = papers.iter().find(|paper| !excerpt.paper_id.is_empty() && paper.id == excerpt.paper_id).and_then(|paper| Some((paper, label(&paper.id)?)));
@@ -101,6 +112,28 @@ fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper],
     };
     let (text, named) = mention::resolve(prompt, find, crate::i18n::is_english());
     if named.is_empty() { prompt.to_string() } else { format!("{text}\n\n{}", mention::note(&named)) }
+}
+
+/// The papers of other libraries a question names with @ (`[@elsewhere:<library>/<paper>]`), each read once in its
+/// library for the note: its record as it is now, with its abstract and whether its full text is kept. `others` are
+/// the libraries on the shelf but the conversation's own; a paper whose library is not among them, or that is gone
+/// from it or in its trash, is left out and its token stays as written.
+fn named_elsewhere(prompt: &str, others: &[LibraryInfo]) -> Vec<(LibraryInfo, Paper)> {
+    use wisp_core::mention::{self, Named};
+    let mut out: Vec<(LibraryInfo, Paper)> = vec![];
+    for token in mention::tokens(prompt) {
+        let Named::Other { kind: mention::ELSEWHERE, value } = token.named else { continue };
+        let value = mention::decode(value);
+        let Some((from, id)) = mention::elsewhere_named(&value) else { continue };
+        if out.iter().any(|(library, paper)| library.id == from && paper.id == id) { continue }
+        let Some(library) = others.iter().find(|info| info.id == from) else { continue };
+        // `Store::open` makes a library where there is none: one whose folder is gone stays gone.
+        if !library.dir.join(wisp_core::store::DB_FILE).is_file() { continue }
+        let Ok(store) = Store::open(&library.dir) else { continue };
+        if store.list_trash().is_ok_and(|trash| trash.iter().any(|entry| entry.paper.id == id)) { continue }
+        if let Ok(paper) = store.get_paper(id) { out.push((library.clone(), paper)) }
+    }
+    out
 }
 
 /// The earlier conversations of the library a question names with @, each read once for the note (`talks::quoted`):
@@ -142,6 +175,13 @@ const STREAM_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 pub(crate) const PLACED: [&str; 2] = ["restyle_docx", SLIDES];
 const SLIDES: &str = "make_slides";
 /// What a call hears of a tool the conversation was given that is no longer there to call (`ai::Table`).
+/// What the conversation that writes a manuscript is told when a call of its reaches another library.
+const OWN_ONLY: &str = "写作只用这个文献库自己的文献：这里不读别的文献库里的文献，不到别处找，也不从别处复制过来。稿件确实需要别的文献库里的某一篇时，照实告诉用户，由用户在「助手」里把它放进这个文献库，再回来写。";
+/// The tools of a conversation's kind (`tools::table`, `tools::bring`): a conversation of the home page reads the
+/// libraries of the shelf, the one that writes a manuscript keeps to its library, the others are a library's.
+fn catalog_of(draft: bool, talk: Talk) -> Vec<wisp_core::tools::ToolDef> {
+    if draft && talk == Talk::Library { tools::draft_catalog() } else if talk == Talk::Write { tools::writing_catalog() } else { tools::library_catalog() }
+}
 const GONE: &str = "这个工具现在用不了：它所在的连接器已经关闭或断开，或者技能都已关闭。请照实告诉用户，这次对话里不要再调用它。";
 /// The tool that leaves the assistant's remarks on a manuscript as comments: they are read again after it ran (`comments_arrived`).
 const COMMENT: &str = "comment_manuscript";
@@ -226,7 +266,7 @@ impl Workspace {
         let Some(at) = lib.aside.iter().position(|(place, chat)| *place == talk && !id.is_empty() && chat.id == id) else { return false };
         let (_, taken) = lib.aside.remove(at);
         self.put_back(talk, taken);
-        if let Some(lib) = self.lib.as_mut() { lib.chat_mut(talk).scroll.scroll_to_bottom() }
+        if let Some(lib) = self.lib.as_mut() { lib.chat_mut(talk).go_to_end() }
         true
     }
 
@@ -739,6 +779,8 @@ impl Workspace {
         // reads them when they are named (`mention::Thing::Shelved`).
         let own = self.lib.as_ref().map(|lib| lib.info.id.clone()).unwrap_or_default();
         let shelf: Vec<LibraryInfo> = self.libraries.iter().filter(|info| !info.draft && (draft || (offers.shelf && info.id != own))).cloned().collect();
+        // Every other library of the shelf: a paper of one may be named in any conversation (`mention::ELSEWHERE`).
+        let others: Vec<LibraryInfo> = self.libraries.iter().filter(|info| !info.draft && info.id != own).cloned().collect();
         let (skills, tools) = (self.skills_on(), self.direct_tools());
         let reviewing = self.lib.as_ref().filter(|_| draft).and_then(|lib| {
             // Begun as a manuscript, it is one being written, not one handed in to be reviewed.
@@ -1016,7 +1058,10 @@ impl Workspace {
         let chat = chat_of!(lib, talk);
         // The earlier conversations named, read now: a part of each within a bound, never the whole of one.
         let talks = quoted_talks(&prompt, &lib.store, &lib.info, &chat.id, offers, chat.ctx.as_mut().map(|ctx| &mut ctx.sources));
-        let prompt = mention_note(&prompt, &lib.keys, &lib.papers, &lib.tags, &lib.writing.manuscripts, &shelf, offers, &figures.seen, &talks, &kept, chat.ctx.as_mut().map(|ctx| &mut ctx.sources));
+        // The papers of other libraries named, read there now. Not for the conversation that writes a manuscript: a token
+        // of one typed or pasted there names nothing and stays as written.
+        let elsewhere = if offers.elsewhere { named_elsewhere(&prompt, &others) } else { vec![] };
+        let prompt = mention_note(&prompt, &lib.keys, &lib.papers, &lib.tags, &lib.writing.manuscripts, &shelf, &elsewhere, offers, &figures.seen, &talks, &kept, chat.ctx.as_mut().map(|ctx| &mut ctx.sources));
         // The passages selected in a PDF go first, written as the answers cite: the labels are known by now.
         // A question asked again has them in its words already; the box's stay for the box.
         // A phone's question brings its own (`Asked::take_quotes`), never the box's.
@@ -1118,6 +1163,9 @@ impl Workspace {
         // A phone's question that begins with `/` is kept as it was asked, or it would be read as a command when taken up again.
         let sent = if prompt == question && !(chat.phone.is_some() && question.starts_with('/')) { String::new() } else { prompt };
         chat.messages.push(ChatItem::User { text: question, images, prompt: sent, files });
+        // The person asked: the question is brought into view. One that waited is asked by itself, while they may be
+        // reading further up: it is followed only from the end, as an answer's steps are (`chat_step`).
+        if waited.is_none() { chat.go_to_end() }
         chat.steps = 0;
         (chat.no_summary, chat.squeezed, chat.overflow, chat.spent) = (false, false, None, None);
         chat.started = Some(Instant::now());
@@ -1127,6 +1175,8 @@ impl Workspace {
             self.agent_asked(&asked);
         }
         let sent = self.chat_step(talk, cx);
+        // A paper of another library named in it is drawn by its name in the question's bubble: the shelf's to give.
+        if sent { self.want_elsewhere_named(talk, cx) }
         if let Some(lib) = self.lib.as_mut() {
             let chat = chat_of!(lib, talk);
             if sent {
@@ -1221,7 +1271,7 @@ impl Workspace {
         chat.attachments = retracted.attachments;
         chat.documents = retracted.documents;
         chat.pastes = retracted.pastes;
-        chat.scroll.scroll_to_bottom();
+        chat.go_to_end();
         self.save_chat(talk, cx);
         cx.notify();
     }
@@ -1277,6 +1327,8 @@ impl Workspace {
                 (chat.error, chat.note) = (String::new(), String::new());
                 chat.retracted = None;
                 chat.started = Some(Instant::now());
+                // 继续 is the person's: what goes on is brought into view.
+                chat.go_to_end();
                 if !self.chat_step(talk, cx) && let Some(lib) = self.lib.as_mut() && lib.chat(talk).error.is_empty() {
                     // Not sent and no word why (no context any more): the question is asked again.
                     let chat = chat_of!(lib, talk);
@@ -1362,7 +1414,7 @@ impl Workspace {
         // that writes a manuscript and a conversation of the home page, which collects papers, have theirs from the start.
         let open: &[&str] = if talk == Talk::Write { &["writing", "citing"] } else if draft { &["import"] } else { &[] };
         let said = serde_json::to_string(&chat.wire).unwrap_or_default();
-        let mut table = tools::table(&if draft { tools::draft_catalog() } else { tools::library_catalog() }, open, &said);
+        let mut table = tools::table(&catalog_of(lib.info.draft, talk), open, &said);
         table.retain(|tool| (searches || tool.name != "web_search") && (reads || tool.name != "ocr_pdf"));
         // What is on offer is looked at when a question is asked, not at every step of its answer: a connector that comes up or
         // drops out in the middle of one would have the service read the whole request anew (`ai::Table`). A tool the answer has
@@ -1431,7 +1483,8 @@ impl Workspace {
         chat.messages.push(ChatItem::Answer(String::new()));
         chat.busy = true;
         chat.steps += 1;
-        chat.scroll.scroll_to_bottom();
+        // A step of an answer is followed from the end, never fetched to: the person may be reading what came before (#785).
+        chat.follow();
         let (generation, key) = (chat.generation, chat.key);
         let library = lib.info.id.clone();
         // What was asked, and about how much: a refusal as too long says something of the model (`Settings::learn_context`).
@@ -1469,7 +1522,7 @@ impl Workspace {
                         let chat = chat_of!(lib, talk);
                         if chat.generation != generation { return false }
                         // Keep following the answer while the reader is at the bottom.
-                        let at_bottom = chat.scroll.offset().y <= -chat.scroll.max_offset().height + px(40.);
+                        let at_bottom = chat.at_end();
                         let mut calls = None;
                         let mut again = false;
                         let mut anew = false;
@@ -1598,7 +1651,7 @@ impl Workspace {
         // The manuscript the conversation that writes is about.
         let about = Some(lib.writing.agent.about.clone()).filter(|id| talk == Talk::Write && !id.is_empty());
         // The tools a call of `more_tools` brings: those of the conversation's kind (`tools::bring`).
-        let kind = if lib.info.draft && talk == Talk::Library { tools::draft_catalog() } else { tools::library_catalog() };
+        let kind = catalog_of(lib.info.draft, talk);
         let chat = chat_of!(lib, talk);
         // The pictures of the person's question, for a connector's tool that takes them.
         let takes = outside.iter().flatten().any(|(outside, ..)| matches!(outside, crate::custom::Outside::Connector(_, _, attach) if attach.pictures.is_some()));
@@ -1659,6 +1712,11 @@ impl Workspace {
             // A tool the conversation was given and that is no longer there to call (`ai::Table` keeps it as it was sent): a connector
             // switched off or not connected, the last skill switched off. The call fails with why, not with there being no such tool.
             let args = if tool.is_none() && chat.table.has(&call.name) { Err(GONE.to_string()) } else { args };
+            // The conversation that writes a manuscript keeps to its library. A call it was never given the tool of, or one an
+            // earlier build gave it, reaches no other; nor does a call that names a paper by a label which brings another
+            // library along (`resolve_labels`: one an earlier conversation quoted here read there).
+            let reaches = |args: &Value| args["library"].as_str().map(str::trim).is_some_and(|named| !named.is_empty() && named != own.0 && named != own.1);
+            let args = if talk == Talk::Write && ([tools::SEARCH_SHELF, tools::COPY].contains(&call.name.as_str()) || args.as_ref().is_ok_and(reaches)) { Err(OWN_ONLY.to_string()) } else { args };
             // A call that reads another library says which, by its name: the line is what the person sees of it.
             if let Some(named) = args.as_ref().ok().and_then(|args| args["library"].as_str()).map(str::trim).filter(|named| !named.is_empty() && *named != own.0 && *named != own.1) {
                 let name = shelf.iter().find(|(id, name)| id == named || name.eq_ignore_ascii_case(named)).map_or(named, |(_, name)| name.as_str());
@@ -1691,7 +1749,7 @@ impl Workspace {
             let (confirm, details) = (asks && details.is_some(), details.unwrap_or_default());
             prepared.push(PreparedCall { id: call.id, name: call.name, args, writes: tool.is_some_and(|t| t.writes), confirm, line, details, outside: None });
         }
-        chat.scroll.scroll_to_bottom();
+        chat.follow();
         // A phone's question has nobody to say yes: what would ask is refused by itself (`remote::NOT_FROM_PHONE`).
         crate::remote::phone_tools(chat, &mut prepared, first);
         if prepared.iter().any(|call| chat.permissions.asks(call)) {
@@ -1915,7 +1973,7 @@ impl Workspace {
         chat.stalled = None;
         chat.steps = 0;
         chat.started = Some(Instant::now());
-        chat.scroll.scroll_to_bottom();
+        chat.go_to_end();
         if clear { chat.input.update(cx, |input, cx| input.set_text("", cx)) }
         let (generation, key) = (chat.generation, chat.key);
         let (sources, asking) = (std::sync::Mutex::new(chat.sources().to_vec()), chat.id.clone());
@@ -2056,7 +2114,8 @@ impl Workspace {
         // A summary the person asked for is not a step of an answer to go on from.
         if manual { chat.stalled = None }
         chat.history = None;
-        chat.scroll.scroll_to_bottom();
+        // Asked for, the line that says so is brought into view; made by itself between two steps, it is followed from the end.
+        if manual { chat.go_to_end() } else { chat.follow() }
         let (generation, key, protocol) = (chat.generation, chat.key, profile.protocol);
         let reply = cx.background_executor().spawn(async move { wisp_net::complete(request?, protocol) });
         cx.spawn(async move |this, cx| {
@@ -2121,7 +2180,7 @@ impl Workspace {
                 chat.compacted = Some(compact::Compaction { at, summary, before, after, dropped: 0 });
                 chat.compacted_open = false;
                 // The line that says so stands under all that was said: it is brought into view.
-                if manual { chat.scroll.scroll_to_bottom() }
+                if manual { chat.go_to_end() }
                 // A refusal as too long is answered by this summary: the step after it goes by the estimate again.
                 chat.overflow = None;
                 if manual { self.say(tf!("已压缩：约 {before} → {after} token", "Compacted: about {before} → {after} tokens"), cx) }
@@ -2296,6 +2355,8 @@ impl Workspace {
         if talk == Talk::Library { lib.scope_reset(cx) }
         chat_of!(lib, talk).reset(cx);
         fill_conversation(lib, talk, conversation);
+        // A question of it may name a paper of another library: its name is the shelf's to give.
+        self.want_elsewhere_named(talk, cx);
         cx.notify();
     }
 
@@ -2422,7 +2483,7 @@ pub(crate) fn fill_conversation(lib: &mut Library, talk: Talk, conversation: Con
     (chat.id, chat.created_at) = (conversation.id, conversation.created_at);
     chat.kept = true;
     chat.scroll = ScrollHandle::new();
-    chat.scroll.scroll_to_bottom();
+    chat.go_to_end();
 }
 
 fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, asking: &str, call: PreparedCall, allowed: bool, live: &async_channel::Sender<(String, String)>) -> Ran {

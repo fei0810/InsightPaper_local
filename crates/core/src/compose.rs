@@ -577,6 +577,13 @@ pub fn call_with(store: &mut Store, info: &crate::libraries::LibraryInfo, name: 
     for label in pieces.iter().flat_map(|piece| &piece.left).flat_map(|left| &left.unknown) {
         if !stray.contains(&label.as_str()) { stray.push(label) }
     }
+    // A label of a paper read in another library is no paper a manuscript of this one may cite: said as what it is.
+    let elsewhere: Vec<&str> = stray.iter().copied().filter(|label| sources.iter().any(|source| source.label == *label && !source.library.is_empty())).collect();
+    stray.retain(|label| !elsewhere.contains(label));
+    if !elsewhere.is_empty() {
+        value["otherLibraryLabels"] = json!(elsewhere);
+        value["otherLibraryHint"] = json!("otherLibraryLabels 里的标签是别的文献库里的文献：稿件只能引用这个文献库自己的文献，这几处没有换成稿件的引用，已原样留在稿件里。用 edit_section 去掉这几处引用，或换成这个文献库里的文献；不要自己把那篇文献放进这个文献库，确实需要引用它时，向用户说明，由用户决定。");
+    }
     if !stray.is_empty() {
         value["unknownLabels"] = json!(stray);
         value["labelsHint"] = json!("unknownLabels 里的标签在这次对话里不对应任何文献，已原样留在稿件里。用 edit_section 把它们改成正确的文献标签，或去掉这几处引用。");
@@ -977,6 +984,14 @@ mod tests {
         let done = call(&mut store, &info, "edit_section", &json!({"section": section, "edits": [{"old": "", "new": "再写一句 [P1 \"WOX5 maintains the quiescent centre of the root.\"]，又一句 [P9]。"}]}), &sources, &nothing, &none).unwrap();
         assert_eq!((done["passagesKept"].as_u64(), done["unknownLabels"][0].as_str(), done["quotesNotFound"].is_null()), (Some(1), Some("P9"), true));
         assert!(store.manuscript(&made.id).unwrap().unwrap().section(&section).unwrap().body.ends_with("再写一句 [@Zhang2021]，又一句 [P9]。"));
+        // A paper read in another library is no paper this manuscript may cite, though it has the id of one here: its label
+        // stays as written, and the call says why, not that the label is unknown.
+        let mut shelved = sources.clone();
+        shelved.push(Source { label: "P7".into(), paper_id: paper.id.clone(), title: "Read elsewhere".into(), library: "L-other".into(), library_name: "别的库".into() });
+        let done = call(&mut store, &info, "edit_section", &json!({"section": section, "edits": [{"old": "", "new": "别处的 [P7]。"}]}), &shelved, &nothing, &none).unwrap();
+        assert_eq!((&done["otherLibraryLabels"], done["unknownLabels"].is_null()), (&json!(["P7"]), true));
+        assert!(done["otherLibraryHint"].as_str().is_some_and(|hint| hint.contains("稿件只能引用这个文献库自己的文献")));
+        assert!(store.manuscript(&made.id).unwrap().unwrap().section(&section).unwrap().body.ends_with("别处的 [P7]。"));
         // A sentence that repeats the paper it cites is handed back to be said in the manuscript's own words, with or without a
         // sentence quoted for the citation; what stands between quotation marks is not, nor a sentence written before this call.
         let done = call(&mut store, &info, "edit_section", &json!({"section": section, "edits": [{"old": "", "new": "It is known that WOX5 maintains the quiescent centre of the root [P1]. As they put it, “WOX5 maintains the quiescent centre of the root” [P1 \"WOX5 maintains the quiescent centre of the root.\"]."}]}), &sources, &nothing, &none).unwrap();

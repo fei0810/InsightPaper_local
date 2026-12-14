@@ -22,6 +22,14 @@
 //! within a bound (`wisp_core::talks::quoted`), and the model reads on with `read_conversation`: a conversation named
 //! is not put whole into every request after. 在助手里引用 on a row of 历史 puts the token in 助手's box (`quote_talk`).
 //!
+//! Where a question is asked of the assistant (the library's conversation, a paper's, the home page's) `@` and a few
+//! letters also find a paper of another library on the shelf (`[@elsewhere:<library>/<paper>]`, #784), listed last
+//! under its own caption with its library at the right: the paper is read where it is and cited under a label that
+//! says its library, as one `search_shelf` found, and nothing is copied into the library asked from. Not in the
+//! conversation that writes a manuscript (`Offers::elsewhere`): a library is one library, and what its manuscripts
+//! are written from and cite is its own. The shelf's papers are read off the main thread when an `@` is typed
+//! (`want_elsewhere`, `wisp_core::shelf_find`) and kept for the window; `@` alone offers what it did.
+//!
 //! What a box is offered is worked out when its text changes (`mention_typed`, against what is in memory: the papers,
 //! `Library::tags`, `Writing::manuscripts`) and kept in its `Mentions`; drawing only reads it. Which places offer what
 //! is `Workspace::offers`. A paper can also be dragged into the library's conversation once its first question was
@@ -36,11 +44,13 @@ use gpui::{prelude::FluentBuilder, *};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use wisp_core::figref;
 use wisp_core::manuscript::{Manuscript, Section};
 use wisp_core::excerpt::{Excerpt, INTRO, METHOD};
-use wisp_core::mention::{self, ALL, CONVERSATION, Candidate, EXCERPT, FIGURE, FigureCandidate, LIBRARY, Named, OFFERED, SECTION, SHELF, TAG, TalkCandidate};
+use wisp_core::mention::{self, ALL, CONVERSATION, Candidate, ELSEWHERE, EXCERPT, FIGURE, FigureCandidate, LIBRARY, Named, OFFERED, SECTION, SHELF, TAG, TalkCandidate};
 use wisp_core::model::Paper;
+use wisp_core::shelf_find::{self, Shelf};
 use wisp_core::store::ConversationInfo;
 
 /// The box a mention is typed in: a conversation's, or the home page's.
@@ -64,6 +74,8 @@ pub enum Kind {
     Talk,
     /// Another library of the shelf, or all of them, in a library's assistant: after everything of the library itself.
     Shelf,
+    /// A paper of another library of the shelf: the last rows, whatever else is listed.
+    Elsewhere,
 }
 
 impl Kind {
@@ -78,6 +90,7 @@ impl Kind {
             Kind::Method => "方法",
             Kind::Intro => "导言",
             Kind::Talk => "对话",
+            Kind::Elsewhere => "其他文献库的文献",
         }
     }
 
@@ -85,7 +98,7 @@ impl Kind {
         match self {
             Kind::Library | Kind::Shelf => "library",
             Kind::Figure => "image",
-            Kind::Paper => "file-text",
+            Kind::Paper | Kind::Elsewhere => "file-text",
             Kind::Tag => "tag",
             Kind::Section => "heading",
             // As 收藏 shows the two pages.
@@ -111,10 +124,40 @@ pub struct Offers {
     pub excerpts: bool,
     /// The earlier conversations of the library (`Library::past`).
     pub talks: bool,
+    /// The papers of the other libraries on the shelf (`Kind::Elsewhere`): where the assistant is asked, never where a
+    /// library's manuscript is written (助手写, `Talk::Write`).
+    pub elsewhere: bool,
 }
 
 /// How many other libraries a library's assistant is offered for what was typed, beside the row of all of them.
 const SHELF_OFFERED: usize = 3;
+
+/// How long a reading of the shelf's papers serves the `@`s typed after it: one typed later reads them anew, what was
+/// read staying on offer meanwhile.
+const ELSEWHERE_FRESH: Duration = Duration::from_secs(20);
+/// How many rows the papers of other libraries keep of the popup's, however much of the library itself was found.
+const ELSEWHERE_FLOOR: usize = 2;
+
+/// The papers of every library on the shelf, as `@` finds one of another library: read off the main thread when an
+/// `@` is typed (`Workspace::want_elsewhere`), kept for the window, so a keystroke and a frame only look them up.
+#[derive(Default)]
+pub struct Elsewhere {
+    /// What was read last; `None` until a first reading is in.
+    pub shelf: Option<Arc<Shelf>>,
+    /// A reading is on its way.
+    reading: bool,
+    /// When the last reading began.
+    read_at: Option<Instant>,
+}
+
+impl Elsewhere {
+    /// The paper `paper` of the library `library`, as it was read.
+    fn paper(&self, library: &str, paper: &str) -> Option<&Paper> {
+        let shelf = self.shelf.as_ref()?;
+        let at = shelf.libraries.iter().position(|(id, ..)| id == library)?;
+        shelf.papers.iter().find(|one| one.library == at && one.paper.id == paper).map(|one| &one.paper)
+    }
+}
 
 /// A row of the popup: what it names, the token taking it writes, its title and what stands at its right.
 #[derive(Clone, Debug, PartialEq)]
@@ -213,6 +256,8 @@ enum Target {
     Excerpt(String),
     /// An earlier conversation, by its id.
     Talk(String),
+    /// A paper of another library: the library's id and the paper's.
+    Elsewhere(String, String),
 }
 
 impl Workspace {
@@ -243,12 +288,14 @@ impl Workspace {
     /// a conversation is about (`mention_manuscript`); the methods and introductions in the library's conversation and
     /// in the one that writes (what a methods section or an introduction is written after); the library's earlier
     /// conversations in each of its three (a conversation not yet made a library has none to name); the other libraries
-    /// of the shelf in a library's conversation, which reads them through `search_shelf` (`tools::GROUPS`).
+    /// of the shelf in a library's conversation, which reads them through `search_shelf` (`tools::GROUPS`); a paper of
+    /// another library wherever the assistant is asked, and not in the conversation that writes a manuscript: a
+    /// library is one library, so what its manuscript is written from is its own papers (the owner's rule).
     pub(crate) fn offers(&self, place: Place) -> Offers {
         let draft = self.lib.as_ref().is_some_and(|lib| lib.info.draft);
         match place {
-            Place::Home => Offers { libraries: true, ..Default::default() },
-            Place::Chat(talk) => Offers { libraries: talk == Talk::Library && draft, shelf: talk == Talk::Library && !draft, tags: talk == Talk::Library, sections: self.mention_manuscript(place).is_some(), figures: talk == Talk::Paper, excerpts: talk != Talk::Paper, talks: !draft },
+            Place::Home => Offers { libraries: true, elsewhere: true, ..Default::default() },
+            Place::Chat(talk) => Offers { libraries: talk == Talk::Library && draft, shelf: talk == Talk::Library && !draft, tags: talk == Talk::Library, sections: self.mention_manuscript(place).is_some(), figures: talk == Talk::Paper, excerpts: talk != Talk::Paper, talks: !draft, elsewhere: talk != Talk::Write },
         }
     }
 
@@ -301,6 +348,8 @@ impl Workspace {
         let typed = typed.filter(|_| closed.is_none());
         // The figures of the papers a paper's conversation is about are read the first time an `@` is typed there.
         if typed.is_some() && self.offers(place).figures { self.want_figures(cx) }
+        // The papers of the other libraries are read when an `@` is typed, and again for one typed a while later.
+        if typed.is_some() && self.offers(place).elsewhere { self.want_elsewhere(place, cx) }
         let hits = match &typed {
             Some(at) => self.mention_hits(place, &text[at.start + 1..at.end]),
             None => vec![],
@@ -321,7 +370,9 @@ impl Workspace {
     /// of each kind in its order (sections before papers where a manuscript is written, papers, the most used tags and
     /// sections in the library's conversation), each kind with rows getting at least two (`mention::share`). A query:
     /// every kind matched, names that begin with it before the rest and, of the same rank, papers, tags, then
-    /// sections; the rows of a kind kept together, the kind with the best match first.
+    /// sections; the rows of a kind kept together, the kind with the best match first. After them the papers of the
+    /// other libraries the query finds (`elsewhere_hits`), which keep `ELSEWHERE_FLOOR` rows of the eight and take
+    /// what the library itself leaves.
     fn mention_hits(&self, place: Place, query: &str) -> Vec<Hit> {
         let offers = self.offers(place);
         let alone = query.trim().is_empty();
@@ -378,16 +429,76 @@ impl Workspace {
             return lists.into_iter().zip(given).flat_map(|((_, rows), n)| rows.into_iter().take(n).map(|(_, hit)| hit)).collect();
         }
         // The best eight of all, by rank and then figures, papers, tags, sections, methods, introductions, conversations; shown kind by kind.
+        let elsewhere = self.elsewhere_hits(place, query);
         let mut all: Vec<(u8, Kind, usize, Hit)> = lists.into_iter().flat_map(|(kind, rows)| rows.into_iter().enumerate().map(move |(n, (rank, hit))| (rank, kind, n, hit))).collect();
         all.sort_by_key(|(rank, kind, n, _)| (*rank, *kind, *n));
-        all.truncate(OFFERED);
+        all.truncate(OFFERED - ELSEWHERE_FLOOR.min(elsewhere.len()));
         let mut kinds: Vec<(u8, Kind)> = vec![];
         for (rank, kind, _, _) in &all {
             if !kinds.iter().any(|(_, known)| known == kind) { kinds.push((*rank, *kind)) }
         }
         let place_of = |kind: Kind| kinds.iter().position(|(_, known)| *known == kind).unwrap_or(0);
         all.sort_by_key(|(rank, kind, n, _)| (place_of(*kind), *rank, *n));
-        all.into_iter().map(|(_, _, _, hit)| hit).collect()
+        let mut hits: Vec<Hit> = all.into_iter().map(|(_, _, _, hit)| hit).collect();
+        let room = OFFERED.saturating_sub(hits.len());
+        hits.extend(elsewhere.into_iter().take(room));
+        hits
+    }
+
+    /// The papers of the other libraries on the shelf a query finds, as it finds the library's own: by title, family
+    /// names and year, names that begin with it first, in the shelf's order. Each row says its library at the right.
+    /// Not a paper the library asked from has too (the same record, or the same DOI): that one is offered as its own.
+    /// Nothing until the shelf was read (`want_elsewhere` has the list worked out again then).
+    fn elsewhere_hits(&self, place: Place, query: &str) -> Vec<Hit> {
+        let Some(shelf) = self.elsewhere.shelf.as_ref().filter(|_| self.offers(place).elsewhere) else { return vec![] };
+        let lib = self.lib.as_ref().filter(|_| matches!(place, Place::Chat(_)));
+        let own = lib.map_or("", |lib| lib.info.id.as_str());
+        // The home page's box is in no library: the papers of the shelf are simply the papers there.
+        let kind = if lib.is_some() { Kind::Elsewhere } else { Kind::Paper };
+        let held = |paper: &Paper| lib.is_some_and(|lib| lib.papers.iter().any(|known| known.id == paper.id || (!paper.doi.trim().is_empty() && known.doi.trim().eq_ignore_ascii_case(paper.doi.trim()))));
+        let candidates = shelf.papers.iter().filter(|one| shelf.library(one.library).is_some_and(|(id, ..)| id != own)).map(|one| Candidate { paper: &one.paper, key: "", label: "" });
+        mention::matching_ranked(query, candidates, OFFERED * 2)
+            .into_iter()
+            .filter(|(_, paper)| !held(paper))
+            .filter_map(|(_, paper)| {
+                // The record found is one of the shelf's own: its place there says its library.
+                let one = shelf.papers.iter().find(|one| std::ptr::eq(&one.paper, paper))?;
+                let (library, name, _) = shelf.library(one.library)?;
+                let (name, byline) = (mention::cut(name, 14), mention::byline(paper));
+                Some(Hit { kind, token: mention::token(ELSEWHERE, &mention::elsewhere_value(library, &paper.id)), title: ui::one_line(&paper.title), side: if byline.is_empty() { name } else { format!("{name} · {byline}") } })
+            })
+            .take(OFFERED)
+            .collect()
+    }
+
+    /// Read the papers of every library on the shelf off the main thread, unless they were read a moment ago or are
+    /// being read: for the `@` typed in `place`, which is offered what was read once it is in. What was read before
+    /// stays on offer meanwhile.
+    pub(crate) fn want_elsewhere(&mut self, place: Place, cx: &mut Context<Self>) {
+        if self.elsewhere.reading || self.elsewhere.read_at.is_some_and(|at| at.elapsed() < ELSEWHERE_FRESH) { return }
+        let shelf: Vec<wisp_core::libraries::LibraryInfo> = wisp_core::libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().cloned().collect();
+        if shelf.is_empty() { return }
+        self.elsewhere.reading = true;
+        self.elsewhere.read_at = Some(Instant::now());
+        let work = cx.background_executor().spawn(async move { shelf_find::read(&shelf) });
+        cx.spawn(async move |this, cx| {
+            let shelf = Arc::new(work.await);
+            this.update(cx, |this, cx| {
+                this.elsewhere.shelf = Some(shelf);
+                this.elsewhere.reading = false;
+                // The `@` still being typed there is offered what was read; a box no longer there has none.
+                this.mention_typed(place, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A conversation taken up again names a paper of another library in a question: the shelf is read for its name.
+    pub(crate) fn want_elsewhere_named(&mut self, talk: Talk, cx: &mut Context<Self>) {
+        let named = self.lib.as_ref().is_some_and(|lib| lib.chat(talk).messages.iter().any(|item| matches!(item, crate::app::ChatItem::User { text, .. } if text.contains("[@elsewhere:"))));
+        if named && self.elsewhere.shelf.is_none() && self.offers(Place::Chat(talk)).elsewhere { self.want_elsewhere(Place::Chat(talk), cx) }
     }
 
     /// A key heard by a box while its popup may be on show. True when the popup took it.
@@ -852,6 +963,20 @@ impl Workspace {
                     let kept = lib.past.iter().find(|kept| kept.id == value && kept.id != lib.chat(talk).id)?;
                     Some((token.range.clone(), mention::talk_label(&kept.title, english), Some(Target::Talk(kept.id.clone()))))
                 }
+                // A paper of another library, by its short name as a paper of this one reads. While the shelf is not read, or
+                // once the paper is gone from it, one a question asked about still reads by its title as the conversation cites it.
+                Named::Other { kind: ELSEWHERE, value } if offers.elsewhere => {
+                    let value = mention::decode(value);
+                    let (library, paper) = mention::elsewhere_named(&value)?;
+                    let label = match self.elsewhere.paper(library, paper) {
+                        Some(known) => mention::short_name(known, english),
+                        None => {
+                            let Place::Chat(talk) = place else { return None };
+                            mention::cut(&lib?.chat(talk).sources().iter().find(|source| source.paper_id == paper && source.library == library)?.title, 16)
+                        }
+                    };
+                    Some((token.range.clone(), label, Some(Target::Elsewhere(library.to_string(), paper.to_string()))))
+                }
                 // A section of any of the library's manuscripts: the one on show may have changed since it was named.
                 Named::Other { kind: SECTION, value } => {
                     let lib = lib?;
@@ -870,6 +995,8 @@ impl Workspace {
     /// reads otherwise now. Called before the box is drawn; reads only what is in memory.
     pub(crate) fn fold_mentions(&mut self, place: Place, cx: &mut Context<Self>) {
         let Some(input) = self.mention_box(place) else { return };
+        // A paper of another library named in a box the shelf was not read for (a question left there): read now, for its name.
+        if self.elsewhere.shelf.is_none() && self.offers(place).elsewhere && input.read(cx).text().contains("[@elsewhere:") { self.want_elsewhere(place, cx) }
         let revision = input.read(cx).revision();
         let folds: Vec<(Range<usize>, String)> = self.mention_labels(place, input.read(cx).text()).into_iter().map(|(range, label, _)| (range, label)).collect();
         if self.mentions(place).is_some_and(|m| m.folded.as_ref().is_some_and(|(at, given)| *at == revision && *given == folds)) { return }
@@ -916,6 +1043,8 @@ impl Workspace {
                 // Its dialog, over the conversation, as a click on its row on 方法 / 导言 opens it.
                 Target::Excerpt(id) => Cmd::Excerpt(crate::excerpts::Do::Open(id)),
                 Target::Talk(id) => Cmd::MentionTalk(id),
+                // Its library opened at the paper, as the palette's row of it does; in that library already, the paper.
+                Target::Elsewhere(library, paper) => if self.lib.as_ref().is_some_and(|lib| lib.info.id == library) { Cmd::GotoFile(paper, None, None, String::new()) } else { Cmd::OpenPaperIn(library, paper) },
             });
             marks.push((from..shown.len(), go));
             at = range.end;

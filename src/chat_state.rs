@@ -302,6 +302,9 @@ pub struct Chat {
     /// that found the words there (`Workspace::chat_goto`). Asked of the scroll with every frame until the
     /// conversation was drawn at its settled width (`chat_measured`), since a change of width lays its lines out anew.
     pub(crate) goto: Option<usize>,
+    /// The person wheeled back from the end to read what was said earlier: nothing that arrives brings the
+    /// conversation to its end again until they wheel down to it, ask, or take 回到最新回答 (#785; `at_end`, `go_to_end`).
+    pub(crate) back: bool,
     /// The question box's own scroll area: a long question scrolls inside it, the caret kept in sight (`TextInput::follow`).
     pub input_scroll: ScrollHandle,
     /// The answers (by their place in `messages`) whose sources are unfolded: a row for each under the line that counts them.
@@ -497,6 +500,24 @@ impl Retracted {
 }
 
 impl Chat {
+    /// Whether the conversation is read at its end, or on its way there (a scroll to the bottom waits for the layout
+    /// that does it): what arrives then is followed. Near the end counts, since what grows by itself (a tool's
+    /// progress, a picture) leaves the end a little behind; a wheel back from it does not, however little (`back`).
+    pub(crate) fn at_end(&self) -> bool {
+        !self.back && (self.scroll.bottom_wanted() || self.scroll.offset().y <= -self.scroll.max_offset().height + px(40.))
+    }
+
+    /// To the end, and following what arrives again: the person asked something, or asked to be there.
+    pub(crate) fn go_to_end(&mut self) {
+        self.back = false;
+        self.scroll.scroll_to_bottom();
+    }
+
+    /// What arrived is followed while the conversation is read at its end; a reader further up is left where they are.
+    pub(crate) fn follow(&self) {
+        if self.at_end() { self.scroll.scroll_to_bottom() }
+    }
+
     pub(crate) fn new(placeholder: &'static str, cx: &mut App) -> Chat {
         let input_scroll = ScrollHandle::new();
         let input = cx.new(|cx| {
@@ -525,6 +546,7 @@ impl Chat {
             note: String::new(),
             scroll: ScrollHandle::new(),
             goto: None,
+            back: false,
             input_scroll,
             sources_open: Default::default(),
             generation: 0,
@@ -761,6 +783,7 @@ impl Chat {
         self.mentions = Default::default();
         self.history = None;
         self.goto = None;
+        self.back = false;
         self.pending = None;
         self.permissions = ToolPermissions::default();
         self.answer_files = Default::default();

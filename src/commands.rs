@@ -316,6 +316,8 @@ pub enum Cmd {
     OpenImported(String),
     /// Open a library, by its id, at one of its papers: a paper found by the palette on the home page.
     OpenPaperIn(String, String),
+    /// The palette, opened by a click (the home page's search icon) as its shortcut opens it.
+    Palette,
     /// Look for the open full text of one paper, or of every paper of the current list that has no PDF.
     FindPdfs(Option<String>),
     /// 用浏览器取全文: a paper no open copy was found of is handed to the library's assistant, to fetch with the browser plugin.
@@ -641,6 +643,8 @@ pub enum Cmd {
     Regenerate(Talk, usize),
     /// 继续 after an error: the step the service failed is taken again, the steps before it kept (`Workspace::continue_chat`).
     ContinueChat(Talk),
+    /// 回到最新回答: a conversation read further up while it answers, at its end again and following.
+    ChatEnd(Talk),
     /// 从这里分支: a new conversation of what was said up to the end of the answer at this place; the one it came from stays in the history.
     Fork(Talk, usize),
     /// Put back what the last 撤回 took away.
@@ -1434,6 +1438,7 @@ impl Workspace {
                 self.select(Some(id), window, cx);
             }
             Cmd::OpenPaperIn(library, paper) => self.open_paper_in(library, paper, window, cx),
+            Cmd::Palette => self.toggle_palette(window, cx),
             Cmd::FindPdfs(only) => self.fetch_start(only, cx),
             Cmd::BrowserFetch(paper) => self.fetch_by_browser(paper, window, cx),
             Cmd::Elsewhere(what) => self.run_elsewhere(what, window, cx),
@@ -2505,6 +2510,10 @@ impl Workspace {
             Cmd::Retract(talk, at) => self.retract(talk, at, window, cx),
             Cmd::Regenerate(talk, at) => self.regenerate(talk, at, cx),
             Cmd::ContinueChat(talk) => self.continue_chat(talk, cx),
+            Cmd::ChatEnd(talk) => {
+                if let Some(lib) = self.lib.as_mut() { lib.chat_mut(talk).go_to_end() }
+                cx.notify();
+            }
             Cmd::Fork(talk, at) => self.fork_chat(talk, at, cx),
             Cmd::Unretract(talk) => self.unretract(talk, cx),
             Cmd::CopySelected => {

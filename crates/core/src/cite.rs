@@ -114,11 +114,13 @@ pub fn convert_ai_citations(answer: &str, sources: &[crate::ai::Source], index: 
     let mut quoted = Vec::new();
     let mut dropped = Vec::new();
     let mut left = Vec::new();
-    // The paper a label names, with its key: one paper of the conversation's, which the library has.
+    // The paper a label names, with its key: one paper of the conversation's, which the library has. Never a paper
+    // read in another library (`Source::library`), though this library may have a paper of the same id: a manuscript
+    // cites the papers of its own library, and a library is one library.
     let named = |label: &str| -> Option<(String, String)> {
         let mut matches = sources.iter().filter(|source| source.label == label);
         let source = matches.next()?;
-        if matches.next().is_some() { return None }
+        if matches.next().is_some() || !source.library.is_empty() { return None }
         Some((source.paper_id.clone(), index.key(&source.paper_id)?.to_string()))
     };
     // Of the labels of a citation that stays as written, those that name no such paper.
@@ -1337,6 +1339,16 @@ mod tests {
         assert_eq!(result.text, "[P1 p.5]");
         assert!(result.keys.is_empty());
         assert_eq!(result.left, [Left { written: "[P1 p.5]".into(), unknown: vec!["P1".into()] }]);
+
+        // A paper read in another library is no paper of this manuscript's library, even where this one has a paper of
+        // the same id (a library copied keeps its papers' ids): its label stays as written, beside the library's own.
+        let mut shelved = sources.clone();
+        shelved.push(crate::ai::Source { label: "P7".into(), paper_id: "P1".into(), title: "The same id elsewhere".into(), library: "L-other".into(), library_name: "别的库".into() });
+        let result = convert_ai_citations("Own [P1] and another library's [P7 p.3 \"a sentence\"].", &shelved, &index);
+        assert_eq!(result.text, "Own [@Zhang2024] and another library's [P7 p.3 \"a sentence\"].");
+        assert_eq!(result.keys, vec![("P1".into(), "Zhang2024".into())]);
+        assert!(result.quoted.is_empty());
+        assert_eq!(result.left, [Left { written: "[P7 p.3 \"a sentence\"]".into(), unknown: vec!["P7".into()] }]);
     }
 
     #[test]
