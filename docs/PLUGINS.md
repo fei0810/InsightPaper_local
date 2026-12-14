@@ -44,7 +44,7 @@
 
 取它的办法是一段提示词：「设置 › 自定义 › 插件」里点开 `browser`，复制配置提示词，交给 WispTerm、Claude Code 这类能在本机运行命令的助手。它照插件自带的 [`SETUP.md`](../plugins/browser/SETUP.md) 做：把四个文件下载到 `plugins/browser/`，确认 Python 3 和浏览器，问你怎么访问学校的资源并写进 `work/config.json`，试运行，请你在打开的浏览器窗口里登录。之后回到「插件」页打开它的开关。更新也是把同一段提示词再交给它一次。
 
-它给助手八个工具：`browser_open`、`browser_follow`、`browser_read`、`browser_tabs`、`browser_screenshot` 不询问（去看一个网页，网页给的 PDF 下载到工作文件夹）；`browser_click`、`browser_type`、`browser_js` 每次询问（会在网站上留下东西）。密码、验证码它不填，可执行文件它不留。它也是一个用纯标准库 Python 写的、比 `execute_code` 复杂一些的插件样例：一个入口按 `WISP_TOOL` 分发八个工具，状态放在工作文件夹里。细节见它的 [README](../plugins/browser/README.md)。
+它给助手九个工具：`browser_open`、`browser_follow`、`browser_read`、`browser_tabs`、`browser_close`、`browser_screenshot` 不询问（去看一个网页，网页给的 PDF 下载到工作文件夹，用完的标签页关掉）；`browser_click`、`browser_type`、`browser_js` 每次询问（会在网站上留下东西）。密码、验证码它不填，人机验证的页面它不碰（停下来请你做），可执行文件它不留。它也是一个用纯标准库 Python 写的、比 `execute_code` 复杂一些的插件样例：一个入口按 `WISP_TOOL` 分发九个工具，状态放在工作文件夹里。细节见它的 [README](../plugins/browser/README.md)。
 
 ## Python 与 R
 

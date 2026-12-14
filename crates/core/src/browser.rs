@@ -95,12 +95,12 @@ mod tests {
             known.sort();
             declared.sort();
             assert_eq!(declared, known);
-            assert_eq!(tools.len(), 8);
+            assert_eq!(tools.len(), 9);
             for tool in &tools {
                 assert_eq!(tool.command, "{python} browser.py", "{}", tool.name);
                 assert!(tool.description.chars().count() > 30 && tool.input_schema["type"] == "object", "{}", tool.name);
             }
-            // What leaves something on a site is asked about; going to a page and reading it is not.
+            // What leaves something on a site is asked about; going to a page, reading it and closing a tab are not.
             let asked: Vec<&str> = tools.iter().filter(|tool| tool.confirm).map(|tool| tool.name.as_str()).collect();
             assert_eq!(asked, ["browser_click", "browser_type", "browser_js"]);
             // Its page can try the one that needs no page open.
