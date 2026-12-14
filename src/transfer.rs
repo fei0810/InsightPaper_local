@@ -7,6 +7,11 @@
 //! 复制到文献库 is the same dialog (`copy`) and `Store::copy_papers`: the other library gets what a move brings, this one
 //! keeps the papers as they were, and the window stays where it is, with 打开 on the toast.
 //!
+//! 从其他文献库复制文献 is the other way round (`ask_copy_in`, `copy_in`): a paper of another library, found in the
+//! palette (`Workspace::find_to_copy`), copied into the library on show by the same `Store::copy_papers`. The dialog
+//! says what the card of the tool `copy_papers` says, and one held here already is joined as that tool joins it
+//! (`Held::Append`). The page stays as it is: it is how a paper comes in while a manuscript is written.
+//!
 //! Papers the library chosen holds already are read as it is chosen (`Store::held_papers`): the dialog names them and
 //! asks what becomes of them, 追加 or 覆盖 (`Held`), 覆盖 being its first button. For a PDF read from outside the dialog is
 //! 收进文献库 (shelve.rs), and 追加 the first: what is known of it may be its file's name, which is no title to write over one.
@@ -19,6 +24,7 @@ use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use wisp_core::libraries::{self, LibraryInfo};
 use wisp_core::store::Store;
+use wisp_core::tools;
 use wisp_core::transfer::Held;
 
 /// What the toast says when the one paper taken was held there already.
@@ -225,6 +231,50 @@ impl Workspace {
             said += &tf!("「{}」没有词条「{}」，内容没有带过来。", " “{}” has no field “{}”; its values were not brought.", target.name, fields_left.join("」「"));
         }
         self.say_with(said, t("打开"), Cmd::OpenLibrary(to), cx);
+    }
+
+    /// 从其他文献库复制文献: the paper `paper` of the library `from`, asked about before it comes. What is asked is
+    /// what the card of the tool `copy_papers` asks (`tools::preview_call`): from where, with what, the paper by who,
+    /// when and its title, and whether it is here already. One in this library's trash is said instead.
+    pub(crate) fn ask_copy_in(&mut self, from: String, paper: String, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref().filter(|lib| !lib.info.draft) else { return };
+        let lines = match tools::preview_call(&lib.store, tools::COPY, &serde_json::json!({"from": from, "papers": [paper]})) {
+            Ok(lines) => lines,
+            Err(why) => return self.fail(crate::i18n::phrase(&why), cx),
+        };
+        let message = lines.iter().map(|line| crate::i18n::phrase(line)).collect::<Vec<_>>().join("\n");
+        self.modal_error.clear();
+        self.modal = Some(Modal::Confirm { title: t("从其他文献库复制").into(), message, action: t("复制过来").into(), cmd: Cmd::CopyIn(from, paper) });
+        cx.notify();
+    }
+
+    /// The paper copied into the library on show: its record with PDF, attachments, annotations and notes, the other
+    /// library only read (another window may have it: nothing of it changes). The library reads what came
+    /// (`Workspace::change`), so the paper is in its list and 写作 cites it at once; the page stays, and the toast
+    /// opens the paper beside it.
+    pub(crate) fn copy_in(&mut self, from: String, paper: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = self.libraries.iter().find(|info| info.id == from).cloned() else { return };
+        let Some(lib) = self.lib.as_mut().filter(|lib| !lib.info.draft) else { return };
+        let taken = Store::open(&source.dir).and_then(|there| lib.store.copy_papers(&there, &[paper], Held::Append));
+        let taken = match taken.map(|mut taken| taken.pop()) {
+            Ok(Some(taken)) => taken,
+            Ok(None) => return,
+            Err(err) => return self.modal_error = crate::i18n::phrase(&format!("{err:#}")),
+        };
+        self.modal = None;
+        if !self.change(cx, |_| Ok(())) { return }
+        self.libraries = libraries::list(&self.root);
+        window.focus(&self.focus);
+        let title = self.lib.as_ref().and_then(|lib| lib.paper(&taken.paper)).map(|paper| brief(&paper.title)).unwrap_or_default();
+        let mut said = if taken.joined {
+            tf!("这里已有「{}」：「{}」里那一篇的文件、标注和笔记并到了它上面。", "“{}” was here already: the files, annotations and notes of the one in “{}” were added to it.", title, source.name)
+        } else {
+            tf!("已从「{}」复制过来：「{}」。", "Copied from “{}”: “{}”.", source.name, title)
+        };
+        if !taken.fields_left.is_empty() {
+            said += &tf!("这个文献库没有词条「{}」，内容没有带过来。", " This library has no field “{}”; its values were not brought.", taken.fields_left.join(if crate::i18n::is_english() { "”, “" } else { "」「" }));
+        }
+        self.say_with(said, t("打开"), Cmd::OpenImported(taken.paper), cx);
     }
 
     pub(crate) fn render_move_dialog(&self, cx: &mut Context<Self>) -> Option<Div> {
