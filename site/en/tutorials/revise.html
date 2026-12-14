@@ -79,7 +79,8 @@
         <blockquote><cite>Notice</cite><p>Imported “root-atlas-draft_ZM.docx”: 5 sections, 5 comments. 1 tables and 0 pictures stay in the Word file and return on export. The file's revisions not accepted yet stay open: the manuscript opens in track changes, each to accept or reject</p></blockquote>
         <ul>
           <li>The highest heading level starts a section and the next one a subsection: the three second-level headings under “Methods” became the subsections 2.1, 2.2 and 2.3. The “5 sections” are the two sections and three subsections.</li>
-          <li>Tables and pictures do not enter the text of the manuscript; the table caption line stays as an ordinary paragraph. On export the table returns to its place.</li>
+          <li>Tables do not enter the text of the manuscript; the table caption line stays as an ordinary paragraph. On export the table returns to its place.</li>
+          <li>Since v0.38.0 the pictures of the text are shown where they stood and are kept in Figures too, with the paragraph “Figure 1 …” below a picture as its caption; on export a picture you left alone stays as it was. Pictures inside tables and vector pictures such as EMF still stay in the Word file. This manuscript has no pictures.</li>
           <li>The four tracked changes your advisor did not accept all stay open, and the manuscript opens in track changes; see the next section.</li>
           <li>Wisp Study keeps a copy of the Word file in <code>manuscripts/</code> in the library folder and uses it as the base on export. Moving or deleting the original does not matter.</li>
         </ul>
@@ -265,7 +266,7 @@
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
-          <li>Import the Word manuscript: top-level headings start sections and the next level subsections, your advisor's comments are read in together with the text they point to, and tables and pictures stay in the file.</li>
+          <li>Import the Word manuscript: top-level headings start sections and the next level subsections, your advisor's comments are read in together with the text they point to; the pictures of the text are shown as they are, and tables stay in the file.</li>
           <li>Tracked changes your advisor did not accept stay open and the manuscript opens in track changes: added words tinted, deleted words struck through, each to “Accept” or “Reject”.</li>
           <li>Check your advisor's comments one by one and mark them resolved; write your own reminders on selected text.</li>
           <li>In a review the assistant answers your advisor first and then gives a “Suggested change”; you decide whether to apply it, and an applied change can be undone. A citation it cannot supply it says so, and does not invent.</li>
