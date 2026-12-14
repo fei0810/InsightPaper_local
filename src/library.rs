@@ -323,10 +323,12 @@ impl Workspace {
     /// The sidebar's edge is being dragged: the sidebar reaches from the
     /// window's left edge to the pointer, and is put away once the pointer
     /// is well inside its narrowest width (back out, and it is there again).
+    /// The layer that hears the moves is there before `edge_from` could be another edge's: a press sets both.
     pub fn drag_sidebar(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.resizing != Some(Edge::Sidebar) { return }
         if event.pressed_button != Some(MouseButton::Left) { return self.end_drag(cx) }
-        let x = f32::from(event.position.x);
+        // As a pane of a row the person ordered (the outline of 写作), it reaches from its other edge, wherever that stands.
+        let x = self.edge_from.map_or(f32::from(event.position.x), |(from, way)| (f32::from(event.position.x) - from) * way);
         let hidden = x < SIDEBAR_MIN / 2.;
         let width = x.min(Self::sidebar_max(window)).max(SIDEBAR_MIN);
         if hidden == self.settings.sidebar_hidden && (hidden || (width - self.settings.sidebar_width).abs() < 0.5) { return }
@@ -504,6 +506,7 @@ impl Workspace {
     pub fn end_drag(&mut self, cx: &mut Context<Self>) {
         self.column_drag = None;
         if self.resizing.take().is_none() { return }
+        self.edge_from = None;
         self.save_settings(cx);
         cx.notify();
     }
@@ -568,6 +571,12 @@ impl Workspace {
             self.cite_refresh(cx);
             self.track_tend(cx);
         }
+        // 写作 with room for its panes side by side is a row the person orders, the outline one of its panes (write_row.rs).
+        if page == Page::Write && let Some(row) = self.write_row(window) {
+            let row = self.render_write_row(row, window, cx);
+            return div().flex().size_full().child(row).when(detail_width > 0., |d| d.child(self.render_detail(detail_width, window, cx))).into_any_element();
+        }
+        self.no_panes();
         let main = match page {
             _ if self.in_draft() => self.render_draft(main_width, window, cx),
             Page::Papers => self.render_papers(main_width, window, cx),
@@ -611,6 +620,7 @@ impl Workspace {
                     this.save_settings(cx);
                 } else {
                     this.resizing = Some(Edge::Sidebar);
+                    this.edge_from = None;
                 }
                 cx.notify();
             }))
@@ -693,7 +703,7 @@ impl Workspace {
 
     fn render_sidebar(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         // While writing, the tags and counts are of no use: the manuscript's outline takes their place.
-        if self.outline_shown() { return self.render_outline(width, cx) }
+        if self.outline_shown() { return self.render_outline(width, None, cx) }
         let lib = self.lib.as_ref().unwrap();
         let nav = |id: &'static str, icon: &'static str, label: &'static str, count: Option<usize>, active: bool, cmd: Cmd, this: &Self, cx: &mut Context<Self>| {
             div()

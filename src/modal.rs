@@ -786,7 +786,7 @@ impl Workspace {
                 if let Ok(papers) = wisp_core::import::parse_references(&text(input, cx), &tf!("导入 · {name}", "Import · {name}")) {
                     let chosen = self.lib.as_ref().map(|lib| lib.import_tags()).unwrap_or_default();
                     self.run(Cmd::CloseModal, window, cx);
-                    return self.take_references(vec![(name, Ok(papers))], &chosen, cx);
+                    return self.take_references(vec![(name, Ok(wisp_core::import::ReferenceFile { papers, ..Default::default() }))], &chosen, cx);
                 }
                 let (ids, words) = lookup::parse_identifiers(&text(input, cx));
                 // The web addresses among the other words: an article's page at its publisher, or its PDF.

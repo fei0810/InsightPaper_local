@@ -212,8 +212,18 @@ impl Workspace {
             (side.page, side.chat_hidden) = (width, !arranged.chat_shown());
             (side.chat, side.detail) = match arranged { Arrange::Row { chat, detail, .. } => (chat, detail), Arrange::Stack(_) => (0., 0.) };
         }
+        // Side by side, the columns are a row the person orders (`panes::EXPLORE_ROW`): said before any is drawn, so that their heads know they can be held.
+        let row = match arranged {
+            Arrange::Row { chat, canvas, detail } => {
+                let present: Vec<(&'static str, f32)> = [("chat", chat), ("canvas", canvas), ("detail", detail)].into_iter().filter(|pane| pane.1 > 0.).collect();
+                let row = self.panes_in_order("explore", &wisp_core::panes::EXPLORE_ROW, &present);
+                self.begin_panes("explore", &wisp_core::panes::EXPLORE_ROW, self.page_left(window), row.clone());
+                row
+            }
+            Arrange::Stack(_) => vec![],
+        };
         let canvas = self.render_exploration(window, cx);
-        let Arrange::Row { chat, canvas: canvas_width, detail } = arranged else {
+        let Arrange::Row { .. } = arranged else {
             let under = match arranged {
                 Arrange::Stack(Under::Chat) => Some(div().flex_1().min_h_0().w(px(width)).overflow_hidden().child(self.render_chat(Talk::Library, window, cx)).into_any_element()),
                 Arrange::Stack(Under::Detail) => self.render_explore_detail(width, false, cx).map(|column| column.flex_1().min_h_0().into_any_element()),
@@ -225,25 +235,29 @@ impl Workspace {
                 .children(under)
                 .into_any_element();
         };
-        let shown = chat > 0.;
-        let column = div().relative().flex().flex_none().w(px(canvas_width)).h_full()
-            // Beside the conversation the canvas's column is carried up through the title strip; at the page's left
-            // edge it stands under the strip as the conversation alone does.
-            .when(shown, |d| d.border_l_1().border_color(Theme::line()).child(ui::strip_cap(Theme::bg_body())))
-            .child(canvas);
-        let held = self.resizing;
-        // Widths in pixels for all: a column that shares the row is measured wider than it is drawn.
-        div()
-            .id("explore-page")
-            .relative()
-            .flex()
-            .size_full()
-            .when(shown, |d| d.child(div().flex_none().w(px(chat)).h_full().overflow_hidden().child(self.render_chat(Talk::Library, window, cx))))
-            .child(column)
-            .children((detail > 0.).then(|| self.render_explore_detail(detail, true, cx)).flatten())
-            .when(shown, |d| d.child(edge("explore-edge", chat, Edge::Canvas, held == Some(Edge::Canvas), cx)))
-            .when(detail > 0., |d| d.child(edge("explore-detail-edge", chat + canvas_width, Edge::CanvasDetail, held == Some(Edge::CanvasDetail), cx)))
-            .into_any_element()
+        let (held, moves, page_left) = (self.resizing, self.row_moves(), self.page_left(window));
+        // The canvas has what the other two leave: each of them is widened by its edge on the canvas's side, wherever it stands.
+        let canvas_at = row.iter().position(|pane| pane.0 == "canvas").unwrap_or(0);
+        let (mut left, mut frames, mut edges, mut canvas) = (0., vec![], vec![], Some(canvas));
+        for (at, &(name, width)) in row.iter().enumerate() {
+            // A pane that is not first has its line at the left, carried up through the title strip; the first stands under the strip.
+            let (first, inner) = (at == 0, width - if at == 0 { 0. } else { 1. });
+            let frame = crate::carry::pane_frame(first, width, Theme::bg_body());
+            // Widths in pixels for all: a column that shares the row is measured wider than it is drawn.
+            let frame = match name {
+                "chat" => frame.child(div().flex_none().w(px(inner)).h_full().overflow_hidden().child(self.render_chat(Talk::Library, window, cx))),
+                "detail" => frame.children(self.render_explore_detail(inner, false, cx).map(|column| column.h_full())),
+                _ => frame.children(canvas.take()),
+            };
+            let dragged = match name { "chat" => Some(("explore-edge", Edge::Canvas)), "detail" => Some(("explore-detail-edge", Edge::CanvasDetail)), _ => None };
+            if let Some((id, which)) = dragged.filter(|_| !moves) {
+                let (edge_at, from) = if at < canvas_at { (left + width, (page_left + left, 1.)) } else { (left, (page_left + left + width, -1.)) };
+                edges.push(edge(id, edge_at, which, held == Some(which), Some(from), cx));
+            }
+            frames.push((name, width, frame, Theme::bg_body()));
+            left += width;
+        }
+        self.render_panes("explore-page", frames, window).size_full().children(edges).into_any_element()
     }
 
     /// The column of what is pointed at: its head in the band the canvas's head is in, and what it says under it,
@@ -253,7 +267,8 @@ impl Workspace {
         let ex = self.lib.as_ref()?.exploring.as_ref()?;
         Some(div().relative().flex().flex_col().flex_none().w(px(width)).when(beside, |d| d.h_full()).bg(Theme::bg_body())
             .when(beside, |d| d.border_l_1().border_color(Theme::line()).child(ui::strip_cap(Theme::bg_body())))
-            .child(ui::column_head().children(self.explore_trail_arrows(cx)).child(head))
+            // Its head is what the column is held by, to be carried to the canvas's other side (carry.rs).
+            .child(ui::column_head().children(self.explore_trail_arrows(cx)).child(self.held_by(div().flex().flex_1().min_w_0().h_full().items_center(), crate::carry::Held::Pane("detail"), true, cx).child(head)))
             .child(div().id("explore-detail").flex_1().min_h_0().overflow_y_scroll().track_scroll(&ex.card_scroll)
                 .child(div().flex().flex_col().gap(px(6.)).w(px(width)).px(px(16.)).pt(px(12.)).pb(px(24.)).children(rows))))
     }
@@ -420,7 +435,9 @@ impl Workspace {
         let Some(side) = self.lib.as_ref().map(|lib| &lib.explore_side) else { return self.end_drag(cx) };
         let right = f32::from(window.viewport_size().width) - self.detail_width(window);
         let room = side.page - CANVAS_MIN - side.chat;
-        let width = (right - f32::from(event.position.x)).min(room).max(DETAIL_MIN);
+        // In the row the person ordered the column reaches from its other edge, wherever that stands.
+        let reach = self.edge_from.map_or(right - f32::from(event.position.x), |(from, way)| (f32::from(event.position.x) - from) * way);
+        let width = reach.min(room).max(DETAIL_MIN);
         if (width - self.settings.explore_detail_width).abs() < 0.5 { return }
         self.settings.explore_detail_width = width;
         cx.notify();
@@ -429,7 +446,9 @@ impl Workspace {
 
 /// An edge between two of the page's columns, `left` from the page's left: drag it to give either more room, click
 /// it twice for the widths they came with.
-pub(crate) fn edge(id: &'static str, left: f32, which: Edge, held: bool, cx: &mut Context<Workspace>) -> Stateful<Div> {
+/// `from`: in a row the person ordered, where the other edge of the pane it widens stands, from the window's left, and which way
+/// the pane grows from there (`Workspace::edge_from`); None where the pane's side is fixed.
+pub(crate) fn edge(id: &'static str, left: f32, which: Edge, held: bool, from: Option<(f32, f32)>, cx: &mut Context<Workspace>) -> Stateful<Div> {
     div()
         .id(id)
         .group(id)
@@ -452,6 +471,7 @@ pub(crate) fn edge(id: &'static str, left: f32, which: Edge, held: bool, cx: &mu
                 this.save_settings(cx);
             } else {
                 this.resizing = Some(which);
+                this.edge_from = from;
             }
             cx.notify();
         }))

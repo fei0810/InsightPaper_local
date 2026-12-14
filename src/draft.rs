@@ -891,35 +891,50 @@ impl Workspace {
         let rest = width - comments_width;
         let stacked = rest < STACK_UNDER;
         let manuscript_width = if stacked { rest } else { self.agent_manuscript_width(rest) };
+        // Side by side, the conversation, the manuscript and its comments are a row the person orders (`panes::DRAFT_ROW`): said before
+        // any is drawn, so that their heads know they can be held.
+        let row = (!stacked).then(|| {
+            let present: Vec<(&'static str, f32)> = [("chat", rest - manuscript_width), ("manuscript", manuscript_width), ("comments", comments_width)].into_iter().filter(|pane| pane.1 > 0.).collect();
+            let row = self.panes_in_order("draft", &wisp_core::panes::DRAFT_ROW, &present);
+            self.begin_panes("draft", &wisp_core::panes::DRAFT_ROW, self.page_left(window), row.clone());
+            row
+        });
         let chat = self.render_chat(Talk::Library, window, cx);
         let manuscript = self.render_manuscript_column(manuscript_width, true, stacked, window, cx);
         // Without room for the column, a comment pointed at (a marker clicked, `comment_point`) opens the comments as a
         // drawer over the manuscript's right edge; its close button, or another marker, says when.
         let drawer = comments_width == 0. && self.lib.as_ref().is_some_and(|lib| lib.writing.side == Side::Comments && lib.writing.side_open && lib.writing.comments.focused.is_some());
         let drawer_width = COMMENTS_W.min(manuscript_width - 40.);
-        let comments = if comments_width > 0. { Some(self.render_draft_comments(comments_width, false, window, cx)) } else if drawer { Some(self.render_draft_comments(drawer_width, true, window, cx)) } else { None };
+        // As a pane of the row the column has its line from its frame, and none where it is first.
+        let framed = row.as_ref().is_some_and(|row| row.first().is_some_and(|pane| pane.0 != "comments"));
+        let comments = if comments_width > 0. { Some(self.render_draft_comments(comments_width - if framed { 1. } else { 0. }, false, row.is_none(), window, cx)) } else if drawer { Some(self.render_draft_comments(drawer_width, true, true, window, cx)) } else { None };
         // The column stands beside the manuscript; the drawer over it.
         let (over, beside) = if drawer { (comments.map(|drawer| drawer.absolute().top_0().right_0().h_full()), None) } else { (None, comments) };
-        if stacked {
+        let Some(row) = row else {
             return div().id("draft-page").relative().flex().flex_col().size_full()
                 .child(div().flex().flex_none().w(px(rest)).h(relative(0.46)).overflow_hidden().border_b_1().border_color(Theme::line()).child(manuscript))
                 .child(div().flex_1().min_h_0().w(px(rest)).overflow_hidden().child(chat))
                 .children(over)
                 .into_any_element();
-        }
-        div()
-            .id("draft-page")
-            .flex()
-            .size_full()
-            // Widths in pixels for all: a conversation that shares the row is measured wider than it is drawn.
-            .child(div().flex_none().w(px(rest - manuscript_width)).h_full().overflow_hidden().child(chat))
-            .child(div().relative().flex().flex_none().w(px(manuscript_width)).h_full().border_l_1().border_color(Theme::line()).child(ui::strip_cap(Theme::bg_body())).child(manuscript).children(over))
-            .children(beside)
-            .into_any_element()
+        };
+        let (mut chat, mut manuscript, mut over, mut beside) = (Some(chat), Some(manuscript), over, beside);
+        let frames = row.iter().enumerate().filter_map(|(n, &(name, width))| {
+            let ground = if name == "comments" { Theme::bg_sunken() } else { Theme::bg_body() };
+            let frame = crate::carry::pane_frame(n == 0, width, ground);
+            let frame = match name {
+                // Widths in pixels for all: a conversation that shares the row is measured wider than it is drawn.
+                "chat" => frame.child(div().flex_none().w(px(width - if n == 0 { 0. } else { 1. })).h_full().overflow_hidden().child(chat.take()?)),
+                "manuscript" => frame.child(manuscript.take()?).children(over.take()),
+                _ => frame.child(beside.take()?),
+            };
+            Some((name, width, frame, ground))
+        }).collect();
+        self.render_panes("draft-page", frames, window).size_full().into_any_element()
     }
 
     /// The comments of the manuscript under review: a column of the page, or (`drawer`) the same over the manuscript, with a way to close it.
-    fn render_draft_comments(&self, width: f32, drawer: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    /// `line`: with its own line at the left, carried up through the title strip; as a pane of the page's row its frame has that (`carry::pane_frame`).
+    fn render_draft_comments(&self, width: f32, drawer: bool, line: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let waiting = self.lib.as_ref().map_or(0, |lib| lib.writing.comments.list.iter().filter(|c| c.state != wisp_core::comment::DONE).count());
         div()
             .relative()
@@ -928,16 +943,16 @@ impl Workspace {
             .flex_none()
             .w(px(width))
             .h_full()
-            .border_l_1()
-            .border_color(Theme::line())
+            .when(line, |d| d.border_l_1().border_color(Theme::line()))
             .bg(Theme::bg_sunken())
-            .when(!drawer, |d| d.child(ui::strip_cap(Theme::bg_sunken())))
+            .when(!drawer && line, |d| d.child(ui::strip_cap(Theme::bg_sunken())))
             // Floating over the manuscript it is lifted off it, and hears nothing through it.
             .when(drawer, |d| d.occlude().shadow(theme::shadow_panel()))
             .child(
                 ui::column_head()
                     .px(px(14.))
-                    .child(div().flex_1().min_w_0().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(if waiting > 0 { tf!("批注 {waiting}", "Comments {waiting}") } else { t("批注").to_string() }))
+                    // As a column of the page it is held by its name, to be carried past the manuscript (carry.rs); the drawer is not.
+                    .child(self.held_by(div(), crate::carry::Held::Pane("comments"), !drawer, cx).flex_1().min_w_0().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(if waiting > 0 { tf!("批注 {waiting}", "Comments {waiting}") } else { t("批注").to_string() }))
                     .when(drawer, |d| d.child(ui::ghost_button("draft-comments-close", Some("x"), None).tooltip(ui::tip(t("收起批注"))).on_click(self.on(Cmd::WriteSide(Side::Comments), cx)))),
             )
             .child(self.render_comments(width, window, cx))
@@ -947,19 +962,19 @@ impl Workspace {
     pub(crate) fn render_draft_start(&self) -> AnyElement {
         // Beside a game of 狼人杀.
         if self.lib.as_ref().is_some_and(|lib| lib.werewolf.is_some()) {
-            return ui::empty_state("users", t("狼人杀在右边"), t("模型们在右边玩。这里还是你和助手的对话：可以问某一步该怎么看、谁的发言站不住。")).into_any_element();
+            return ui::empty_state("users", t("狼人杀在旁边"), t("模型们在旁边玩。这里还是你和助手的对话：可以问某一步该怎么看、谁的发言站不住。")).into_any_element();
         }
         // Beside a game of 掼蛋.
         if self.lib.as_ref().is_some_and(|lib| lib.guandan.is_some()) {
-            return ui::empty_state("users", t("掼蛋在右边"), t("牌在右边打。这里还是你和助手的对话：可以问这手牌该怎么出、规则是怎么定的。")).into_any_element();
+            return ui::empty_state("users", t("掼蛋在旁边"), t("牌在旁边打。这里还是你和助手的对话：可以问这手牌该怎么出、规则是怎么定的。")).into_any_element();
         }
         // Beside a round table, where what was said is talked over.
         if self.lib.as_ref().is_some_and(|lib| lib.roundtable.is_some()) {
-            return ui::empty_state("users", t("圆桌在右边"), t("嘉宾讨论的时候，这里还是你和助手的对话：把整场记录交给这里（引号按钮），可以问某个分歧该怎么看、让助手按报告列一个实验方案。想对嘉宾说话，用圆桌底部的插话框。")).into_any_element();
+            return ui::empty_state("users", t("圆桌在旁边"), t("嘉宾讨论的时候，这里还是你和助手的对话：把整场记录交给这里（引号按钮），可以问某个分歧该怎么看、让助手按报告列一个实验方案。想对嘉宾说话，用圆桌底部的插话框。")).into_any_element();
         }
         // Beside a review the conversation is where its comments are talked over.
         if self.lib.as_ref().is_some_and(|lib| lib.refereeing.is_some()) {
-            return ui::empty_state("scan-text", t("审稿在右边"), t("报告出来以后，把某条意见或整份记录交给这里（引号按钮）：问这条该怎么回应、怎么改，或者让助手起草审稿报告、排修改计划。")).into_any_element();
+            return ui::empty_state("scan-text", t("审稿在旁边"), t("报告出来以后，把某条意见或整份记录交给这里（引号按钮）：问这条该怎么回应、怎么改，或者让助手起草审稿报告、排修改计划。")).into_any_element();
         }
         // Beside a check, where its leads are talked over.
         if self.audit_on_show() {
@@ -970,7 +985,7 @@ impl Workspace {
             return div().flex().flex_1().items_center().justify_center().gap(px(8.)).text_color(Theme::text_secondary()).child(ui::spinner("draft-taking", 14., Theme::accent())).child(t("正在读入文件，读完就把问题交给助手…")).into_any_element();
         }
         if self.lib.as_ref().is_some_and(|lib| lib.info.writing) {
-            return ui::empty_state("pen-line", t("边写边查"), t("在右边直接写，或者告诉助手要写什么：它会到 PubMed、Europe PMC 等文献数据库里找文献，起草和修改稿件。要引用已有文献库里的文献，把稿件绑定到那个文献库（上方的链环）；想把这里收进的文献留成一个新的文献库，点「建成文献库」。")).into_any_element();
+            return ui::empty_state("pen-line", t("边写边查"), t("在旁边直接写，或者告诉助手要写什么：它会到 PubMed、Europe PMC 等文献数据库里找文献，起草和修改稿件。要引用已有文献库里的文献，把稿件绑定到那个文献库（上方的链环）；想把这里收进的文献留成一个新的文献库，点「建成文献库」。")).into_any_element();
         }
         if self.shelvable().is_some() {
             return ui::empty_state("sparkle", t("问问这一篇"), t("它讲了什么、哪个结论站不住，都可以问；助手也会到 PubMed、Europe PMC 等文献数据库里找相关的文献。想留下这一篇，点上方的「收进文献库」。")).into_any_element();

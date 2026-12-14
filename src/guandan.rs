@@ -564,8 +564,9 @@ impl Workspace {
     }
 
     pub(crate) fn render_with_guandan(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let row = self.beside_row("guandan", width, window);
         let column = self.render_guandan(self.beside_width(width), window, cx);
-        self.render_beside_conversation(width, column, window, cx)
+        self.render_beside_conversation(width, column, row, window, cx)
     }
 
     fn render_guandan(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {

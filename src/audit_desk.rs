@@ -598,7 +598,7 @@ impl Workspace {
             // Widths in pixels for both: a conversation that shares the row is measured wider than it is drawn.
             .children(chat.map(|chat| div().flex_none().w(px(chat_width)).h_full().overflow_hidden().border_l_1().border_color(Theme::line()).child(chat)))
             .child(div().relative().flex().flex_none().w(px(room - chat_width)).h_full().border_l_1().border_color(Theme::line()).when(!folded, |d| d.child(ui::strip_cap(Theme::bg_body()))).child(column))
-            .when(!folded, |d| d.child(crate::explore_detail::edge("audit-edge", RAIL_W + chat_width, crate::app::Edge::Canvas, held, cx)))
+            .when(!folded, |d| d.child(crate::explore_detail::edge("audit-edge", RAIL_W + chat_width, crate::app::Edge::Canvas, held, None, cx)))
             .into_any_element()
     }
 

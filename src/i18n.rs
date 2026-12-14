@@ -234,6 +234,9 @@ const PHRASES: &[(&str, &str)] = &[
     // A file put in another's place, and its note (`Store::swap_file`, `Store::set_file_note`).
     ("这篇文献已经有这个文件：{}。", "This paper already has this file: {0}."),
     ("备注不能超过 {} 个字。", "A note can be at most {0} characters."),
+    // A PDF EndNote kept for a record that is not where the library says (`import::COPY_GONE`, `LINK_GONE`).
+    ("EndNote 文库的文件夹里找不到这个 PDF：{}", "This PDF is not in the EndNote library's folder: {0}"),
+    ("找不到 EndNote 链接的 PDF：{}", "The PDF EndNote links to was not found: {0}"),
 ];
 
 /// The values `text` gives the holes of `pattern`, when it is that pattern filled in.
@@ -518,6 +521,9 @@ mod tests {
     #[test]
     fn reasons_are_read_in_english_one_by_one() {
         assert_eq!(english_reasons("Springer：link.springer.com 返回 HTTP 403；拿不到文件时，可以在浏览器里打开文献的链接下载，再把 PDF 拖进窗口。"), "Springer: link.springer.com returned HTTP 403; when the file cannot be fetched, open the paper’s link in a browser, download the PDF and drag it into the window.");
+        // A PDF EndNote kept that is not where it says: the place stays as the library names it.
+        assert_eq!(english_reasons(&format!("{}0123456789/张伟-2023.pdf", wisp_core::import::COPY_GONE)), "This PDF is not in the EndNote library's folder: 0123456789/张伟-2023.pdf");
+        assert_eq!(english_reasons(&format!("{}C:\\Papers\\a b.pdf", wisp_core::import::LINK_GONE)), "The PDF EndNote links to was not found: C:\\Papers\\a b.pdf");
         assert_eq!(english_reasons("journal.example：返回的不是 PDF，多半是登录页或验证页；花的时间太长，没有再试下去。"), "journal.example: what came back is not a PDF, most likely a sign-in or verification page; it took too long; no further attempts were made.");
         assert_eq!(english_reasons("www.ebi.ac.uk 返回 HTTP 503。"), "www.ebi.ac.uk returned HTTP 503.");
         assert_eq!(english_reasons("请填写检索式。"), "Enter a query.");
