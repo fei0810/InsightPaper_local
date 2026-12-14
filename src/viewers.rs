@@ -819,7 +819,7 @@ impl Workspace {
             PdfEvent::RemoveAnnotation { resource, id } => self.change_pdf_annotation(resource, |store| store.remove_pdf_annotation(resource, id), cx),
             PdfEvent::ExportMarked => { let id = view.read(cx).resource_id().to_string(); self.export_marked_pdf(id, None, cx) }
             PdfEvent::SwapFile => { let id = view.read(cx).resource_id().to_string(); self.pick_swap(id, cx) }
-            PdfEvent::RemoveFile => { let id = view.read(cx).resource_id().to_string(); self.remove_file(id, cx) }
+            PdfEvent::RemoveFile => { let id = view.read(cx).resource_id().to_string(); self.ask_remove_file(id, cx) }
             PdfEvent::AddShape { paper, resource, page, kind, rect, note } => self.change_pdf_annotation(resource, |store| store.add_pdf_shape(paper, resource, *page, *kind, *rect, note).map(|_| ()), cx),
             PdfEvent::MoveShape { resource, id, rect } => self.change_pdf_annotation(resource, |store| store.move_pdf_shape(resource, id, *rect), cx),
             PdfEvent::AddPicture { paper, resource, page, rect, bytes } => self.change_pdf_annotation(resource, |store| store.add_pdf_picture(paper, resource, *page, *rect, bytes).map(|_| ()), cx),
