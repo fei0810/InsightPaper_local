@@ -823,8 +823,9 @@ impl Workspace {
 
     /// The assistant's page with the talk beside the conversation.
     pub(crate) fn render_with_roundtable(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let row = self.beside_row("roundtable", width, window);
         let column = self.render_roundtable(self.beside_width(width), window, cx);
-        self.render_beside_conversation(width, column, window, cx)
+        self.render_beside_conversation(width, column, row, window, cx)
     }
 
     /// What the stage shows of the record as it stands; the guests walking in, by when they began to.
@@ -947,7 +948,8 @@ impl Workspace {
         let title = if run.title.is_empty() { t("圆桌").to_string() } else { run.title.clone() };
         let head = ui::column_head()
             .child(ui::icon("users", 15., Theme::text_secondary()))
-            .child(div().flex_1().min_w_0().flex().flex_col().pl(px(4.))
+            // What is talked about is what the table is held by, to be carried to the conversation's other side (carry.rs).
+            .child(self.held_by(div().h_full().justify_center(), crate::carry::Held::Pane("column"), true, cx).flex_1().min_w_0().flex().flex_col().pl(px(4.))
                 .child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(ui::one_line(&title))))
                 .child(div().truncate().text_size(text_px(11.)).text_color(if yours { Theme::warning() } else { Theme::text_tertiary() }).child(state)))
             .when(busy, |d| d.child(act("rt-stop", "pause", t("停下：正在做的做完，不再做下一步").into(), Do::Stop, self, cx)))

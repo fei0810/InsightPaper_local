@@ -309,7 +309,7 @@ impl Workspace {
         let start = lib.explore_side.start.as_ref()?;
         let head = ui::column_head()
             .child(ui::icon("git-branch", 15., Theme::text_secondary()))
-            .child(div().flex_1().min_w_0().pl(px(4.)).truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t("探索一个方向")))
+            .child(self.held_by(div(), crate::carry::Held::Pane("canvas"), true, cx).flex_1().min_w_0().pl(px(4.)).truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t("探索一个方向")))
             .child(self.explore_fold_button(cx))
             .child(ui::icon_action("explore-start-off", "x", Theme::text_secondary(), t("不开始了")).on_click(self.on(Cmd::Explore(Do::StartOff), cx)));
         let counted = |id: &'static str, label: &'static str, tip: &'static str, counts: &[usize], chosen: usize, does: fn(usize) -> Do, cx: &mut Context<Self>| {

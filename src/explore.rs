@@ -1317,55 +1317,43 @@ impl Workspace {
         self.render_explore_page(width, window, cx)
     }
 
-    /// A column of its own beside the library's conversation (the canvas, the report of 审稿 in `referee.rs`): the
-    /// conversation at the left, the column with the rest of the page and the edge between them to drag; over the
-    /// conversation where both do not fit side by side.
-    pub(crate) fn render_beside_conversation(&mut self, width: f32, canvas: Div, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let stacked = width < STACK_UNDER;
-        let chat_width = if stacked { width } else { self.explore_chat_width(width) };
+    /// A page with one column beside the library's conversation is about to be drawn (the report of 审稿, a round table): where the
+    /// two stand side by side they are a row the person orders, kept under `row` (`panes::BESIDE_ROW`), and this says its panes with
+    /// their widths. Asked before the column is drawn, so that its head knows it can be held; None where the page is too narrow.
+    pub(crate) fn beside_row(&mut self, row: &'static str, width: f32, window: &Window) -> Option<Vec<(&'static str, f32)>> {
+        if width < STACK_UNDER { return None }
+        let chat = self.explore_chat_width(width);
+        let panes = self.panes_in_order(row, &wisp_core::panes::BESIDE_ROW, &[("chat", chat), ("column", width - chat)]);
+        self.begin_panes(row, &wisp_core::panes::BESIDE_ROW, self.page_left(window), panes.clone());
+        Some(panes)
+    }
+
+    /// A column of its own beside the library's conversation (the report of 审稿 in `referee.rs`, a round table): the two side by
+    /// side in the order `beside_row` gave (the conversation at the left as they come), the column with the rest of the page and
+    /// the edge between them to drag; the column over the conversation where both do not fit side by side (`row` is None).
+    pub(crate) fn render_beside_conversation(&mut self, width: f32, canvas: Div, row: Option<Vec<(&'static str, f32)>>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let chat = self.render_chat(Talk::Library, window, cx);
-        if stacked {
+        let Some(row) = row else {
             return div().id("explore-page").flex().flex_col().size_full()
                 .child(div().flex().flex_none().w(px(width)).h(relative(0.54)).overflow_hidden().border_b_1().border_color(Theme::line()).child(canvas))
                 .child(div().flex_1().min_h_0().w(px(width)).overflow_hidden().child(chat))
                 .into_any_element();
-        }
-        // The edge between the two: drag it to give either more room, click it twice for the widths they came with.
-        let held = self.resizing == Some(Edge::Canvas);
-        let between = div()
-            .id("explore-edge")
-            .group("explore-edge")
-            .absolute()
-            .top_0()
-            .left(px(chat_width - 4.))
-            .w(px(9.))
-            .h_full()
-            .flex()
-            .justify_center()
-            .cursor_col_resize()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                if event.click_count >= 2 {
-                    this.resizing = None;
-                    this.settings.explore_chat_width = 0.;
-                    this.save_settings(cx);
-                } else {
-                    this.resizing = Some(Edge::Canvas);
-                }
-                cx.notify();
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
-            .child(div().w(px(2.)).h_full().when(held, |d| d.bg(Theme::accent())).when(!held, |d| d.group_hover("explore-edge", |s| s.bg(Theme::accent().opacity(0.5)))));
-        div()
-            .id("explore-page")
-            .relative()
-            .flex()
-            .size_full()
+        };
+        let chat_first = row.first().is_some_and(|pane| pane.0 == "chat");
+        let chat_width = row.iter().find(|pane| pane.0 == "chat").map_or(0., |pane| pane.1);
+        // The edge between the two: drag it to give either more room, click it twice for the widths they came with. The
+        // conversation reaches to it from its other edge, at whichever end of the page that is.
+        let left = self.page_left(window);
+        let (at, from) = if chat_first { (chat_width, (left, 1.)) } else { (width - chat_width, (left + width, -1.)) };
+        let between = (!self.row_moves()).then(|| crate::explore_detail::edge("explore-edge", at, Edge::Canvas, self.resizing == Some(Edge::Canvas), Some(from), cx));
+        let (mut chat, mut canvas) = (Some(chat), Some(canvas));
+        let frames = row.iter().enumerate().filter_map(|(n, &(name, pane_width))| {
+            let frame = crate::carry::pane_frame(n == 0, pane_width, Theme::bg_body());
             // Widths in pixels for both: a conversation that shares the row is measured wider than it is drawn.
-            .child(div().flex_none().w(px(chat_width)).h_full().overflow_hidden().child(chat))
-            .child(div().relative().flex().flex_none().w(px(width - chat_width)).h_full().border_l_1().border_color(Theme::line()).child(ui::strip_cap(Theme::bg_body())).child(canvas))
-            .child(between)
-            .into_any_element()
+            let frame = if name == "chat" { frame.child(div().flex_none().w(px(pane_width - if n == 0 { 0. } else { 1. })).h_full().overflow_hidden().child(chat.take()?)) } else { frame.child(canvas.take()?) };
+            Some((name, pane_width, frame, Theme::bg_body()))
+        }).collect();
+        self.render_panes("explore-page", frames, window).size_full().children(between).into_any_element()
     }
 
     /// How wide the column beside the conversation is, of a page this wide: all of it where the two are stacked.
@@ -1387,7 +1375,9 @@ impl Workspace {
         // Beside 核查's column the conversation stands right of the rail it folds to.
         let left = self.sidebar_width(window) + if self.audit_has_page() { crate::audit_desk::RAIL_W } else { 0. };
         let page = f32::from(window.viewport_size().width) - self.detail_width(window) - left - self.explore_detail_drawn();
-        let width = (f32::from(event.position.x) - left).min(page - CANVAS_MIN).max(CHAT_MIN.min(page * 0.5));
+        // In a row the person ordered the conversation reaches from its other edge, wherever that stands.
+        let reach = self.edge_from.map_or(f32::from(event.position.x) - left, |(from, way)| (f32::from(event.position.x) - from) * way);
+        let width = reach.min(page - CANVAS_MIN).max(CHAT_MIN.min(page * 0.5));
         if (width - self.settings.explore_chat_width).abs() < 0.5 { return }
         self.settings.explore_chat_width = width;
         cx.notify();
@@ -1427,7 +1417,8 @@ impl Workspace {
         let act = |id: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(id, icon, Theme::text_secondary(), tip).on_click(this.on(Cmd::Explore(cmd), cx));
         let head = ui::column_head()
             .child(ui::icon("git-branch", 15., Theme::text_secondary()))
-            .child(div().flex_1().min_w_0().flex().flex_col().pl(px(4.))
+            // What the canvas is of is what its column is held by, to be carried past the conversation (carry.rs).
+            .child(self.held_by(div().h_full().justify_center(), crate::carry::Held::Pane("canvas"), true, cx).flex_1().min_w_0().flex().flex_col().pl(px(4.))
                 .child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(ex.run.keyword.clone())))
                 .child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(state)))
             .when(running && !ex.seeding, |d| d.child(act("explore-stop", "pause", t("停下：正在查的做完，不再查下一个").into(), Do::Stop, self, cx)))

@@ -450,6 +450,8 @@ pub struct Library {
     pub row: crate::carry::Row,
     /// What of that row is on its way to its place, after a pane was carried past another or let go.
     pub motion: crate::carry::Motion,
+    /// The page's own row of panes as it was last drawn (写作's: `write_row.rs`), which a pane carried changes places in.
+    pub panes: crate::carry::Panes,
     pub notes: Entity<TextInput>,
     /// How many letters were typed into a paper's notes: the library is read again once no more came for a moment (`notes_typed`).
     pub notes_typed: u64,
@@ -696,6 +698,9 @@ pub struct Workspace {
     pub home: crate::draft::Home,
     /// The edge being dragged: the sidebar's, the detail panel's, or the one between a paper's conversation and its PDF.
     pub resizing: Option<Edge>,
+    /// The edge being dragged is a pane's in a row the person ordered (`write_row.rs`): where the pane's other edge is, from the
+    /// window's left, and which way the pane grows from there (1 to the right, -1 to the left). None for an edge whose side is fixed.
+    pub edge_from: Option<(f32, f32)>,
     pub column_drag: Option<ColumnDrag>,
     /// What is selected in a text of the window that is not an answer or a text field.
     pub picked: Option<crate::select::Picked>,
@@ -1128,7 +1133,7 @@ impl Workspace {
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, mcp: Default::default(), phones: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, notebooks: None, written: None, pdf_mode: None, mcp: Default::default(), phones: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), first, reading: None, speaking: None, settings_view: None, connections: vec![], skills: vec![], plugins: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), frames: Default::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, edge_from: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if first && this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1611,6 +1616,7 @@ impl Workspace {
             carry: None,
             row: crate::carry::Row::default(),
             motion: crate::carry::Motion::default(),
+            panes: crate::carry::Panes::default(),
             notes,
             notes_typed: 0,
             pdf: None,

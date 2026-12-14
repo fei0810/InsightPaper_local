@@ -27,7 +27,7 @@ const MANUSCRIPT_MIN: f32 = 340.;
 const CHAT_MIN: f32 = 440.;
 const MANUSCRIPT_SHARE: f32 = 0.52;
 /// A page narrower than this has no room for the two side by side: the manuscript stands over the conversation.
-const STACK_UNDER: f32 = 640.;
+pub(crate) const STACK_UNDER: f32 = 640.;
 /// How much of such a page's height the manuscript takes.
 const STACKED_SHARE: f32 = 0.46;
 
@@ -426,7 +426,9 @@ impl Workspace {
         // An open reference list takes its width off the right of both.
         let references = self.agent_references_width(page);
         let (right, page) = (right - references, page - references);
-        let width = (right - f32::from(event.position.x)).min(page - CHAT_MIN).max(MANUSCRIPT_MIN.min(page * 0.5));
+        // In the row the person ordered (write_row.rs) the manuscript reaches from its other edge, wherever that stands.
+        let reach = self.edge_from.map_or(right - f32::from(event.position.x), |(from, way)| (f32::from(event.position.x) - from) * way);
+        let width = reach.min(page - CHAT_MIN).max(MANUSCRIPT_MIN.min(page * 0.5));
         if (width - self.settings.agent_manuscript_width).abs() < 0.5 { return }
         self.settings.agent_manuscript_width = width;
         cx.notify();
@@ -498,17 +500,22 @@ impl Workspace {
     }
 
     /// Whether the reference list is asked for in this mode: not while the manuscript is read through, which ends in it.
-    fn agent_references_open(&self) -> bool {
+    pub(crate) fn agent_references_open(&self) -> bool {
         self.lib.as_ref().is_some_and(|lib| lib.writing.side == Side::References && !lib.writing.reading)
     }
 
     /// The manuscript's reference list at the right of the page, with a way to close it: the same page the other mode has beside its manuscript.
     fn render_agent_references(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let head = ui::column_head()
-            .px(px(14.))
-            .child(div().flex_1().min_w_0().text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t("参考文献")))
-            .child(ui::icon_action("agent-references-close", "x", Theme::text_tertiary(), t("收起参考文献")).on_click(self.on(Cmd::WriteSide(Side::Candidates), cx)));
+        let head = self.agent_references_head(cx);
         div().relative().flex().flex_col().flex_none().w(px(width)).h_full().border_l_1().border_color(Theme::line()).bg(Theme::bg_sunken()).child(ui::strip_cap(Theme::bg_sunken())).child(head).child(self.render_references(width, window, cx))
+    }
+
+    /// The head of that list: what it is, which is also what its pane is held by in the page's row (write_row.rs), and the way to close it.
+    pub(crate) fn agent_references_head(&self, cx: &mut Context<Self>) -> Div {
+        ui::column_head()
+            .px(px(14.))
+            .child(self.held_by(div().flex().items_center().flex_1().min_w_0().h_full(), crate::carry::Held::Pane("references"), true, cx).text_size(text_px(13.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t("参考文献")))
+            .child(ui::icon_action("agent-references-close", "x", Theme::text_tertiary(), t("收起参考文献")).on_click(self.on(Cmd::WriteSide(Side::Candidates), cx)))
     }
 
     /// The two ways of writing, to choose between, as two icons: beside the outline's title, or among the manuscript's buttons while the outline is away.
@@ -543,7 +550,7 @@ impl Workspace {
             .rounded(px(8.))
             .bg(Theme::groove())
             .child(tab("write-mode-own", "pen-line", "自己写", "你来写：助手只是手边的工具，找句子、配引用、润色一段，结果由你取舍", !on, false, self, cx))
-            .child(tab("write-mode-agent", "sparkle", "助手写", "和助手对话，由它查文献、动笔；稿件在右边，你看着它写，随时亲手改或换回早先的版本", on, true, self, cx))
+            .child(tab("write-mode-agent", "sparkle", "助手写", "和助手对话，由它查文献、动笔；稿件在旁边，你看着它写，随时亲手改或换回早先的版本", on, true, self, cx))
     }
 
     /// Which version of the section is on show, and how many there are, while there are some to step through.
@@ -712,7 +719,7 @@ impl Workspace {
             ]
         } else {
             vec![
-                tf!("看看文献库里有什么，为这份稿件拟一个大纲，写进左边的大纲里。", "Look through the library and draft an outline for this manuscript; put it into the outline at the left."),
+                tf!("看看文献库里有什么，为这份稿件拟一个大纲，写进稿件的大纲里。", "Look through the library and draft an outline for this manuscript; put it into the manuscript's outline."),
                 tf!("写「{section}」的初稿：每个论断都要有文献库里的出处。", "Write a first draft of “{section}”: every claim needs a source in the library."),
                 tf!("我来说要点，你来成文。先问我这篇稿件要讲什么。", "I give the points, you write. Start by asking me what this manuscript is about."),
             ]
@@ -720,7 +727,7 @@ impl Workspace {
         // A card's width in pixels, what the column leaves less the empty state's padding, at most 520: as `w_full().max_w(…)`
         // its text was laid out at the column's whole width and the card cut to 520 after, a line's last words past its border.
         let card = |button: Stateful<Div>| if width > 0. { button.w(px((width - 48.).clamp(0., 520.))) } else { button.w_full().max_w(px(520.)) };
-        ui::empty_state("sparkle", t("让助手来写"), t("交代要写什么、改什么，助手会查文献库、读全文，直接写进右边的稿件，并说明依据。每次动笔前，那一节的文字都会留一个版本，随时可以换回去；稿件你也可以随时亲手改。"))
+        ui::empty_state("sparkle", t("让助手来写"), t("交代要写什么、改什么，助手会查文献库、读全文，直接写进旁边的稿件，并说明依据。每次动笔前，那一节的文字都会留一个版本，随时可以换回去；稿件你也可以随时亲手改。"))
             .id("agent-start")
             .w_full()
             .min_h_0()

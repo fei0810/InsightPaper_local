@@ -193,6 +193,8 @@ const BAR_SHORT: usize = 2;
 const BAR_NO_TOOLS: usize = 3;
 /// What the bar keeps for the manuscript's title at the least.
 const BAR_TITLE_MIN: f32 = 72.;
+/// The least room kept after the title while the manuscript is a pane of the page's row: what it is held by (write_row.rs).
+const BAR_HOLD_MIN: f32 = 28.;
 
 /// The version of a section on show among how many, as the stepper over the manuscript says it.
 pub(crate) fn version_said(at: usize, count: usize, short: bool) -> String {
@@ -1019,7 +1021,9 @@ impl Workspace {
     /// The sidebar while writing: the corner, whose arrow leaves 写作 for the page of the
     /// library it was opened from, the manuscript, and its sections with how long each is and how many
     /// comments wait in it. A section's row opens it; the one written in has its menu.
-    pub(crate) fn render_outline(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// `pane`: as a pane of the page's row (`write_row.rs`), and whether it is the first there. The corner's buttons
+    /// are then drawn over the row and only their room is left here; the manuscript's title is what the pane is held by.
+    pub(crate) fn render_outline(&self, width: f32, pane: Option<bool>, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
         let writing = &lib.writing;
         let Some(manuscript) = writing.current() else { return div().into_any_element() };
@@ -1137,7 +1141,10 @@ impl Workspace {
             .pb(px(10.))
             .pt(px(Self::corner_top()))
             .gap(px(10.))
-            .child(self.render_corner(width >= ui::traffic_lights_width() + f32::from(text_px(150.)), false, cx).when(ui::custom_titlebar(), |d| d.mb(px(4.))))
+            // In the row the buttons stand over the first pane, whichever it is: here is their room, by which the window is dragged.
+            // Where the system draws the title bar a pane that is not first has none.
+            .when(pane.is_none(), |d| d.child(self.render_corner(width >= ui::traffic_lights_width() + f32::from(text_px(150.)), false, cx).when(ui::custom_titlebar(), |d| d.mb(px(4.)))))
+            .when(pane.is_some_and(|first| first || ui::custom_titlebar()), |d| d.child(ui::title_strip().when(!ui::custom_titlebar(), |d| d.h(text_px(28.))).when(ui::custom_titlebar(), |d| d.mb(px(4.)))))
             .child(
                 div()
                     .flex()
@@ -1146,7 +1153,7 @@ impl Workspace {
                     .pl(px(8.))
                     .pr(px(2.))
                     .child(
-                        div()
+                        self.held_by(div().id("outline-title"), crate::carry::Held::Pane("outline"), true, cx)
                             .flex()
                             .flex_col()
                             .flex_1()
@@ -1209,6 +1216,8 @@ impl Workspace {
         // The outline in the sidebar has the title, who writes, the sections and the manuscripts: here they are only while it is put away.
         let outlined = self.outline_shown() && !self.settings.sidebar_hidden;
         let draft = self.in_draft();
+        // As a pane of the page's row the manuscript is held by the room after its title, to be carried past the panes beside it (write_row.rs).
+        let held = self.carries(&crate::carry::Held::Pane("manuscript"));
         let version = if self.settings.agent_writing && !draft { self.version_at() } else { None };
         let languages = |short: bool| if short { format!("{} → {}", manuscript.language.to_uppercase(), target_code.to_uppercase()) } else { format!("{language} → {target_name}") };
         let level = {
@@ -1220,6 +1229,7 @@ impl Workspace {
                 // A button of `tool` below: by its name, or by its icon alone.
                 let button = |text: &str| if named { 35. + wide(text) } else { 30. };
                 let mut parts = vec![BAR_TITLE_MIN];
+                if held { parts.push(BAR_HOLD_MIN) }
                 if !outlined && !draft { parts.extend([66., button(&shelf)]) }
                 if !outlined && draft { parts.push(37. + wide(&shelf)) }
                 if tools {
@@ -1281,6 +1291,13 @@ impl Workspace {
             .collect();
         let add = div().id("write-part-add").flex().flex_none().items_center().justify_center().size(px(28.)).rounded(px(14.)).cursor_pointer().border_1().border_color(Theme::line()).hover(|s| s.bg(Theme::hover())).on_click(self.on(Cmd::EditSection(None), cx)).child(ui::icon("plus", 14., Theme::text_secondary()));
         let title_focused = writing.title.focus_handle(cx).is_focused(window);
+        // The title's words, its padding and line, and room to go on typing while it has the keyboard.
+        let title_width = {
+            // Empty, it says what to type there: as wide as that.
+            let said = Some(writing.title.read(cx).text().to_string()).filter(|said| !said.is_empty()).unwrap_or_else(|| t("输入稿件题目…").to_string());
+            let words = ui::text_width(&said, text_px(if outlined { 13. } else { ui::HEAD_TITLE }), window) * if outlined { 1. } else { 1.08 };
+            (words + 16. + if title_focused { 48. } else { 8. }).max(BAR_TITLE_MIN)
+        };
         // Over a section beside its translation the eye is off: it is the whole manuscript, and alone.
         let reading = writing.reading_whole();
         let preview_tip = if reading { t("预览中：再点一下回到编辑") } else { t("预览：看排好版的全文，Markdown 照它写的样子画出来") };
@@ -1394,7 +1411,9 @@ impl Workspace {
                     .overflow_hidden()
                     .child(
                         div()
-                            .flex_1()
+                            // Held by the room after it, the title is as wide as its words (and gives way first); else it has what the buttons leave.
+                            .when(!held, |d| d.flex_1())
+                            .when(held, |d| d.flex_shrink().w(px(title_width)))
                             .min_w_0()
                             .overflow_hidden()
                             .px(px(6.))
@@ -1409,6 +1428,7 @@ impl Workspace {
                             .when(!outlined, |d| d.text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD))
                             .child(writing.title.clone()),
                     )
+                    .when(held, |d| d.child(self.held_by(div().id("write-bar-hold").flex_1().min_w(px(BAR_HOLD_MIN)).h_full(), crate::carry::Held::Pane("manuscript"), true, cx)))
                     // Beside the conversation of a draft the manuscript is one to review: there is no other mode to switch to.
                     .when(!outlined && !self.in_draft(), |d| d.child(self.render_mode_switch(cx)))
                     // Beside a draft's conversation it says its name even in a narrow column: it is where the manuscripts are switched and removed.

@@ -408,6 +408,54 @@ pub fn moved(count: usize, held: usize, to: usize) -> Vec<usize> {
     order
 }
 
+/// The panes of 写作's page where the person writes, in the order they come in: the manuscript's outline, the
+/// manuscript, and the panel beside it (候选句, 批注, 参考文献, 术语).
+pub const WRITE_ROW: [&str; 3] = ["outline", "manuscript", "panel"];
+/// Those of 助手写: the outline, the conversation that writes, the manuscript, and its reference list as a
+/// column of its own. A row of its own, kept apart from the other mode's: each stands as the person left it.
+pub const AGENT_ROW: [&str; 4] = ["outline", "chat", "manuscript", "references"];
+/// The panes of 探索's page: the library's conversation, the canvas, and the column of what is pointed at on it.
+pub const EXPLORE_ROW: [&str; 3] = ["chat", "canvas", "detail"];
+/// The panes of a conversation not yet made a library with a manuscript handed in: the conversation, the manuscript, and its comments
+/// where the page has room for them as a column.
+pub const DRAFT_ROW: [&str; 3] = ["chat", "manuscript", "comments"];
+/// The panes of a page that has one column beside the library's conversation (the report of 审稿, a round table):
+/// the conversation and that column. Each such page is a row of this kind under a name of its own.
+pub const BESIDE_ROW: [&str; 2] = ["chat", "column"];
+
+/// Every pane of a row in the order the person gave them: `kept` is what was kept of it, `all` the row as it
+/// comes. A pane the kept order does not name (one a later build added) stands after the pane it comes after;
+/// a name that is no pane of the row is passed by.
+fn whole<'a>(kept: &[String], all: &[&'a str]) -> Vec<&'a str> {
+    let mut order: Vec<&'a str> = vec![];
+    for name in kept {
+        if let Some(pane) = all.iter().find(|pane| **pane == name.as_str()) && !order.contains(pane) { order.push(pane) }
+    }
+    for (at, pane) in all.iter().enumerate() {
+        if order.contains(pane) { continue }
+        let after = all[..at].iter().rev().find_map(|before| order.iter().position(|one| one == before));
+        order.insert(after.map_or(0, |place| place + 1), pane);
+    }
+    order
+}
+
+/// The panes of a row that are on show (`present`), in the order the person gave the row.
+pub fn in_order<'a>(kept: &[String], all: &[&'a str], present: &[&str]) -> Vec<&'a str> {
+    whole(kept, all).into_iter().filter(|pane| present.contains(pane)).collect()
+}
+
+/// The order to keep once the panes on show stand as `now`: among all the panes of the row they take the
+/// places they had between them, so a pane that is not on show (the reference list while it is closed) stays
+/// where it was. Empty when that is the row as it comes: nothing is kept then.
+pub fn keep_order(kept: &[String], all: &[&str], now: &[&str]) -> Vec<String> {
+    let mut order = whole(kept, all);
+    let places: Vec<usize> = order.iter().enumerate().filter(|(_, pane)| now.contains(pane)).map(|(at, _)| at).collect();
+    let shown: Vec<&str> = now.iter().filter_map(|name| all.iter().find(|pane| *pane == name).copied()).collect();
+    if places.len() != shown.len() || shown.len() != now.len() { return kept.to_vec() }
+    for (at, pane) in places.into_iter().zip(shown) { order[at] = pane }
+    if order == all { vec![] } else { order.into_iter().map(str::to_string).collect() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,5 +640,28 @@ mod tests {
     fn a_width_that_is_no_number_is_none() {
         let placed = arrange(preset("ask").unwrap().columns, f32::NAN, f32::INFINITY);
         assert_eq!(placed, vec![Placement::Away, Placement::Over(2), Placement::Shown { x: 0., width: 0. }]);
+    }
+
+    #[test]
+    fn a_row_stands_in_the_order_it_was_given() {
+        let kept = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        // Nothing kept: the row as it comes, those on show.
+        assert_eq!(in_order(&[], &AGENT_ROW, &["manuscript", "outline", "chat"]), ["outline", "chat", "manuscript"]);
+        // The manuscript carried to the left of the conversation, the reference list closed meanwhile: opened, it is still after the two.
+        let order = keep_order(&[], &AGENT_ROW, &["outline", "manuscript", "chat"]);
+        assert_eq!(order, ["outline", "manuscript", "chat", "references"]);
+        assert_eq!(in_order(&order, &AGENT_ROW, &["outline", "chat", "manuscript", "references"]), ["outline", "manuscript", "chat", "references"]);
+        // The outline carried to the far end with the outline, the manuscript and the conversation on show: the reference list stays last of all.
+        let order = keep_order(&order, &AGENT_ROW, &["manuscript", "chat", "outline"]);
+        assert_eq!(order, ["manuscript", "chat", "outline", "references"]);
+        // The outline put away, the two left change places among themselves.
+        assert_eq!(keep_order(&order, &AGENT_ROW, &["chat", "manuscript"]), ["chat", "manuscript", "outline", "references"]);
+        // Carried back to where everything came: nothing is kept.
+        assert_eq!(keep_order(&kept(&["chat", "outline", "manuscript", "references"]), &AGENT_ROW, &["outline", "chat", "manuscript"]), Vec::<String>::new());
+        // A pane the kept order does not know stands after the one it comes after; a name that is no pane is passed by, and so is one said twice.
+        assert_eq!(in_order(&kept(&["manuscript", "sidebar", "outline", "manuscript"]), &AGENT_ROW, &AGENT_ROW), ["manuscript", "references", "outline", "chat"]);
+        assert_eq!(in_order(&kept(&["panel", "manuscript"]), &WRITE_ROW, &WRITE_ROW), ["outline", "panel", "manuscript"]);
+        // An order that names what is no pane of the row changes nothing.
+        assert_eq!(keep_order(&kept(&["chat", "outline"]), &AGENT_ROW, &["chat", "nothing"]), ["chat", "outline"]);
     }
 }

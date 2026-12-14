@@ -828,7 +828,10 @@ impl Workspace {
             div().id(id).flex().flex_1().items_center().justify_center().gap(px(5.)).h(text_px(26.)).rounded(px(6.)).text_size(text_px(12.)).cursor_pointer().when(on, |d| d.bg(Theme::segment()).text_color(Theme::text()).font_weight(FontWeight::MEDIUM)).when(!on, |d| d.text_color(Theme::text_secondary()).hover(|s| s.text_color(Theme::text()))).on_click(this.on(Cmd::WriteSide(side), cx)).child(name).when(dot, |d| d.child(div().flex_none().size(px(6.)).rounded(px(3.)).bg(Theme::danger())))
         };
         // In the header band the manuscript's bar stands in, so the line under both runs on.
-        ui::column_head().px(px(14.)).child(
+        // Beside the manuscript the panel is held by this band to be carried to its other side (write_row.rs); a press that does not move is the tab's click.
+        let head = ui::column_head().px(px(14.));
+        let head = if drawer.is_none() { self.held_by(head, crate::carry::Held::Pane("panel"), false, cx) } else { head };
+        head.child(
             div()
                 .flex()
                 .flex_1()

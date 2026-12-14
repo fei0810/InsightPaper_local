@@ -25,13 +25,13 @@ const MARGIN: f32 = 36.;
 /// Room between the frame of the sheet being written and its text, at each side.
 const SHEET_MARGIN: f32 = 40.;
 /// A page narrower than this has no room for the manuscript and the panel side by side.
-const STACK_UNDER: f32 = 680.;
+pub(crate) const STACK_UNDER: f32 = 680.;
 /// How much of such a page's height the panel takes while it is open under the manuscript.
 const DRAWER_SHARE: f32 = 0.46;
 
 /// What the empty manuscript says: to the person who writes it, and beside the conversation in which the assistant does.
 pub(crate) const PLACEHOLDER: &str = "在这里写，中文或别的语言都可以，先写下想表达的意思。写好一段，选中它：旁边出现「找句子」「配引用」「润色」这些工具。";
-const PLACEHOLDER_AGENT: &str = "这一节还是空的。在左边告诉助手要写什么，它会写在这里；也可以自己动笔。";
+const PLACEHOLDER_AGENT: &str = "这一节还是空的。在对话里告诉助手要写什么，它会写在这里；也可以自己动笔。";
 /// Over a section that has subsections: its own text is what comes before them.
 const PLACEHOLDER_OVER: &str = "这里写小节之前的概述，也可以空着。它的各个小节在下面，点一个单独写。";
 
@@ -64,6 +64,11 @@ pub(crate) fn count_label(n: usize, letters: bool) -> String {
     if letters { tf!("{n} 字", "{n} characters") } else { tf!("{n} 词", "{n} words") }
 }
 
+/// How wide the panel beside the manuscript is on a page `page` wide with room for both.
+pub(crate) fn panel_width(page: f32) -> f32 {
+    if page > 1500. { 480. } else if page > 980. { 420. } else { 340. }
+}
+
 impl Workspace {
     pub fn render_write(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // The other mode: the assistant writes, the person talks with it beside the manuscript.
@@ -72,13 +77,13 @@ impl Workspace {
         // and the panel is a drawer under it, folded to its tabs until one is asked for. Each scrolls by itself: a page
         // that scrolled both would take the wheel from the manuscript at its end.
         let stacked = width < STACK_UNDER;
-        let panel = if stacked { width } else if width > 1500. { 480. } else if width > 980. { 420. } else { 340. };
+        let panel = if stacked { width } else { panel_width(width) };
         // Read through, the manuscript has the page: the panel is for the section being written, and under 译稿 it
         // stays as it was when 译稿 was turned on (`Writing::panel_shown`), open or put away.
         let beside = self.lib.as_ref().is_none_or(|lib| lib.writing.panel_shown());
         let editor = self.render_manuscript_column(if stacked || !beside { width } else { width - panel }, false, stacked, window, cx);
         div().id("write-page").flex().size_full().when(stacked, |d| d.flex_col()).child(editor)
-            .when(beside, |d| d.child(self.render_candidates(panel, stacked, window, cx)))
+            .when(beside, |d| d.child(self.render_candidates(panel, stacked, false, window, cx)))
             .into_any_element()
     }
 
@@ -266,7 +271,8 @@ impl Workspace {
 
     /// The panel beside the manuscript: what there is to draw on, and the candidates.
     /// `stacked`: under the manuscript instead, as a drawer that is its row of tabs while folded.
-    fn render_candidates(&self, width: f32, stacked: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// `in_row`: as a pane of the page's row (`write_row.rs`), under the room its frame leaves over it; the frame has its line and its ground.
+    pub(crate) fn render_candidates(&self, width: f32, stacked: bool, in_row: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let lib = self.lib.as_ref().unwrap();
         let writing = &lib.writing;
         let search = &writing.search;
@@ -355,6 +361,8 @@ impl Workspace {
             let side = side.border_t_1().child(self.render_side_switch(Some(writing.side_open), cx));
             if !writing.side_open { return side }
             side.h(relative(DRAWER_SHARE))
+        } else if in_row {
+            side.flex_1().min_h_0().child(self.render_side_switch(None, cx))
         } else {
             side.h_full().border_l_1().child(ui::strip_cap(Theme::bg_sunken())).child(self.render_side_switch(None, cx))
         };

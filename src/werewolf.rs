@@ -693,8 +693,9 @@ impl Workspace {
 
     /// The conversation's page with the game beside it.
     pub(crate) fn render_with_werewolf(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let row = self.beside_row("werewolf", width, window);
         let column = self.render_werewolf(self.beside_width(width), window, cx);
-        self.render_beside_conversation(width, column, window, cx)
+        self.render_beside_conversation(width, column, row, window, cx)
     }
 
     /// What the stage shows of the game as it stands.
