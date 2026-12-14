@@ -45,6 +45,8 @@ PAGE_CHARS = 10000
 READ_CHARS = 15000
 # 一次下载最多等多久（秒）。工具的 timeout 是 300。
 DOWNLOAD_WAIT = 240
+# 除了正在读的这一页，另有这么多标签页开着时，提醒助手把用完的关掉。
+PILE = 3
 # 这些文件不留在下载文件夹里：文献和附件用不到能直接运行的东西。
 REFUSED = {"exe", "msi", "dmg", "pkg", "app", "bat", "cmd", "com", "scr", "ps1", "vbs", "js", "jar", "sh", "apk", "deb", "rpm", "lnk", "command", "hta", "pif"}
 
@@ -87,7 +89,7 @@ def profile_dir(config):
 def candidates():
     """这台电脑上可能有的 Chromium 系浏览器，按先后试。"""
     if MAC:
-        names = [("Google Chrome", "Google Chrome"), ("Microsoft Edge", "Microsoft Edge"), ("Chromium", "Chromium"), ("Brave Browser", "Brave Browser")]
+        names = [("Google Chrome", "Google Chrome"), ("Microsoft Edge", "Microsoft Edge"), ("Chromium", "Chromium"), ("Brave Browser", "Brave Browser"), ("Google Chrome for Testing", "Google Chrome for Testing")]
         roots = ["/Applications", os.path.expanduser("~/Applications")]
         return [os.path.join(root, app + ".app", "Contents", "MacOS", binary) for app, binary in names for root in roots]
     if WINDOWS:
@@ -521,8 +523,40 @@ SNAPSHOT = r"""(() => {
   if (document.body) walk(document.body);
   inline = 0; brk();
   window.__wisp = {refs: refs, at: Date.now()};
-  return {title: document.title, url: location.href, text: lines.join('\n'), refs: refs.length, ready: document.readyState, type: document.contentType, hidden: document.visibilityState !== 'visible'};
+  return {title: document.title, url: location.href, text: lines.join('\n'), refs: refs.length, ready: document.readyState, type: document.contentType, hidden: document.visibilityState !== 'visible', gate: __GATE__};
 })()"""
+
+# 这一页是不是在要一个人来证明自己是人。wall：整页就是验证（过了它才有内容），这时插件不点、不填、不运行脚本；
+# captcha：页面里嵌着一个验证（登录、发帖的表单里常有），只提醒那一步归用户。只在页面上到处都有的东西不算：
+# Cloudflare 给普通页面也加的检测脚本、reCAPTCHA v3 看不见的那个框。
+GATE = r"""(() => {
+  const text = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim();
+  const said = (document.title + ' ' + text).toLowerCase();
+  const short = text.length < 600;
+  const seen = (el) => { if (!el) return false; const box = el.getBoundingClientRect(), style = getComputedStyle(el); return box.width > 30 && box.height > 30 && style.visibility !== 'hidden' && style.display !== 'none'; };
+  const frame = (...parts) => Array.from(document.querySelectorAll('iframe')).some(f => seen(f) && parts.every(part => part[0] === '!' ? !(f.src || '').includes(part.slice(1)) : (f.src || '').includes(part)));
+  const any = (selector) => Array.from(document.querySelectorAll(selector)).some(seen);
+  let wall = '', captcha = '';
+  if (typeof window._cf_chl_opt !== 'undefined' || (short && /^(just a moment|请稍候|稍候片刻)/.test(document.title.trim().toLowerCase()))) wall = 'Cloudflare';
+  else if (said.includes('are you a robot') && (said.includes('confirm you are a human') || said.includes('captcha challenge'))) wall = 'Are you a robot?';
+  else if (any('#px-captcha') || (short && said.includes('press & hold'))) wall = 'Press & Hold';
+  else if (frame('captcha-delivery.com')) wall = 'DataDome';
+  else if (short && (location.pathname.startsWith('/sorry/') || said.includes('unusual traffic'))) wall = 'unusual traffic';
+  else if (short) { const found = said.match(/verif(y|ying) (that )?you('| a)re (a )?human|are you a robot|i'?m not a robot|prove you('| a)re (a )?human|human verification|人机验证|安全验证|真人验证|滑动验证|滑块验证|拖动滑块|请完成验证|点击按钮进行验证|完成验证后/); if (found) wall = found[0]; }
+  if (frame('/recaptcha/', '/bframe')) captcha = 'reCAPTCHA';
+  else if (frame('/recaptcha/', '/anchor', '!size=invisible')) captcha = 'reCAPTCHA';
+  else if (frame('hcaptcha.com')) captcha = 'hCaptcha';
+  else if (frame('challenges.cloudflare.com')) captcha = 'Cloudflare Turnstile';
+  else if (frame('captcha.gtimg.com') || frame('captcha.qcloud.com') || frame('turing.captcha')) captcha = '腾讯验证码';
+  else if (any('.geetest_holder, .geetest_captcha, .geetest_box, .geetest_panel')) captcha = '极验';
+  else if (any('.nc_wrapper, .nc-container, #nc_1_wrapper, #aliyunCaptcha-sliding-body')) captcha = '滑块验证';
+  else if (any('.yidun, .yidun_panel')) captcha = '易盾验证';
+  // 嵌着验证、字很少、又没有可写的地方的一页，整页就是那个验证。
+  if (!wall && captcha && short && !any('textarea, input[type=text], input[type=search], input[type=email], input:not([type])')) wall = captcha;
+  return {wall: wall, captcha: wall ? '' : captcha};
+})()"""
+
+SNAPSHOT = SNAPSHOT.replace("__GATE__", GATE)
 
 # 按编号找元素，说出它是什么。其余在页面里做的事都从这里开始。
 FIND = r"""
@@ -614,6 +648,9 @@ def within(script, *args):
     return "(() => { %s\nreturn %s(%s); })()" % (FIND, script, ", ".join(json.dumps(arg, ensure_ascii=False) for arg in args))
 
 
+# 遇到人机验证时交代给助手的话。
+HUMAN = "插件不点、不填、不绕过人机验证：到这里停下，请用户在那个浏览器窗口里自己把它做完（要让他们看到是哪一页，用 browser_screenshot），这个标签页留着别关。用户说做完了，再用 browser_read 读这一页，验证不在了才接着做。"
+
 STEADY = "[location.href, document.readyState, document.body ? document.body.innerText.length : 0].join(' ')"
 
 
@@ -667,8 +704,11 @@ class Browser:
             if page["targetId"] not in numbers:
                 numbers[page["targetId"]] = max(list(numbers.values()) + [0]) + 1
         self.state["tabs"] = numbers
+        # 用过的标签页，最近的在前：正在用的那个关掉了，回到上一个用过的，而不是随便哪一个。
+        used = [target for target in self.state.get("used") or [] if target in numbers]
+        self.state["used"] = used
         if self.state.get("current") not in numbers:
-            self.state["current"] = None
+            self.state["current"] = used[0] if used else None
         return sorted(pages, key=lambda page: numbers[page["targetId"]])
 
     def number(self, target):
@@ -700,6 +740,7 @@ class Browser:
     def use(self, target):
         changed = self.state.get("current") != target
         self.state["current"] = target
+        self.state["used"] = [target] + [other for other in self.state.get("used") or [] if other != target]
         page = Page(self, target)
         # 换了标签页时把它翻到前面：用户看着这个窗口时，看到的就是助手在做的那一页。
         if changed:
@@ -836,6 +877,19 @@ class Page:
                     raise
                 self.cdp.pump(0.5)
 
+    def gate(self):
+        """这一页是不是人机验证：{"wall": 整页都是, "captcha": 页面里嵌着一个}，说的是它的名字。"""
+        try:
+            return self.js(GATE, timeout=5) or {}
+        except Failure:
+            return {}
+
+    def guard(self):
+        """整页是人机验证时，不点、不填、不运行脚本。"""
+        wall = self.gate().get("wall")
+        if wall:
+            raise Failure("标签页 %d 现在是一页人机验证（%s），这一步没有做。%s" % (self.browser.number(self.target), wall, HUMAN))
+
     def goto(self, url, referrer=None):
         """去一个网址。返回要说的话：打不开的原因、服务器的状态。"""
         self.call("Network.enable")
@@ -901,8 +955,25 @@ def window(text, start, most, find):
     return text[start:end], note
 
 
+def tab_lines(browser, pages):
+    lines = []
+    for page in pages:
+        mark = "*" if page["targetId"] == browser.state.get("current") else " "
+        lines.append("%s 标签页 %d · %s\n    %s" % (mark, browser.number(page["targetId"]), page.get("title") or "（没有标题）", page.get("url", "")))
+    return lines
+
+
 def report(browser, page, lead=(), start=0, most=PAGE_CHARS, find=None):
     seen = page.snapshot() or {}
+    # Cloudflare 的那一页常常几秒钟就自己过去了：等一等，过去了读的就是真正的页面。
+    if (seen.get("gate") or {}).get("wall") == "Cloudflare":
+        deadline = time.time() + 8
+        while time.time() < deadline and page.gate().get("wall"):
+            page.cdp.pump(0.5)
+        if time.time() < deadline:
+            page.settle(limit=10.0)
+        seen = page.snapshot() or {}
+    gate = seen.get("gate") or {}
     lines = list(lead) + list(browser.said)
     if browser.cdp.dialogs:
         lines.append("页面弹出了对话框，已按「确定」：%s" % "；".join(browser.cdp.dialogs))
@@ -918,6 +989,14 @@ def report(browser, page, lead=(), start=0, most=PAGE_CHARS, find=None):
         lines.append(note)
     if not find:
         lines.append("带编号 [n] 的是能点、能填的元素，共 %d 个；编号以这次读到的为准。" % seen.get("refs", 0))
+    if gate.get("wall"):
+        lines.append("这一页是人机验证（%s）。%s" % (gate["wall"], HUMAN))
+    elif gate.get("captcha"):
+        lines.append("这一页里有一个人机验证（%s）：那一步请用户自己在浏览器窗口里做，插件不点它。" % gate["captcha"])
+    # 标签页越开越多时说一声：页面里的脚本关不掉标签页，助手得知道有别的办法。
+    others = [browser.number(other["targetId"]) for other in browser.pages() if other["targetId"] != page.target]
+    if len(others) >= PILE:
+        lines.append("窗口里另有 %d 个标签页开着（编号 %s）：已经用完的用 browser_close 关掉。" % (len(others), "、".join(str(number) for number in others)))
     print("\n".join(line for line in lines if line != ""))
 
 
@@ -976,6 +1055,8 @@ def after(browser, page, lead, before):
             page = browser.use(page.target)
         else:
             lead.append("打开了新的标签页 %d，下面是它的内容；原来的是标签页 %d。" % (browser.number(newest), browser.number(page.target)))
+            if len(fresh) > 1:
+                lead.append("同时还开了标签页 %s。" % "、".join(str(browser.number(target["targetId"])) for target in fresh[:-1]))
             page = opened
     report(browser, page, lead)
 
@@ -991,11 +1072,9 @@ def tool_tabs(args, browser):
         lines.append("浏览器窗口刚刚打开。需要登录的网站，请用户在这个窗口里登录一次，之后会记住。")
     if not pages:
         lines.append("现在没有打开的标签页，用 browser_open 打开一个网址。")
-    for page in pages:
-        mark = "*" if page["targetId"] == browser.state.get("current") else " "
-        lines.append("%s 标签页 %d · %s\n    %s" % (mark, browser.number(page["targetId"]), page.get("title") or "（没有标题）", page.get("url", "")))
+    lines += tab_lines(browser, pages)
     if pages:
-        lines.append("带 * 的是不写 tab 时操作的那个。")
+        lines.append("带 * 的是不写 tab 时操作的那个。" + ("已经用完的标签页用 browser_close 关掉。" if len(pages) > 1 else ""))
     try:
         files = sorted((entry for entry in os.scandir(DOWNLOADS) if entry.is_file() and not entry.name.startswith(".") and not entry.name.endswith(".crdownload")), key=lambda entry: entry.stat().st_mtime, reverse=True)[:5]
     except OSError:
@@ -1083,6 +1162,7 @@ def click(page, ref, aim):
 def tool_click(args, browser):
     ref = number_of(args)
     page = browser.page(args.get("tab"))
+    page.guard()
     aim = page.js(within(AIM, ref))
     if aim.get("error"):
         raise Failure(aim["error"])
@@ -1107,6 +1187,7 @@ def tool_type(args, browser):
     if not isinstance(text, str):
         raise Failure("text 要写填进去的文字。")
     page = browser.page(args.get("tab"))
+    page.guard()
     done = page.js(within(FILL, ref, text))
     if done.get("error"):
         raise Failure(done["error"])
@@ -1130,7 +1211,11 @@ def tool_js(args, browser):
     code = args.get("code")
     if not isinstance(code, str) or not code.strip():
         raise Failure("code 要写在页面里运行的 JavaScript。")
+    # 页面里的脚本关不掉、也管不了标签页：与其让它试了没用，不如直接说该用什么。
+    if re.search(r"(?<![\w.$])(?:(?:window|self|top|parent|globalThis)\s*\.\s*)?close\s*\(\s*\)", code) or re.search(r"\bchrome\s*\.\s*(tabs|windows)\b", code):
+        raise Failure("页面里的脚本关不掉标签页：window.close() 只关得掉脚本自己打开的窗口，chrome.tabs 这类浏览器自己的接口页面里也没有。关标签页用 browser_close（tabs 写 browser_tabs 列出的编号）；换一个标签页操作，在浏览器工具的 tab 里写它的编号。")
     page = browser.page(args.get("tab"))
+    page.guard()
     before = {target["targetId"] for target in browser.pages()}
     browser.watch()
     try:
@@ -1157,6 +1242,60 @@ def tool_js(args, browser):
     except Failure:
         lines.append("页面正在换，用 browser_read 读新的页面。")
     print(result + "\n————\n" + "\n".join(lines))
+
+
+def tool_close(args, browser):
+    wanted = args.get("tabs")
+    if isinstance(wanted, (int, str)) and not isinstance(wanted, bool):
+        wanted = re.findall(r"\d+", str(wanted))
+    if not isinstance(wanted, list) or not wanted:
+        raise Failure("tabs 要写要关的标签页的编号（browser_tabs 列出的数字），如 [2, 3]。")
+    try:
+        numbers = sorted({int(str(number).strip()) for number in wanted})
+    except (TypeError, ValueError):
+        raise Failure("tabs 里要写标签页的编号（browser_tabs 列出的数字），如 [2, 3]。")
+    pages = browser.pages()
+    targets = {browser.number(page["targetId"]): page["targetId"] for page in pages}
+    missing = [number for number in numbers if number not in targets]
+    if missing:
+        raise Failure("没有编号为 %s 的标签页，一个都没有关。现在有：%s" % ("、".join(str(number) for number in missing), "、".join(str(number) for number in sorted(targets)) or "无"))
+    # 一个标签页都不剩时窗口也就没了：最后一个不关，换成空白页，窗口留着给用户看。
+    kept = None
+    if len(numbers) == len(pages):
+        current = browser.number(browser.state.get("current") or "")
+        kept = current if current in numbers else numbers[-1]
+    closed = []
+    for number in numbers:
+        if number == kept:
+            continue
+        try:
+            browser.cdp.call("Target.closeTarget", {"targetId": targets[number]})
+            closed.append(number)
+        except Failure:
+            pass
+    # 浏览器说关了，到它真的不在了还要一小会儿。
+    gone, deadline = {targets[number] for number in closed}, time.time() + 3
+    while time.time() < deadline and any(page["targetId"] in gone for page in browser.pages()):
+        browser.cdp.pump(0.1)
+    lines = []
+    if closed:
+        lines.append("关了标签页 %s。" % "、".join(str(number) for number in closed))
+    failed = [number for number in numbers if number not in closed and number != kept]
+    if failed:
+        lines.append("标签页 %s 没有关掉。" % "、".join(str(number) for number in failed))
+    if kept is not None:
+        blank = browser.use(targets[kept])
+        try:
+            blank.call("Page.navigate", {"url": "about:blank"}, timeout=15)
+            blank.settle(limit=3.0, first=0.2)
+        except Failure:
+            pass
+        lines.append("标签页 %d 是最后一个，没有关，换成了空白页：窗口留着。" % kept)
+    left = browser.pages()
+    if left:
+        lines.append("还开着的：")
+        lines += tab_lines(browser, left)
+    print("\n".join(lines))
 
 
 def tool_screenshot(args, browser):
@@ -1191,6 +1330,7 @@ TOOLS = {
     "browser_click": tool_click,
     "browser_type": tool_type,
     "browser_js": tool_js,
+    "browser_close": tool_close,
     "browser_screenshot": tool_screenshot,
 }
 

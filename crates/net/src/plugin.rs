@@ -319,7 +319,8 @@ mod tests {
 
     /// The browser plugin of the repository (`plugins/browser/`, `wisp_core::browser`), run as the app runs it against
     /// a page served from here: the page opened and read, a link that is a PDF followed, a button clicked as a person
-    /// clicks it, a field filled, and the browser still there after the run that started it ended with its group.
+    /// clicks it, a field filled, the browser still there after the run that started it ended with its group, tabs
+    /// closed by the tool that closes them and not by a script, and a page that asks for a human left alone.
     /// Needs Python 3 and Chrome, Edge or another Chromium, and opens a browser window that it closes again:
     /// `cargo test -p wisp_net -- --ignored browser_plugin`.
     #[test]
@@ -328,6 +329,8 @@ mod tests {
         use std::io::{BufRead, BufReader};
         use wisp_core::browser;
         const PAGE: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>测试页</title></head><body><h1>一篇文献</h1><a href=\"/paper.pdf\">全文 PDF</a><button onclick=\"document.getElementById('o').textContent='已求助 '+event.isTrusted\">求助</button><input name=\"q\" placeholder=\"搜索\"><input type=\"password\" name=\"p\"><p id=\"o\"></p></body></html>";
+        // A page that is a check of whether its visitor is a person, as Cloudflare's is, with a button a script could press.
+        const WALL: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Just a moment...</title><script>window._cf_chl_opt = {}</script></head><body><p>Verify you are human by completing the action below.</p><button onclick=\"document.title='pressed'\">Verify</button></body></html>";
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let site = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -343,6 +346,7 @@ mod tests {
                     let (status, kind, body): (&str, &str, &[u8]) = match first.split(' ').nth(1) {
                         Some("/") => ("200 OK", "text/html; charset=utf-8", PAGE.as_bytes()),
                         Some("/paper.pdf") => ("200 OK", "application/pdf", b"%PDF-1.4\n%%EOF\n"),
+                        Some("/wall") => ("200 OK", "text/html; charset=utf-8", WALL.as_bytes()),
                         _ => ("404 Not Found", "text/plain", b"none"),
                     };
                     let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
@@ -381,6 +385,23 @@ mod tests {
         let (said, drawn) = drawing(&shot, &json!({}), &shot.env(None, None), "shot");
         assert!(said.is_ok() && drawn.len() == 1 && drawn[0].starts_with(dir.join("work/shots")), "{said:?} {drawn:?}");
         assert!(call("browser_tabs", json!({})).unwrap().contains("paper.pdf"));
+        // A page that asks for a human: said so, and nothing presses its button, by a click or by a script.
+        let wall = call("browser_open", json!({"url": format!("{site}/wall"), "new_tab": true})).unwrap();
+        assert!(wall.contains("标签页 2") && wall.contains("这一页是人机验证（Cloudflare）") && wall.contains("[1]<button>Verify</button>"), "{wall}");
+        for (tool, args) in [("browser_click", json!({"ref": 1, "text": "Verify"})), ("browser_js", json!({"code": "document.querySelector('button').click()"}))] {
+            let refused = call(tool, args).unwrap_err();
+            assert!(refused.contains("人机验证") && refused.contains("这一步没有做"), "{tool}: {refused}");
+        }
+        assert!(call("browser_read", json!({})).unwrap().contains("Just a moment..."));
+        // A script cannot close a tab, and is told what can. Closing the tab worked on goes back to the one before it;
+        // the last tab is emptied, not closed, so the window stays.
+        let scripted = call("browser_js", json!({"code": "window.close()"})).unwrap_err();
+        assert!(scripted.contains("browser_close"), "{scripted}");
+        assert!(call("browser_close", json!({"tabs": [2, 7]})).unwrap_err().contains("没有编号为 7 的标签页"));
+        let closed = call("browser_close", json!({"tabs": [2]})).unwrap();
+        assert!(closed.contains("关了标签页 2。") && closed.contains("* 标签页 1 · 测试页"), "{closed}");
+        let emptied = call("browser_close", json!({"tabs": [1]})).unwrap();
+        assert!(emptied.contains("标签页 1 是最后一个，没有关") && emptied.contains("about:blank"), "{emptied}");
         let quit = shell(&format!("{} browser.py quit", plugin::Runtime::default().python())).current_dir(&dir).env("WISP_WORK_DIR", dir.join("work")).output().unwrap();
         assert!(quit.status.success(), "{quit:?}");
         // The browser may still be writing its profile as it goes.

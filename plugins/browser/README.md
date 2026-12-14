@@ -11,7 +11,7 @@ Wisp Study 的一个插件（约定见 [docs/PLUGINS.md](../../docs/PLUGINS.md)�
 
 ## 它是怎么控制浏览器的
 
-思路来自 [GenericAgent](https://github.com/lsdefine/GenericAgent)：用一个真实的、看得见的、记得住登录状态的浏览器，而不是无头浏览器；把页面精简成模型读得动的文字，能点能填的元素编上号；点击用浏览器自己的鼠标事件，页面分不出是不是人点的。
+思路来自 [GenericAgent](https://github.com/lsdefine/GenericAgent)：用一个真实的、看得见的、记得住登录状态的浏览器，而不是无头浏览器；把页面精简成模型读得动的文字，能点能填的元素编上号；点击用浏览器自己的鼠标事件，页面分不出是不是人点的。标签页的去留和人机验证的停手，照的是 [Wisp Science](https://github.com/xuzhougeng/wisp-science) 的浏览器：关标签页是一条专门的命令而不是页面里的脚本，遇到验证就把这个标签页交还给人。
 
 和它不同的一点：GenericAgent 往你日常用的浏览器里装一个扩展，助手因此够得着你所有登录着的网站。这个插件用 Chrome / Edge 自带的调试端口（DevTools Protocol），连的是一个**单独的浏览器配置**（工作文件夹里的 `.profile`）：一个独立的窗口，里面只有你在这个窗口里登录过的网站。你的邮箱、网银在日常的浏览器里，助手碰不到。不装扩展，没有常驻的后台程序，浏览器关了就是关了。
 
@@ -23,6 +23,7 @@ Wisp Study 的一个插件（约定见 [docs/PLUGINS.md](../../docs/PLUGINS.md)�
 | `browser_follow` | 打开页面上的一个链接 | 不问 |
 | `browser_read` | 再读一遍当前页面，可以只看含某些字的行 | 不问 |
 | `browser_tabs` | 列出标签页、你写的说明、最近下载的文件 | 不问 |
+| `browser_close` | 关掉用完的标签页 | 不问 |
 | `browser_screenshot` | 截一张图显示在对话里 | 不问 |
 | `browser_click` | 点一个按钮、菜单项、勾选框 | 问 |
 | `browser_type` | 往输入框里填字、在下拉框里选一项 | 问 |
@@ -33,6 +34,8 @@ Wisp Study 的一个插件（约定见 [docs/PLUGINS.md](../../docs/PLUGINS.md)�
 插件自己守的几条：
 
 - 不填密码、验证码、银行卡，不上传文件：这些地方它会让助手请你自己来。
+- 人机验证不碰。整页都是验证的时候（Cloudflare 的「Just a moment…」、出版商的「Are you a robot?」、滑块），点、填、运行脚本一概不做，助手被告知停下来请你在窗口里做完；Cloudflare 那种几秒钟自己过去的，它等一等再读。表单里嵌着一个验证的页面照常，只提醒那一步归你。
+- 关标签页有专门的工具：页面里的脚本关不掉标签页（`window.close()`、`chrome.tabs` 都不行），这样写的脚本不运行，直接告诉助手用 `browser_close`。全都关掉时最后一个换成空白页，窗口留着。标签页开多了，读页面的结果里会提醒它把用完的关掉。
 - 只打开 `http` / `https` 的网址。
 - 网页想下载的可执行文件（`.exe`、`.dmg`、脚本……）不保留。
 - 一次调用只做一件事，两次调用不会同时动一个标签页。
@@ -66,7 +69,7 @@ browser/
 
 | 项 | 含义 |
 |---|---|
-| `browser` | 浏览器程序的路径（macOS 上可以写 `.app`）。不写时依次找 Chrome、Edge、Chromium、Brave。 |
+| `browser` | 浏览器程序的路径（macOS 上可以写 `.app`）。不写时依次找 Chrome、Edge、Chromium、Brave、Chrome for Testing。 |
 | `args` | 启动浏览器时多给的参数，比如经一个代理访问内网。这里写了 `--proxy-server=…` 或 `--no-proxy-server` 时，代理照这里的。 |
 | `notes` | 写给助手的话：你怎么访问学校的资源、用哪个求助站点、有什么习惯。每次打开网页时助手都会读到。 |
 | `profile` | 浏览器配置放在哪里，默认是 `work/.profile`。 |
