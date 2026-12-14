@@ -375,6 +375,11 @@ pub enum Cmd {
     ChooseMoveTarget(String),
     MovePapers(Vec<String>, String, wisp_core::transfer::Held),
     CopyPapers(Vec<String>, String, wisp_core::transfer::Held),
+    /// 从其他文献库复制文献: the palette as a finder of the other libraries' papers (`palette.rs`), a paper of the
+    /// library named asked about, and copied into the library on show (`transfer.rs`).
+    FindToCopy,
+    AskCopyIn(String, String),
+    CopyIn(String, String),
     /// 打开 on the toast of one paper moved: the library it went to, opened on it at the tab it was shown at, read
     /// when it was being read.
     OpenMoved(String, String, Tab, bool),
@@ -1054,6 +1059,9 @@ impl Workspace {
             Cmd::ChooseMoveTarget(id) => self.choose_move_target(id),
             Cmd::MovePapers(papers, to, held) => self.move_papers(papers, to, held, window, cx),
             Cmd::CopyPapers(papers, to, held) => self.copy_papers(papers, to, held, window, cx),
+            Cmd::FindToCopy => self.find_to_copy(window, cx),
+            Cmd::AskCopyIn(from, paper) => self.ask_copy_in(from, paper, cx),
+            Cmd::CopyIn(from, paper) => self.copy_in(from, paper, window, cx),
             Cmd::OpenMoved(library, paper, tab, reading) => self.open_moved(&library, &paper, tab, reading, window, cx),
             Cmd::TabToMain(library, paper, ask) => self.tab_to_main(&library, &paper, ask, window, cx),
             Cmd::AskFileInto(papers) => self.ask_file_into(papers, window, cx),

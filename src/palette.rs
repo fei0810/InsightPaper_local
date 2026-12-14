@@ -2,6 +2,10 @@
 //! open library, by a few letters. On the home page, where no library is open, the papers are those of every
 //! library on the shelf, each row naming its library (`wisp_core::shelf_find`, read when the palette opens).
 //! Every row ends in a `Cmd`: the palette does nothing a click cannot.
+//!
+//! 「从其他文献库复制文献…」 turns the palette of an open library into a finder (`Palette::elsewhere`): no commands, the
+//! papers of the other libraries on the shelf that this one does not hold, and a row asks about copying its paper
+//! here (`transfer.rs`). It is the person's way to bring a paper in from any page, 写作 included, without leaving it.
 
 use crate::app::{Cmd, ExportKind, Page, Workspace};
 use crate::i18n::t;
@@ -11,7 +15,9 @@ use crate::shortcuts;
 use crate::theme::{self, text_px, Accent, Theme};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
+use std::collections::HashSet;
 use std::sync::Arc;
+use wisp_core::model::Paper;
 use wisp_core::shelf_find::{self, Shelf};
 use wisp_core::{filter, libraries};
 
@@ -36,7 +42,11 @@ pub struct Palette {
     /// The row the arrow keys are on; Enter takes it.
     pub active: usize,
     pub scroll: ScrollHandle,
-    /// On the home page, the papers of every library on the shelf once they are read; `None` while they are.
+    /// The finder of the other libraries' papers (`Workspace::find_to_copy`): a row copies its paper into the open
+    /// library, once the person agreed.
+    pub elsewhere: bool,
+    /// On the home page, the papers of every library on the shelf once they are read; `None` while they are. In the
+    /// finder, those of the other libraries that the open one does not hold.
     shelf: Option<Arc<Shelf>>,
     /// The reading of the shelf, stopped when the palette is put away.
     _reading: Option<Task<()>>,
@@ -49,37 +59,81 @@ fn holds(label: &str, query: &str) -> bool {
     query.to_lowercase().split_whitespace().all(|word| label.contains(word))
 }
 
+fn title(paper: &Paper) -> SharedString {
+    if paper.title.is_empty() { t("（无题目）").to_string().into() } else { paper.title.clone().into() }
+}
+
+fn byline(paper: &Paper) -> SharedString {
+    format!("{} {}", crate::i18n::short_authors(paper), paper.year.map_or(String::new(), |year| year.to_string())).trim().to_string().into()
+}
+
+/// A DOI as two records of one paper share it, whatever the case; empty for none.
+fn doi_key(doi: &str) -> String {
+    doi.trim().to_lowercase()
+}
+
+/// The papers of the shelf read that `query` finds, those whose title says its words first, each row naming its
+/// library and ending in what `cmd` makes of the library and the paper.
+fn shelf_rows(shelf: &Shelf, query: &str, cmd: impl Fn(String, String) -> Cmd) -> Vec<Row> {
+    let found = shelf_find::find(&shelf.papers, query, PAPERS).into_iter().filter_map(|at| {
+        let one = &shelf.papers[at];
+        let (library, name, color) = shelf.library(one.library)?;
+        Some(Row { icon: "file-text", label: title(&one.paper), note: byline(&one.paper), place: Some((name.to_string().into(), theme::accent_of(color))), cmd: cmd(library.to_string(), one.paper.id.clone()) })
+    });
+    found.collect()
+}
+
 impl Workspace {
     /// Open the palette, or put it away again.
     pub fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() { return self.close_palette(window, cx) }
+        self.open_palette(false, window, cx);
+    }
+
+    /// 从其他文献库复制文献: the palette as a finder of the papers of the other libraries on the shelf. Only in a
+    /// library, and only the person's: no assistant is given this (写作's least of all, `tools::writing_catalog`).
+    pub(crate) fn find_to_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lib.as_ref().is_none_or(|lib| lib.info.draft) { return }
+        if self.move_targets().is_empty() { return self.fail(t("还没有别的文献库可以复制过来。"), cx) }
+        self.open_palette(true, window, cx);
+    }
+
+    fn open_palette(&mut self, elsewhere: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         let home = self.lib.is_none();
         let input = cx.new(|cx| {
-            let mut input = TextInput::new(if home { "输入命令，或搜索所有文献库里的文献…" } else { "输入命令，或搜索文献的题目、作者、标签…" }, cx);
+            let mut input = TextInput::new(if elsewhere { "搜索其他文献库里的文献：题目、作者、标签…" } else if home { "输入命令，或搜索所有文献库里的文献…" } else { "输入命令，或搜索文献的题目、作者、标签…" }, cx);
             // The arrow keys move in the rows, and Esc closes the palette alone.
             input.choosing = true;
             input
         });
         let typed = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| this.palette_event(*event, window, cx));
         input.read(cx).focus(window);
-        let (rows, commands) = self.palette_rows("");
-        let reading = home.then(|| self.palette_read_shelf(cx));
-        self.palette = Some(Palette { input, rows, commands, active: 0, scroll: ScrollHandle::new(), shelf: None, _reading: reading, _typed: typed });
+        let (rows, commands) = self.palette_rows("", elsewhere);
+        let reading = (home || elsewhere).then(|| self.palette_read_shelf(cx));
+        self.palette = Some(Palette { input, rows, commands, active: 0, scroll: ScrollHandle::new(), elsewhere, shelf: None, _reading: reading, _typed: typed });
         cx.notify();
     }
 
     /// Read the papers of every library on the shelf off the main thread, and find among them what is typed by then.
+    /// In a library (the finder) the others are read, and a paper the library holds already is left out: the same
+    /// record or the same DOI, as `@` leaves it out of another library's papers (`elsewhere_hits`).
     fn palette_read_shelf(&self, cx: &mut Context<Self>) -> Task<()> {
-        let shelf: Vec<libraries::LibraryInfo> = libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().cloned().collect();
-        let work = cx.background_executor().spawn(async move { shelf_find::read(&shelf) });
+        let own = self.lib.as_ref().map(|lib| lib.info.id.as_str());
+        let shelf: Vec<libraries::LibraryInfo> = libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().filter(|info| Some(info.id.as_str()) != own).cloned().collect();
+        let held: HashSet<String> = self.lib.iter().flat_map(|lib| &lib.papers).flat_map(|paper| [paper.id.clone(), doi_key(&paper.doi)]).filter(|key| !key.is_empty()).collect();
+        let work = cx.background_executor().spawn(async move {
+            let mut shelf = shelf_find::read(&shelf);
+            if !held.is_empty() { shelf.papers.retain(|one| !held.contains(&one.paper.id) && !held.contains(&doi_key(&one.paper.doi))) }
+            shelf
+        });
         cx.spawn(async move |this, cx| {
             let shelf = Arc::new(work.await);
             this.update(cx, |this, cx| {
-                let Some(query) = this.palette.as_ref().map(|palette| palette.input.read(cx).text().to_string()) else { return };
+                let Some((query, elsewhere)) = this.palette.as_ref().map(|palette| (palette.input.read(cx).text().to_string(), palette.elsewhere)) else { return };
                 if let Some(palette) = this.palette.as_mut() { palette.shelf = Some(shelf) }
                 // The papers come after the commands: the row the arrow keys are on stays where it is.
-                let (rows, commands) = this.palette_rows(&query);
+                let (rows, commands) = this.palette_rows(&query, elsewhere);
                 if let Some(palette) = this.palette.as_mut() {
                     palette.active = palette.active.min(rows.len().saturating_sub(1));
                     (palette.rows, palette.commands) = (rows, commands);
@@ -109,7 +163,7 @@ impl Workspace {
         match event {
             InputEvent::Changed => {
                 let query = palette.input.read(cx).text().to_string();
-                let (rows, commands) = self.palette_rows(&query);
+                let (rows, commands) = self.palette_rows(&query, palette.elsewhere);
                 if let Some(palette) = self.palette.as_mut() {
                     (palette.rows, palette.commands, palette.active) = (rows, commands, 0);
                     palette.scroll.scroll_to_item(0);
@@ -141,8 +195,13 @@ impl Workspace {
     }
 
     /// What `query` finds: the commands on offer where the window is, then the open library's papers
-    /// (only once something is typed). The second value is how many are commands.
-    fn palette_rows(&self, query: &str) -> (Vec<Row>, usize) {
+    /// (only once something is typed). The second value is how many are commands. The finder (`elsewhere`) has no
+    /// commands: the papers of the other libraries, each to be copied here.
+    fn palette_rows(&self, query: &str, elsewhere: bool) -> (Vec<Row>, usize) {
+        if elsewhere {
+            let shelf = self.palette.as_ref().and_then(|palette| palette.shelf.as_ref());
+            return (shelf.map_or(vec![], |shelf| shelf_rows(shelf, query, Cmd::AskCopyIn)), 0);
+        }
         let key = |id: &str| if id.is_empty() { String::new() } else { shortcuts::pretty(&shortcuts::key_of(id, &self.settings.shortcuts)) };
         // (icon, label, the shortcut that does the same, command). A fixed label is a key of `locales/en.json`.
         let mut fixed: Vec<(&'static str, &'static str, &'static str, Cmd)> = vec![];
@@ -169,6 +228,10 @@ impl Workspace {
                 ("plus", "导入题录文件…", "", Cmd::ImportReferences),
                 ("plus", "从 Zotero 导入…", "", Cmd::ImportZotero),
                 ("plus", "手动录入…", "", Cmd::AddManual),
+            ]);
+            // A paper another library holds is brought in by the person, from whatever page (`find_to_copy`).
+            if self.libraries.iter().any(|info| !info.draft && info.id != lib.info.id) { fixed.push(("copy", "从其他文献库复制文献…", "", Cmd::FindToCopy)) }
+            fixed.extend([
                 ("search", "新建检索式", "", Cmd::NewSearch),
                 ("sliders", "自定义词条", "", Cmd::ManageFields),
                 ("panel-left", "显示 / 收起侧边栏", "sidebar", Cmd::ToggleSidebar),
@@ -243,8 +306,6 @@ impl Workspace {
             rows.splice(0..0, outline.collect::<Vec<_>>());
         }
         let commands = rows.len();
-        let title = |paper: &wisp_core::model::Paper| -> SharedString { if paper.title.is_empty() { t("（无题目）").to_string().into() } else { paper.title.clone().into() } };
-        let byline = |paper: &wisp_core::model::Paper| -> SharedString { format!("{} {}", crate::i18n::short_authors(paper), paper.year.map_or(String::new(), |year| year.to_string())).trim().to_string().into() };
         if !query.trim().is_empty() && let Some(lib) = self.lib.as_ref() {
             // The words are looked for where the list's search box looks: title, authors, tags, abstract, notes.
             rows.extend(lib.papers.iter().filter(|paper| filter::says(paper, query)).take(PAPERS).map(|paper| Row {
@@ -257,11 +318,7 @@ impl Workspace {
             }));
         } else if self.lib.is_none() && let Some(shelf) = self.palette.as_ref().and_then(|palette| palette.shelf.as_ref()) {
             // The home page: the same words through every library on the shelf, those whose title says them first.
-            rows.extend(shelf_find::find(&shelf.papers, query, PAPERS).into_iter().filter_map(|at| {
-                let one = &shelf.papers[at];
-                let (library, name, color) = shelf.library(one.library)?;
-                Some(Row { icon: "file-text", label: title(&one.paper), note: byline(&one.paper), place: Some((name.to_string().into(), theme::accent_of(color))), cmd: Cmd::OpenPaperIn(library.to_string(), one.paper.id.clone()) })
-            }));
+            rows.extend(shelf_rows(shelf, query, Cmd::OpenPaperIn));
         }
         (rows, commands)
     }
@@ -304,14 +361,16 @@ impl Workspace {
             })
             .collect();
         let found = !rows.is_empty();
-        // On the home page, words typed before the shelf is read: its papers are on their way.
-        let reading = self.lib.is_none() && palette.shelf.is_none() && !palette.input.read(cx).text().trim().is_empty();
+        // On the home page and in the finder, words typed before the shelf is read: its papers are on their way.
+        let typed = !palette.input.read(cx).text().trim().is_empty();
+        let reading = (self.lib.is_none() || palette.elsewhere) && palette.shelf.is_none() && typed;
+        let nothing = if reading { "正在读取各文献库的文献…" } else if !palette.elsewhere { "没有匹配的命令或文献" } else if typed { "其他文献库里没有匹配的文献（这里已有的不列出）" } else { "输入几个字，找其他文献库里的文献；选一篇，确认后复制到这个文献库。" };
         let card = ui::dialog(600.)
             .max_h(px(440.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(div().flex().flex_none().items_center().gap(px(10.)).h(text_px(46.)).px(px(16.)).child(ui::icon("search", 16., Theme::text_tertiary())).child(div().flex().flex_1().min_w_0().child(palette.input.clone())))
             .child(div().flex_none().h(px(1.)).bg(Theme::line()))
-            .child(div().id("palette-rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&palette.scroll).p(px(6.)).children(rows).when(!found, |d| d.child(div().px(px(10.)).py(px(8.)).text_color(Theme::text_tertiary()).child(t(if reading { "正在读取各文献库的文献…" } else { "没有匹配的命令或文献" })))));
+            .child(div().id("palette-rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&palette.scroll).p(px(6.)).children(rows).when(!found, |d| d.child(div().px(px(10.)).py(px(8.)).text_color(Theme::text_tertiary()).child(t(nothing)))));
         Some(
             div()
                 .id("palette-layer")

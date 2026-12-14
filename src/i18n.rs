@@ -228,6 +228,10 @@ const PHRASES: &[(&str, &str)] = &[
     ("「{}」在这个文献库的回收站里：先把它恢复，再移过来。", "“{0}” is in this library’s trash: restore it first, then move it."),
     ("「{}」在这个文献库的回收站里：先把它恢复，再复制过来。", "“{0}” is in this library’s trash: restore it first, then copy it."),
     ("无法复制文件「{}」：{}", "Could not copy file “{0}”: {1}"),
+    // What a copy from another library would bring, for the card of `copy_papers` and the dialog of 从其他文献库复制文献 (`tools::shelf::preview`).
+    ("从文献库「{}」复制 {n} 篇到这里，连同 PDF、附件、标注和笔记；「{}」不变。", "Copy {1} {1|paper|papers} from the library “{0}” into this one, with PDFs, attachments, annotations and notes; “{2}” stays as it is."),
+    ("其中 {n} 篇这里已经有：并到已有的条目上，已有的内容不改，空着的补上。", "{0} of them {0|is|are} here already: joined to the entry here, nothing of it changed, what is empty filled in."),
+    ("{}（这里已有）", "{0} (here already)"),
     // Why another library's PDF could not be put here (`elsewhere`).
     ("那个文献库里已经没有这个文件。", "That library no longer has this file."),
     ("那个文献库已经不在书架上。", "That library is no longer on the shelf."),
@@ -562,6 +566,10 @@ mod tests {
         assert_eq!((english_of("已经有名为 plain 的技能文件夹。").as_deref(), english_of("无法读取 references/a.md：denied").as_deref()), (Some("There is already a skill folder named plain."), Some("references/a.md could not be read: denied")));
         assert_eq!(english_of("「Root hairs」在这个文献库的回收站里：先把它恢复，再移过来。").as_deref(), Some("“Root hairs” is in this library’s trash: restore it first, then move it."));
         assert_eq!(english_of("「Root hairs」在这个文献库的回收站里：先把它恢复，再复制过来。").as_deref(), Some("“Root hairs” is in this library’s trash: restore it first, then copy it."));
+        // What a copy from another library would bring.
+        assert_eq!(english_of("从文献库「roots」复制 1 篇到这里，连同 PDF、附件、标注和笔记；「roots」不变。").as_deref(), Some("Copy 1 paper from the library “roots” into this one, with PDFs, attachments, annotations and notes; “roots” stays as it is."));
+        assert_eq!(english_of("其中 2 篇这里已经有：并到已有的条目上，已有的内容不改，空着的补上。").as_deref(), Some("2 of them are here already: joined to the entry here, nothing of it changed, what is empty filled in."));
+        assert_eq!(english_of("Zhang 2021 · Root hairs（这里已有）").as_deref(), Some("Zhang 2021 · Root hairs (here already)"));
         for source in ["Zotero 本地导入", "PDF 导入", "网址导入", "导入 · refs.bib"] { assert!(english_of(source).is_some_and(|english| !chinese(&english)), "{source}") }
         for note in ["题目一致", "DOI 一致", "题目有 87% 的词相同", "年份 2019", "年份是 2019，不是 2020", "作者里有 Wang", "作者里没有 Wang"] { assert!(english_of(note).is_some_and(|english| !chinese(&english)), "{note}") }
     }
