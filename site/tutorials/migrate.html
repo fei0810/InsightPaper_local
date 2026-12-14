@@ -351,7 +351,7 @@
       <section id="s12">
         <h2><i>12</i>从 EndNote 搬过来：.enl 文库和带引用的 Word 稿件</h2>
         <p>用 EndNote 的人，文献在一个 <code>.enl</code> 文库里，写到一半的稿件是插着 EndNote 引用的 Word 文件。v0.26.0 起，这两样都能直接搬进来，顺序是先文库、后稿件。</p>
-        <p>本例新建了一个空的文献库「作物单细胞图谱」。把 <code>crop-atlases.enl</code> 拖进窗口（或在「添加文献」里选「导入题录文件…」），提示「导入 5 篇。」：文库里的 5 条记录成了 5 篇文献，作者、期刊、年份都在，影响因子和分区照常补上。EndNote X8 以后的 <code>.enl</code> 是一个数据库文件，不用先在 EndNote 里导出成 XML，EndNote 2025 存过的文库也认。文库回收站里的条目不收；文库旁 <code>.Data</code> 文件夹里的 PDF 暂时不带过来，要另外导入。</p>
+        <p>本例新建了一个空的文献库「作物单细胞图谱」。把 <code>crop-atlases.enl</code> 拖进窗口（或在「添加文献」里选「导入题录文件…」），提示「导入 5 篇。」：文库里的 5 条记录成了 5 篇文献，作者、期刊、年份都在，影响因子和分区照常补上。EndNote X8 以后的 <code>.enl</code> 是一个数据库文件，不用先在 EndNote 里导出成 XML，EndNote 2025 存过的文库也认。文库回收站里的条目不收。EndNote 为题录存的 PDF 在文库旁的 <code>.Data</code> 文件夹里：把 <code>.enl</code> 留在原来的位置拖进来（<code>.Data</code> 就在它旁边），这些 PDF 会跟着附到各自的文献上，进度和结果在左侧栏的导入明细里；只拷来了 <code>.enl</code> 时先收题录，把两者放在一起再拖一次，PDF 补上，题录不会重复。</p>
 
         <figure class="shot">
           <img src="../img/t/migrate-25-enl.jpg" width="1372" height="870" loading="lazy" alt="新文献库「作物单细胞图谱」的列表，上方提示「导入 5 篇。」；5 篇文献：Hui, Wenkai 等 PLoS genetics 2026、Ke, Yuji 等 Cell reports 2025、Lyu, Lan 等 BMC plant biology 2026、Wang, Qibin 等 Nature communications 2026（带标签 #玉米）、Martin, Caroline A 等 Nature plants 2026，影响因子和分区都已填上。">

@@ -285,6 +285,7 @@ impl Workspace {
                             Imported::Failed(err) => (tf!("没有导入：{}", "Not imported: {}", crate::i18n::reasons(err)), Theme::danger()),
                             Imported::InTrash => (t("它的文献在回收站里，没有导入").to_string(), Theme::warning()),
                             Imported::Attached => (t("文献库里已有这篇，PDF 附到了原条目").to_string(), Theme::success()),
+                            Imported::Brought => (t("EndNote 为这篇存的 PDF，已附到它的条目").to_string(), Theme::success()),
                             Imported::Held => (t("文献库里已有这篇，跳过了").to_string(), Theme::text_tertiary()),
                             Imported::Added if row.unrecognised => (t("已添加 · 没认出 DOI，可在文献详情里按题目补全").to_string(), Theme::warning()),
                             Imported::Added => (t("已添加").to_string(), Theme::success()),

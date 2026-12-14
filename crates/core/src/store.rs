@@ -995,6 +995,17 @@ impl Store {
         existing_paper(&self.db, p)
     }
 
+    /// The paper a PDF kept for a record of a reference file belongs to (`import::KeptPdf`), once the file's
+    /// records are taken in: the one the record became, or the one the library held for it already. With
+    /// whether it is in the trash, where nothing is given a file. `None` for a record that stayed out.
+    pub fn kept_owner(&self, pdf: &crate::import::KeptPdf) -> Result<Option<(String, bool)>> {
+        let mut record = pdf.record.clone();
+        record.normalize();
+        let Some(id) = existing_paper(&self.db, &record)? else { return Ok(None) };
+        let trashed = self.in_trash(&id)?;
+        Ok(Some((id, trashed)))
+    }
+
     /// Add one paper; an error names the duplicate when the library holds it.
     pub fn add_paper(&mut self, paper: Paper) -> Result<Paper> {
         let title = paper.title.clone();
