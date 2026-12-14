@@ -1068,6 +1068,8 @@
   "已恢复。": "Restored.",
   "彻底删除这篇文献？": "Delete this paper permanently?",
   "附件已移除（文件移到了 removed 文件夹）。": "Attachment removed; file moved to removed.",
+  "移除这个附件？": "Remove this attachment?",
+  "题录和笔记不受影响。": "The record and its notes are not affected.",
   "物种": "Species",
   "组织": "Tissue",
   "测序类型": "Sequencing type",

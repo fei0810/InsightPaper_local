@@ -2,7 +2,7 @@
 //! a PDF made smaller, saved with its marks written in, read again, and the full texts that gave no text read
 //! anew (`extract_missing`).
 
-use crate::app::{Choose, Library, Pick, Workspace};
+use crate::app::{Choose, Cmd, Library, Modal, Pick, Workspace};
 use crate::i18n::t;
 use gpui::*;
 use std::path::{Path, PathBuf};
@@ -139,7 +139,35 @@ impl Workspace {
     }
 
     /// 移除附件: the file leaves its paper, to `removed/`; another PDF of the paper, if it has one, takes the viewer.
+    /// 移除附件 is asked first (#778): a ✕ beside a file is easily hit. The file itself goes to `removed/`, but the marks
+    /// made on it go with its row and do not come back, so the dialog counts them. Asked for in a window of the paper's
+    /// own (the viewer of a file that is gone), the main window comes forward: the dialog is there.
+    pub(crate) fn ask_remove_file(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(lib) = &self.lib else { return };
+        let Some(file) = lib.files.iter().find(|f| f.id == id) else { return };
+        let title = &file.title;
+        let moved = if lib.store.file_path(file).exists() {
+            tf!("「{title}」会移到文献库的 removed 文件夹。", "“{title}” will be moved to the library's removed folder. ")
+        } else {
+            tf!("「{title}」的文件已经不在文献库的文件夹里，这条附件会从这篇文献里去掉。", "The file of “{title}” is no longer in the library's folder; the attachment will be taken off this paper. ")
+        };
+        let marks = match lib.store.pdf_annotations(&file.paper_id, &id).map(|marks| marks.len()).unwrap_or(0) {
+            0 => String::new(),
+            count => tn!("它上面的 {n} 处标注（高亮、下划线、批注等）会一并删除，不能恢复。", "The {n} on it (highlights, underlines, notes and the like) will be deleted with it and cannot be recovered. ", count, "annotation"),
+        };
+        let message = format!("{moved}{marks}{}", t("题录和笔记不受影响。"));
+        self.modal_error.clear();
+        self.modal = Some(Modal::Confirm { title: t("移除这个附件？").into(), message, action: t("移除").into(), cmd: Cmd::RemoveFile(id) });
+        if self.speaking.is_some() {
+            let window = self.main_window;
+            cx.defer(move |cx| { let _ = window.update(cx, |_, window, _| window.activate_window()); });
+        }
+        cx.notify();
+    }
+
+    /// What the dialog of `ask_remove_file` leads to.
     pub(crate) fn remove_file(&mut self, id: String, cx: &mut Context<Self>) {
+        self.modal = None;
         if self.change(cx, |lib| lib.store.remove_file(&id)) {
             self.reopen_viewers(cx);
             self.say(t("附件已移除（文件移到了 removed 文件夹）。"), cx);

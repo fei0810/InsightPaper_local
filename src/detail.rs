@@ -506,7 +506,7 @@ impl Workspace {
                             .child(ui::ghost_button(("file-open", i), Some("link"), None).tooltip(ui::tip(t("用系统应用打开"))).on_click(self.on(Cmd::OpenFile(file.id.clone()), cx)))
                             // The file's menu, as its right click opens it: 换成另一个文件…, 备注 and the rest (#359).
                             .child(ui::ghost_button(("file-more", i), Some("ellipsis"), None).tooltip(ui::tip(t("更多操作"))).on_click(self.on_menu(MenuKind::File(file.id.clone()), cx)))
-                            .child(ui::ghost_button(("file-remove", i), Some("x"), None).tooltip(ui::tip(t("移除附件"))).on_click(self.on(Cmd::RemoveFile(file.id.clone()), cx))),
+                            .child(ui::ghost_button(("file-remove", i), Some("x"), None).tooltip(ui::tip(t("移除附件"))).on_click(self.on(Cmd::AskRemoveFile(file.id.clone()), cx))),
                     )
                     // A file without text: why, what it means for questions, and the two things to try.
                     .when_some(failure, |d, error| {
