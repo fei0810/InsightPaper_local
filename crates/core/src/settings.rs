@@ -307,6 +307,12 @@ pub struct Settings {
     /// The libraries of the home page in the order the person dragged them to, by id (`libraries::shelf`); one not
     /// here comes after them in the order it was made.
     pub library_order: Vec<String>,
+    /// The libraries the person marked to be hidden, by id: out of the window's sight while `hiding` is on (`hides`). How
+    /// this person's window shows them, so kept here and not in the library's own file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_libraries: Vec<String>,
+    /// The marked libraries are hidden now; off, they are shown with their marks kept, to be hidden again at once.
+    pub hiding: bool,
     /// The library a PDF read from outside was last taken into (收进文献库): offered first for the next.
     pub shelved_to: String,
     /// On how many local calendar days the window has been opened (`note_use`), until the invitation to star the project is answered.
@@ -338,7 +344,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], obsidian: BTreeMap::new(), skills_off: vec![], memory_off: false, plugins_on: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, play_best: BTreeMap::new(), plugin_runtime: Default::default(), fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, fulltext_proxy: DIRECT.into(), contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), palette: vec![], shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pane_order: BTreeMap::new(), pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], phones: vec![], phone_on: false, phone_relay: String::new(), phone_relay_key: String::new(), phone_near: false, phone_quiet: false, cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], version_habit: Default::default(), library_order: vec![], shelved_to: String::new(), days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], obsidian: BTreeMap::new(), skills_off: vec![], memory_off: false, plugins_on: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, play_best: BTreeMap::new(), plugin_runtime: Default::default(), fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, fulltext_proxy: DIRECT.into(), contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), palette: vec![], shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pane_order: BTreeMap::new(), pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], phones: vec![], phone_on: false, phone_relay: String::new(), phone_relay_key: String::new(), phone_near: false, phone_quiet: false, cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], version_habit: Default::default(), library_order: vec![], hidden_libraries: vec![], hiding: false, shelved_to: String::new(), days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
         settings.tidy();
         settings
     }
@@ -720,6 +726,38 @@ impl Settings {
         if self.device.trim().is_empty() { self.device = crate::model::new_id("D") }
         if !crate::libraries::COLORS.contains(&self.member_color.as_str()) { self.member_color = crate::changes::color_for(&self.member).to_string(); made = true }
         made
+    }
+
+    /// Whether a library is out of sight now: marked, and the marked ones hidden.
+    pub fn hides(&self, library: &str) -> bool {
+        self.hiding && self.marked(library)
+    }
+
+    /// Whether a library is one of those to be hidden, hidden now or not.
+    pub fn marked(&self, library: &str) -> bool {
+        self.hidden_libraries.iter().any(|id| id == library)
+    }
+
+    /// Mark a library and hide it, and with it the others marked.
+    pub fn hide(&mut self, library: &str) {
+        if !self.marked(library) { self.hidden_libraries.push(library.into()) }
+        self.hiding = true;
+    }
+
+    /// Take a library's mark away: it is hidden no more.
+    pub fn unhide(&mut self, library: &str) {
+        self.hidden_libraries.retain(|id| id != library);
+        if self.hidden_libraries.is_empty() { self.hiding = false }
+    }
+
+    /// The libraries on the shelf in its order (`libraries::shelf`), but those hidden now: what the window lists.
+    pub fn shelf<'a>(&self, all: &'a [crate::libraries::LibraryInfo]) -> Vec<&'a crate::libraries::LibraryInfo> {
+        crate::libraries::shelf(all, &self.library_order).into_iter().filter(|info| !self.hides(&info.id)).collect()
+    }
+
+    /// How many of the libraries on the shelf are marked; one removed since, or of another data folder, is not counted.
+    pub fn marked_count(&self, all: &[crate::libraries::LibraryInfo]) -> usize {
+        all.iter().filter(|info| !info.draft && self.marked(&info.id)).count()
     }
 
     /// Who this installation writes as (`changes::set_me`).
@@ -1117,6 +1155,33 @@ fn migrate(legacy: Vec<Profile>, defaults: Vec<Provider>) -> Vec<Provider> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marked_libraries_are_hidden_and_shown_together() {
+        use crate::libraries::LibraryInfo;
+        let all: Vec<LibraryInfo> = ["a", "b", "c"].map(|id| LibraryInfo { id: id.into(), name: id.into(), created_at: id.into(), ..Default::default() }).into();
+        let mut settings = Settings { library_order: vec!["c".into()], ..Default::default() };
+        let shown = |settings: &Settings| settings.shelf(&all).iter().map(|info| info.id.clone()).collect::<Vec<_>>().concat();
+        assert_eq!(shown(&settings), "cab");
+        settings.hide("a");
+        settings.hide("b");
+        settings.hide("b");
+        assert_eq!((shown(&settings).as_str(), settings.marked_count(&all)), ("c", 2));
+        // Shown again all at once, the marks kept; and hidden again as they were, after a restart too.
+        settings.hiding = false;
+        assert_eq!((shown(&settings).as_str(), settings.marked("a"), settings.hides("a")), ("cab", true, false));
+        settings.hiding = true;
+        let mut settings: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(shown(&settings), "c");
+        settings.unhide("a");
+        assert_eq!((shown(&settings).as_str(), settings.hiding), ("ca", true));
+        // With the last mark gone there is nothing to hide: the next library marked starts anew.
+        settings.unhide("b");
+        assert_eq!((shown(&settings).as_str(), settings.hiding), ("cab", false));
+        // One that is not on the shelf any more is not counted.
+        settings.hide("gone");
+        assert_eq!(settings.marked_count(&all), 0);
+    }
 
     #[test]
     fn a_place_is_remembered_by_what_it_was_chosen_for() {

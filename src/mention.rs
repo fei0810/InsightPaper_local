@@ -151,6 +151,11 @@ pub struct Elsewhere {
 }
 
 impl Elsewhere {
+    /// Other libraries are in sight: read again at the next `@`. What was read stays meanwhile, for the papers named already.
+    pub(crate) fn again(&mut self) {
+        self.read_at = None;
+    }
+
     /// The paper `paper` of the library `library`, as it was read.
     fn paper(&self, library: &str, paper: &str) -> Option<&Paper> {
         let shelf = self.shelf.as_ref()?;
@@ -322,6 +327,11 @@ impl Workspace {
         self.libraries.iter().filter(|info| !info.draft)
     }
 
+    /// Those `@` offers: not the hidden ones (`hidden.rs`), which a text that names them already still names.
+    fn shelf_offered(&self) -> impl Iterator<Item = &wisp_core::libraries::LibraryInfo> {
+        self.shelf().filter(|info| !self.settings.hides(&info.id))
+    }
+
     /// The papers a place offers, in the order `@` alone lists them: those selected in the list first, then those on
     /// show in their order, then the rest of the library. Not the paper(s) a paper's conversation is about: naming
     /// the paper being asked about says nothing. None in the home page's box.
@@ -378,7 +388,7 @@ impl Workspace {
         let alone = query.trim().is_empty();
         let mut lists: Vec<(Kind, Vec<(u8, Hit)>)> = vec![];
         if offers.libraries {
-            let found: Vec<(u8, &wisp_core::libraries::LibraryInfo)> = if alone { self.shelf().take(OFFERED).map(|info| (0, info)).collect() } else { mention::matching_libraries_ranked(query, self.shelf(), OFFERED) };
+            let found: Vec<(u8, &wisp_core::libraries::LibraryInfo)> = if alone { self.shelf_offered().take(OFFERED).map(|info| (0, info)).collect() } else { mention::matching_libraries_ranked(query, self.shelf_offered(), OFFERED) };
             lists.push((Kind::Library, found.into_iter().map(|(rank, info)| (rank, Hit { kind: Kind::Library, token: mention::token(LIBRARY, &info.id), title: info.name.clone(), side: tf!("{} 篇", "{} papers", info.paper_count) })).collect()));
         }
         if let (Place::Chat(talk), Some(lib)) = (place, self.lib.as_ref()) {
@@ -411,7 +421,7 @@ impl Workspace {
             // The other libraries once a name is begun: all of them as one row (`mention::all_typed`), then those whose name begins so.
             let mut shelved: Vec<(u8, Hit)> = vec![];
             if offers.shelf && !alone {
-                let others = || self.shelf().filter(|info| info.id != lib.info.id);
+                let others = || self.shelf_offered().filter(|info| info.id != lib.info.id);
                 if others().next().is_some() && mention::all_typed(query) { shelved.push((0, Hit { kind: Kind::Shelf, token: mention::token(SHELF, ALL), title: t("所有文献库").into(), side: tf!("{} 个", "{} libraries", others().count()) })) }
                 shelved.extend(mention::matching_libraries_ranked(query, others(), OFFERED).into_iter().filter(|(rank, _)| *rank == 0).take(SHELF_OFFERED).map(|(rank, info)| (rank, Hit { kind: Kind::Shelf, token: mention::token(LIBRARY, &info.id), title: info.name.clone(), side: tf!("{} 篇", "{} papers", info.paper_count) })));
             }
@@ -456,7 +466,7 @@ impl Workspace {
         // The home page's box is in no library: the papers of the shelf are simply the papers there.
         let kind = if lib.is_some() { Kind::Elsewhere } else { Kind::Paper };
         let held = |paper: &Paper| lib.is_some_and(|lib| lib.papers.iter().any(|known| known.id == paper.id || (!paper.doi.trim().is_empty() && known.doi.trim().eq_ignore_ascii_case(paper.doi.trim()))));
-        let candidates = shelf.papers.iter().filter(|one| shelf.library(one.library).is_some_and(|(id, ..)| id != own)).map(|one| Candidate { paper: &one.paper, key: "", label: "" });
+        let candidates = shelf.papers.iter().filter(|one| shelf.library(one.library).is_some_and(|(id, ..)| id != own && !self.settings.hides(id))).map(|one| Candidate { paper: &one.paper, key: "", label: "" });
         mention::matching_ranked(query, candidates, OFFERED * 2)
             .into_iter()
             .filter(|(_, paper)| !held(paper))
@@ -476,7 +486,7 @@ impl Workspace {
     /// stays on offer meanwhile.
     pub(crate) fn want_elsewhere(&mut self, place: Place, cx: &mut Context<Self>) {
         if self.elsewhere.reading || self.elsewhere.read_at.is_some_and(|at| at.elapsed() < ELSEWHERE_FRESH) { return }
-        let shelf: Vec<wisp_core::libraries::LibraryInfo> = wisp_core::libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().cloned().collect();
+        let shelf: Vec<wisp_core::libraries::LibraryInfo> = self.settings.shelf(&self.libraries).into_iter().cloned().collect();
         if shelf.is_empty() { return }
         self.elsewhere.reading = true;
         self.elsewhere.read_at = Some(Instant::now());

@@ -90,7 +90,7 @@ impl Workspace {
                     _ => None,
                 },
                 // The n-th library card of the home page; the conversations of 最近对话 are `conv:<n>`.
-                "open" => libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().nth(arg.parse::<usize>().unwrap_or(0)).map(|l| Cmd::OpenLibrary(l.id.clone())),
+                "open" => self.settings.shelf(&self.libraries).into_iter().nth(arg.parse::<usize>().unwrap_or(0)).map(|l| Cmd::OpenLibrary(l.id.clone())),
                 // `conv:<n>` by place (latest opened first), or `conv:<words>` the first whose name starts so.
                 "conv" => match arg.parse::<usize>() {
                     Ok(n) => self.conversations().nth(n),
@@ -110,6 +110,12 @@ impl Workspace {
                 "assistant" => Some(Cmd::Draft(crate::draft::Do::Begin)),
                 // `homelist` / `homelist:cards`: the home page's libraries as rows, or as cards again.
                 "homelist" => Some(Cmd::HomeList(arg != "cards")),
+                // `hide:<n>`: the n-th library on the home page, from 0, marked and hidden; `unhide:<n>` its mark taken away; `hidden:on` / `hidden:off` the marked ones hidden or shown.
+                "hide" | "unhide" => {
+                    let id = self.settings.shelf(&self.libraries).get(arg.parse::<usize>().unwrap_or(0)).map(|info| info.id.clone());
+                    id.map(|id| Cmd::Hidden(if name == "hide" { crate::hidden::Do::Hide(id) } else { crate::hidden::Do::Unhide(id) }))
+                }
+                "hidden" => Some(Cmd::Hidden(crate::hidden::Do::All(arg != "off"))),
                 // The home page's invitation to star the project, due in this run; nothing is written until it is answered.
                 // 铃铛 on the home page: `bell` opens its list as a click on it does, `bell:<n>` is a click on its n-th row from 0, `bell:close` puts it away.
                 "bell" => match arg {

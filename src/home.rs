@@ -9,7 +9,7 @@ use crate::shortcuts::{NewWindow, AskAssistant, DecideIncluded, DecideIrrelevant
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
-use wisp_core::{libraries, time};
+use wisp_core::time;
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -346,8 +346,8 @@ impl Workspace {
     /// the right button and ⋯ have the menu, and dragged onto another row it takes that place.
     fn library_rows(&mut self, cx: &mut Context<Self>) -> Div {
         // The first library is where 新手引导 points once there is one.
-        let first = libraries::shelf(&self.libraries, &self.settings.library_order).first().map(|info| info.id.clone());
-        let rows: Vec<AnyElement> = libraries::shelf(&self.libraries, &self.settings.library_order)
+        let first = self.settings.shelf(&self.libraries).first().map(|info| info.id.clone());
+        let rows: Vec<AnyElement> = self.settings.shelf(&self.libraries)
             .into_iter()
             .map(|info| {
                 let accent = theme::accent_of(&info.color);
@@ -375,7 +375,7 @@ impl Workspace {
                         move |this, drag: &LibraryDrag, window, cx| this.run(Cmd::MoveLibrary(drag.id.clone(), onto.clone()), window, cx)
                     }))
                     .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).rounded(px(7.)).bg(accent.soft()).child(ui::icon("library", 14., accent.strong())))
-                    .child(div().flex_none().w(text_px(ROW_NAME)).truncate().font_weight(FontWeight::SEMIBOLD).child(ui::one_line(&info.name)))
+                    .child(div().flex().flex_none().items_center().gap(px(6.)).w(text_px(ROW_NAME)).child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::one_line(&info.name))).children(self.hidden_mark(&info.id)))
                     .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(if info.topic.is_empty() { Theme::text_placeholder() } else { Theme::text_secondary() }).child(topic))
                     .child(div().flex().flex_none().justify_end().w(text_px(84.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tn!("{n} 篇文献", "{n}", info.paper_count, "paper")))
                     // Left while its assistant was answering, it goes on: said in place of when it was opened.
@@ -404,8 +404,8 @@ impl Workspace {
         // As rows instead (`Settings::home_list`), the cards are not made.
         let listed = self.settings.home_list;
         let rows = listed.then(|| self.library_rows(cx));
-        let first = libraries::shelf(&self.libraries, &self.settings.library_order).first().map(|info| info.id.clone());
-        let cards: Vec<AnyElement> = libraries::shelf(&self.libraries, &self.settings.library_order)
+        let first = self.settings.shelf(&self.libraries).first().map(|info| info.id.clone());
+        let cards: Vec<AnyElement> = self.settings.shelf(&self.libraries)
             .into_iter()
             .filter(|_| !listed)
             .map(|info| {
@@ -452,6 +452,7 @@ impl Workspace {
                                     .gap(px(8.))
                                     .child(div().flex().flex_none().items_center().justify_center().size(px(28.)).rounded(px(8.)).bg(accent.soft()).child(ui::icon("library", 16., accent.strong())))
                                     .child(div().flex_1().min_w_0().truncate().text_size(text_px(15.)).font_weight(FontWeight::SEMIBOLD).child(info.name.clone()))
+                                    .children(self.hidden_mark(&info.id))
                                     .child(ui::ghost_button(SharedString::from(format!("library-menu-{}", info.id)), Some("ellipsis"), None).on_click({
                                         let open = self.on_menu(MenuKind::LibraryCard(info.id.clone()), cx);
                                         move |ev, window, cx| {
@@ -563,6 +564,8 @@ impl Workspace {
                                         let mut way = |id: &'static str, icon: &'static str, rows: bool, name: &'static str| div().id(id).flex().flex_none().items_center().justify_center().size(text_px(28.)).rounded(px(6.)).cursor_pointer().when(listed == rows, |d| d.bg(Theme::pressed())).hover(|s| s.bg(Theme::hover())).child(ui::icon(icon, 15., if listed == rows { Theme::text() } else { Theme::text_tertiary() })).tooltip(ui::tip(t(name))).on_click(self.on(Cmd::HomeList(rows), cx));
                                         d.child(div().flex().items_center().gap(px(2.)).mr(px(8.)).child(way("home-as-cards", "layout-grid", false, "卡片视图")).child(way("home-as-rows", "list", true, "列表视图")))
                                     })
+                                    // The libraries marked to be hidden, hidden or shown (`hidden.rs`), once there is one.
+                                    .children(self.render_hidden_switch(cx))
                                     // The whole row is icons, each with its name on hover: none of them is said in words while its neighbours are not.
                                     // The data folder is opened from 设置 › 通用, where it is set, and from the palette.
                                     .child(ui::ghost_button("home-import", Some("library"), None).tooltip(ui::tip(t("导入文献库"))).on_click(self.on(Cmd::ImportLibrary, cx)))

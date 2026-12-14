@@ -46,6 +46,13 @@ pub struct Found {
 }
 
 impl Found {
+    /// Other libraries are in sight: what they hold is looked for anew.
+    pub(crate) fn again(&mut self) {
+        self.held.clear();
+        self.asked.clear();
+        self.stale = true;
+    }
+
     pub(crate) fn holds(&self, paper: &str) -> bool {
         self.held.contains_key(paper)
     }
@@ -98,7 +105,7 @@ impl Workspace {
         let wanted: Vec<_> = lib.papers.iter().filter(|paper| lacking(paper) && asked.insert((paper.id.clone(), paper.doi.clone(), paper.pmid.clone(), paper.title.clone()))).cloned().collect();
         if wanted.is_empty() { return }
         let here = lib.info.id.clone();
-        let shelf: Vec<_> = libraries::shelf(&self.libraries, &self.settings.library_order).into_iter().filter(|info| info.id != here).cloned().collect();
+        let shelf: Vec<_> = self.settings.shelf(&self.libraries).into_iter().filter(|info| info.id != here).cloned().collect();
         if shelf.is_empty() { return }
         lib.elsewhere.looking = true;
         let work = cx.background_executor().spawn({
@@ -112,7 +119,8 @@ impl Workspace {
                     let Some(lib) = this.lib.as_mut() else { return };
                     lib.elsewhere.looking = false;
                     for paper in &wanted { lib.elsewhere.held.remove(&paper.id); }
-                    lib.elsewhere.held.extend(found.into_iter().map(|one| (one.paper.clone(), one)));
+                    // A library hidden while it was looked through is not offered.
+                    lib.elsewhere.held.extend(found.into_iter().filter(|one| !this.settings.hides(&one.library)).map(|one| (one.paper.clone(), one)));
                     cx.notify();
                 });
             })

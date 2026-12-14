@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use serde_json::Value;
 use wisp_core::ai::{self, ChatEvent, Protocol, Scope, ToolCall};
-use wisp_core::libraries::LibraryInfo;
+use wisp_core::libraries::{self, LibraryInfo};
 use wisp_core::model::*;
 use wisp_core::settings::Task;
 use wisp_core::store::{Conversation, Store};
@@ -778,9 +778,9 @@ impl Workspace {
         // The libraries on the shelf, for a conversation of the home page; the other libraries, for a library's own, which
         // reads them when they are named (`mention::Thing::Shelved`).
         let own = self.lib.as_ref().map(|lib| lib.info.id.clone()).unwrap_or_default();
-        let shelf: Vec<LibraryInfo> = self.libraries.iter().filter(|info| !info.draft && (draft || (offers.shelf && info.id != own))).cloned().collect();
+        let shelf: Vec<LibraryInfo> = self.libraries.iter().filter(|info| !info.draft && !self.settings.hides(&info.id) && (draft || (offers.shelf && info.id != own))).cloned().collect();
         // Every other library of the shelf: a paper of one may be named in any conversation (`mention::ELSEWHERE`).
-        let others: Vec<LibraryInfo> = self.libraries.iter().filter(|info| !info.draft && info.id != own).cloned().collect();
+        let others: Vec<LibraryInfo> = self.libraries.iter().filter(|info| !info.draft && info.id != own && !self.settings.hides(&info.id)).cloned().collect();
         let (skills, tools) = (self.skills_on(), self.direct_tools());
         let reviewing = self.lib.as_ref().filter(|_| draft).and_then(|lib| {
             // Begun as a manuscript, it is one being written, not one handed in to be reviewed.
@@ -1837,6 +1837,8 @@ impl Workspace {
         let Some(protocol) = chat.protocol else { return };
         // What the tools write is the assistant's at the person's asking, under its model's name (`changes`).
         let agent = Arc::new(self.chat_profile(crate::mention::Place::Chat(talk)).model.trim().to_string());
+        // Hidden libraries are not there for what it runs (`hidden.rs`).
+        let hidden = Arc::new(self.out_of_sight(&info.id));
         let Some(lib) = self.lib.as_mut() else { return };
         let chat = lib.chat_mut(talk);
         // What the conversation can cite. A call that reads another library adds the papers it found there, so the calls
@@ -1866,13 +1868,13 @@ impl Workspace {
         let executor = cx.background_executor().clone();
         let tasks: Vec<gpui::Task<Vec<Ran>>> = if in_order(&calls, allowed) {
             let live = live.clone();
-            vec![executor.spawn(async move { calls.into_iter().map(|call| run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live)).collect() })]
+            vec![executor.spawn(async move { libraries::without(&hidden, || calls.into_iter().map(|call| run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live)).collect()) })]
         } else {
             calls
                 .into_iter()
                 .map(|call| {
-                    let (root, info, sources, agent, asking, live) = (root.clone(), info.clone(), sources.clone(), agent.clone(), asking.clone(), live.clone());
-                    executor.spawn(async move { vec![run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live)] })
+                    let (root, info, sources, agent, asking, hidden, live) = (root.clone(), info.clone(), sources.clone(), agent.clone(), asking.clone(), hidden.clone(), live.clone());
+                    executor.spawn(async move { libraries::without(&hidden, || vec![run_tool(&root, &info, &sources, &agent, &asking, call, allowed, &live)]) })
                 })
                 .collect()
         };
