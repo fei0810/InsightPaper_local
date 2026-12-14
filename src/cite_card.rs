@@ -101,7 +101,7 @@ impl Workspace {
             let missing = div().text_size(text_px(12.)).text_color(Theme::danger()).child(tf!("这次对话里没有 {} 这篇文献。", "Paper {} is not in this conversation.", citation.label));
             return Some(placed(frame(vec![missing.into_any_element()], None), at.line));
         };
-        // Read in another library: only what the conversation kept of it is at hand, and the click opens that library.
+        // Read in another library: only what the conversation kept of it is at hand, and the click reads it in the reading window (`read_elsewhere`).
         if !source.library.is_empty() {
             let head = div()
                 .flex()
