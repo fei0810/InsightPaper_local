@@ -134,6 +134,22 @@ impl Workspace {
         true
     }
 
+    /// Papers came into the library `id` from this window (moved, copied): where it is held it reads what came in. That
+    /// is a library at work off this window's screen, and one another window has, on show there or off its screen.
+    pub(crate) fn came_into(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(parked) = self.parked.iter_mut().find(|lib| lib.info.id == id) { let _ = parked.reload(); }
+        let Some((handle, workspace)) = holder(id, cx.entity_id(), cx) else { return };
+        let id = id.to_string();
+        cx.defer(move |cx| {
+            handle.update(cx, |_, _, cx| workspace.update(cx, |workspace, cx| {
+                if workspace.lib.as_ref().is_some_and(|lib| lib.info.id == id) { workspace.change(cx, |_| Ok(())); } else if let Some(parked) = workspace.parked.iter_mut().find(|lib| lib.info.id == id) { let _ = parked.reload(); }
+                // The home page's card of it counts its papers.
+                workspace.libraries = wisp_core::libraries::list(&workspace.root);
+                cx.notify();
+            })).ok();
+        });
+    }
+
     /// A library asked for here that another window has: that window comes to the front with it on show. True when
     /// there is such a window.
     pub(crate) fn shown_elsewhere(&mut self, library: &str, cx: &mut Context<Self>) -> bool {

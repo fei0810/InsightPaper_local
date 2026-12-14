@@ -316,6 +316,9 @@ pub enum Cmd {
     OpenImported(String),
     /// Open a library, by its id, at one of its papers: a paper found by the palette on the home page.
     OpenPaperIn(String, String),
+    /// A paper of another library (its id, the paper's) named in a question, read in the reading window: the window
+    /// stays where it is (`read_elsewhere`).
+    ReadElsewhere(String, String),
     /// The palette, opened by a click (the home page's search icon) as its shortcut opens it.
     Palette,
     /// Look for the open full text of one paper, or of every paper of the current list that has no PDF.
@@ -1446,6 +1449,7 @@ impl Workspace {
                 self.select(Some(id), window, cx);
             }
             Cmd::OpenPaperIn(library, paper) => self.open_paper_in(library, paper, window, cx),
+            Cmd::ReadElsewhere(library, paper) => self.read_elsewhere(&library, &paper, None, String::new(), window, cx),
             Cmd::Palette => self.toggle_palette(window, cx),
             Cmd::FindPdfs(only) => self.fetch_start(only, cx),
             Cmd::BrowserFetch(paper) => self.fetch_by_browser(paper, window, cx),
@@ -2634,15 +2638,9 @@ impl Workspace {
                 let Some(lib) = self.lib.as_ref() else { return };
                 let chat = lib.chat(paper);
                 let Some(source) = chat.sources().iter().find(|source| source.label == label).cloned() else { return self.fail(tf!("这次对话里没有 {label} 这篇文献。", "Paper {label} is not in this conversation."), cx) };
-                // Read in another library: that library is opened at the paper and the page cited. The conversation is kept
-                // as it is and found again from the home page (最近对话); one still answering goes on off screen.
-                if !source.library.is_empty() {
-                    if !self.libraries.iter().any(|info| info.id == source.library && !info.draft) { return self.fail(tf!("文献库「{}」已经不在了。", "The library “{}” is no longer there.", source.library_name), cx) }
-                    self.open_library(&source.library, window, cx);
-                    if self.lib.as_ref().is_none_or(|lib| lib.info.id != source.library) { return }
-                    if self.lib.as_ref().is_some_and(|lib| lib.paper(&source.paper_id).is_none()) { return self.fail(tf!("这篇文献已经不在文献库「{}」里了。", "This paper is no longer in the library “{}”.", source.library_name), cx) }
-                    return self.run(Cmd::GotoFile(source.paper_id, None, page, quote), window, cx);
-                }
+                // Read in another library: its pages come up in the reading window, at the page cited (`read_elsewhere`).
+                // The window stays in this library and at this conversation.
+                if !source.library.is_empty() { return self.read_elsewhere(&source.library, &source.paper_id, page, quote, window, cx) }
                 let id = source.paper_id;
                 // Where the sentence was found, when it is not where the answer says.
                 let page = match chat.checks.get(&(label, file, page, quote.clone())) {

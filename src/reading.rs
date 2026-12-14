@@ -10,6 +10,9 @@
 //! conversation or a panel of the library's window is done there, and said so. With its last tab closed it is left
 //! as a library on show is left: a PDF only looked at leaves nothing behind.
 //!
+//! A paper of another library that a conversation cites or names is read here as well (`read_elsewhere`): following a
+//! source to its page is no reason for the window to leave the answer.
+//!
 //! From the window a paper goes to the library's window (主窗口: it is read there, and asked about), or, one in no
 //! library yet, into a library (收进文献库: the tab reads on, now of that library's paper).
 
@@ -92,6 +95,42 @@ impl Workspace {
         self.back_to(library);
         let place = self.reading_opening(window, cx);
         self.in_library(library, cx, |this, cx| this.open_tab(paper, place, cx));
+        cx.notify();
+    }
+
+    /// A paper of another library that a conversation cites or names (a label in an answer, a row under it, an `@` of
+    /// one in a question): its pages in a tab, at the page and the sentence cited. The window stays in its library and
+    /// at its conversation, as it stays at what it was at when a file is handed over; 主窗口 on the tab is the way to
+    /// that library. Where another window has the library it is read there. With no PDF there is nothing to read
+    /// here: said, with the way to its record.
+    pub(crate) fn read_elsewhere(&mut self, library: &str, paper: &str, page: Option<usize>, quote: String, window: &mut Window, cx: &mut Context<Self>) {
+        let scripted = wisp_core::settings::env("DEV").is_some();
+        if self.lib.as_ref().is_some_and(|lib| lib.info.id == library) {
+            if !scripted { window.activate_window() }
+            return self.run(Cmd::GotoFile(paper.to_string(), None, page, quote), window, cx);
+        }
+        let Some(name) = self.libraries.iter().find(|info| info.id == library && !info.draft).map(|info| info.name.clone()) else { return self.fail(tf!("这篇文献所在的文献库已经不在了。", "The library this paper is in is no longer there."), cx) };
+        if let Some((handle, workspace)) = crate::windows::holder(library, cx.entity_id(), cx) {
+            let (library, paper) = (library.to_string(), paper.to_string());
+            return cx.defer(move |cx| {
+                handle.update(cx, |_, window, cx| workspace.update(cx, |workspace, cx| workspace.read_elsewhere(&library, &paper, page, quote, window, cx))).ok();
+            });
+        }
+        if !self.load_aside(library, window, cx) { return }
+        let place = self.reading_opening(window, cx);
+        // None: no such paper there. Some(None): no pages of it to read.
+        let read = self.in_library(library, cx, |this, cx| {
+            let lib = this.lib.as_ref()?;
+            lib.paper(paper)?;
+            if lib.pdf_file(paper).is_none() { return Some(None) }
+            if !this.open_tab(paper, place, cx) { return Some(Some(None)) }
+            Some(Some(this.lib.as_ref().and_then(|lib| lib.windows.iter().find(|open| open.paper == paper)).map(|open| open.view.clone())))
+        }).flatten();
+        match read {
+            None => self.fail(tf!("这篇文献已经不在文献库「{name}」里了。", "This paper is no longer in the library “{name}”."), cx),
+            Some(None) => self.say_with(tf!("这篇文献在文献库「{name}」里，还没有 PDF 可以在这里读。", "This paper is in the library “{name}” and has no PDF to read here."), t("打开文献库"), Cmd::OpenPaperIn(library.to_string(), paper.to_string()), cx),
+            Some(Some(view)) => if let (Some(view), Some(page)) = (view, page) { view.update(cx, |pdf, cx| pdf.find(page, &quote, cx)) },
+        }
         cx.notify();
     }
 
