@@ -6,7 +6,7 @@
 <link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/cited.html">
 <link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/cited.html">
 <title>Follow the references · Wisp Study tutorials</title>
-<meta name="description" content="Click a citation number in the text to see which works it stands for, add the missing ones to the library, check whether a sentence cites them correctly, then use the citation graph to see who cites whom in a set of papers and what is missing, and hand it to the assistant.">
+<meta name="description" content="Click a citation number in the text to see which works it stands for, add the missing ones to the library, check whether a sentence cites them correctly or go through every citation of a paper, then use the citation graph to see who cites whom in a set of papers and what is missing, and hand it to the assistant.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
@@ -40,11 +40,11 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 12 · Read</p>
     <h1>Follow the references: from one number to a citation graph</h1>
-    <p class="lead">You read “has been widely used [1–6]” and want to know which six papers those are. You read a sentence that matters and want to know whether the cited paper really says so. You have read a set of papers and want to know which few they all go back to, and which of those you missed. This tutorial starts from one citation number in one paper and ends with the citation graph of a whole library.</p>
+    <p class="lead">You read “has been widely used [1–6]” and want to know which six papers those are. You read a sentence that matters and want to know whether the cited paper really says so. Your manuscript is about to go out and you want to know whether its citations hold. You have read a set of papers and want to know which few they all go back to, and which of those you missed. This tutorial starts from one citation number in one paper and ends with the citation graph of a whole library.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>Read a methods paper that compares cell types across species, and fill the gaps in the library from its references.</dd></div>
-      <div><dt>Needs</dt><dd>A paper with a PDF, and preferably a library of twenty or thirty papers. Section 3 and the last step of section 5 need a model provider set up in “Settings › AI”.</dd></div>
-      <div><dt>Time</dt><dd>About 15 minutes.</dd></div>
+      <div><dt>Needs</dt><dd>A paper with a PDF, and preferably a library of twenty or thirty papers. Sections 3 and 4 and the last step of section 6 need a model provider set up in “Settings › AI”; section 4 needs v0.38.0 or later.</dd></div>
+      <div><dt>Time</dt><dd>About 15 minutes. Checking a whole paper in section 4 comes on top: 20 minutes when the works come in slowly, which you need not sit through.</dd></div>
     </dl>
   </header>
 
@@ -55,8 +55,9 @@
         <li><a href="#s1">Click a citation number</a></li>
         <li><a href="#s2">“References”: everything the paper cites</a></li>
         <li><a href="#s3">Check citations: is this sentence right?</a></li>
-        <li><a href="#s4">The citation graph: who cites whom</a></li>
-        <li><a href="#s5">Keep following the graph</a></li>
+        <li><a href="#s4">Check a whole paper: every citation, start to finish</a></li>
+        <li><a href="#s5">The citation graph: who cites whom</a></li>
+        <li><a href="#s6">Keep following the graph</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -127,35 +128,83 @@
       </section>
 
       <section id="s4">
-        <h2><i>4</i>The citation graph: who cites whom</h2>
+        <h2><i>4</i>Check a whole paper: every citation, start to finish</h2>
+        <p>Selecting one sentence after another is fine when only a few matter. When you referee a paper, present one to the group or are about to submit your own, the question is whether any of its citations are off. From v0.38.0 on, type <code>/citecheck</code> to the assistant with nothing after it, and it goes from the first citation to the last.</p>
+        <p>This run took another paper: Nobori et al. 2023 (Nature Plants), on seeing where dozens of genes are expressed in whole-mount plant tissue. Open it, turn to “Ask”, type <code>/citecheck</code> into the input box and press Enter.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/cited-12-command.jpg" width="1372" height="870" loading="lazy" alt="The “Ask” page of the paper in the Chinese interface, with /citecheck in the input box; the list of commands above it has one entry, /citecheck, check every citation of this paper; page 1 of the paper at the right.">
+          <figcaption><b>Figure 7.</b> With nothing after it, the command checks the whole paper.</figcaption>
+        </figure>
+        <h3>First, the cited works come in</h3>
+        <p>It began by counting: the text cites in 34 places, and what the library held was enough for 5 of them. After about 40 seconds a card asked to add the 29 missing works to the library and to look for their open full texts. Click “Allow”, and the check goes on once they are in. Click “Deny”, and only what is there already is checked; the rest is listed in the summary.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/cited-13-consent.jpg" width="1372" height="870" loading="lazy" alt="The card “Assistant requests permission to change this library”: the 29 of references 1 to 30 that are missing are to be added, and open PDFs looked for; it says that the text of the entries goes to Crossref and their DOIs to OpenAlex, Europe PMC and the publishers; buttons “Allow”, “Allow for this conversation” and “Deny”.">
+          <figcaption><b>Figure 8.</b> You are asked first, and told what will be sent.</figcaption>
+        </figure>
+        <p>This is the slow part. Europe PMC was hardly answering that day: the first 10 minutes brought in 13 works, it asked once more for the rest, and the whole took about 20 minutes. In the end 28 works were added, 12 of them with a full text; the one not found is a piece of software, napari. The works stay in the library. If you do not want them among your own, make a library for this first.</p>
+        <h3>A verdict for each place</h3>
+        <p>With the works in, <code>/citecheck</code> was sent again, and the answer was complete in two minutes. For each place it says which one it is, on what page and which entries are cited, then the verdict and a sentence of the original. A place that is in order takes one line; one that is not says where the two differ and how to change it.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/cited-14-places.jpg" width="1372" height="870" loading="lazy" alt="The assistant’s answer in Chinese, places 8 to 13: place 8 is supported, place 9 cannot be judged (abstract only), place 10 is supported in its first half and has no basis found for its second, with what was searched, the closest sentence, the difference and a rewording below it; places 11 and 12 are supported.">
+          <figcaption><b>Figure 9.</b> Place 10: a basis for the first half, none found for the second.</figcaption>
+        </figure>
+        <p>Take place 10. The sentence says that in situ sequencing was developed mainly in neuroscience, and cites the review [12]. The assistant searched the full text of that review for “neuro” and “brain” and read five of its pages. The closest it found is “the brain is the most studied organ”: that is what is studied most, not where the technique comes from. It suggests other words, or citing the papers of the methods themselves.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/cited-15-summary.jpg" width="1372" height="870" loading="lazy" alt="The summary at the end of the answer: a table with 22 in order, 2 with a problem, 9 that cannot be judged and 1 not checked; below it one sentence each on places 10 and 18, the nine that cannot be judged, two more remarks, and what is left, place 28, napari.">
+          <figcaption><b>Figure 10.</b> The summary at the end. Read those with a problem first.</figcaption>
+        </figure>
+        <p>Of the 34 places 33 were checked: 22 are in order, 2 have a problem, and 9 cannot be judged. The other problem is one of wording: the cited study sequenced single nuclei (snRNA-seq), and the sentence says scRNA-seq. We opened both sides for these two places, and the assistant is right about them.</p>
+        <p>“Cannot be judged” does not mean the citation is wrong. For these 9, the cited work that matters is here as an abstract only, and the abstract does not speak of the point. Add its PDF and check those sentences alone. What was read may also be a preprint; the summary names those that are. Before you call a citation wrong, compare it with the published version.</p>
+        <h3>Look at the original for every problem it reports</h3>
+        <p>The same paper checked a second time gave a result that was not quite the same. That run reported three more places, saying that the cited study took whole roots and not root tips. The methods on page 21 of that study say that a piece of about 0.5 cm from the root tip was cut: the sentence is right, and the assistant had not read that far. So take “has a problem” as a list of places to look at, and click the green quotation before you decide.</p>
+        <p>One answer has a limit on its steps, and with many citations it may stop on the way. It shows the last place it reached. If that was the 10th, go on in the same conversation with “Go on from place 11, do not redo the earlier ones”.</p>
+        <h3>Your own manuscript, before you submit</h3>
+        <p>In Writing the same command checks the manuscript you are working on. Open it, turn to “Assistant writes” and type <code>/citecheck</code>. A manuscript cites works of the library, so nothing has to be added and the check starts at once.</p>
+        <p>To see whether it stops a mistake, we wrote four sentences and got the last two wrong on purpose. In maize roots it is the cortex that responds most strongly to heat stress; we wrote epidermis. On gene body methylation and expression noise, we left out that the difference is gone once other features are corrected for. The first two were judged supported, the last two contrary to the original, each with the sentence, its page and a corrected wording.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/cited-16-draft.jpg" width="1372" height="870" loading="lazy" alt="“Assistant writes” in the Chinese interface: the verdicts at the left, places 1 and 2 supported, 3 and 4 contrary to the original, each with what the manuscript says, the original in green and a suggested sentence; at the right the introduction of the manuscript with its four citations in green.">
+          <figcaption><b>Figure 11.</b> The four citations of the manuscript; the last two are wrong on purpose.</figcaption>
+        </figure>
+        <p>It only says what to change and leaves the text of the manuscript alone. Citations typed by hand (<code>[12]</code>, “author, year”) are not counted; turn them into citations of the library with <code>/linkcites</code> first.</p>
+
+        <aside class="note warn"><b>Note</b> The paper needs a PDF with a reference list that can be read. Checking thirty or forty citations sends the text of many papers to the model provider you set up, which uses far more than one question does.</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>The citation graph: who cites whom</h2>
         <p>So much for the references of one paper; now the whole set. Go back to “All papers” and click “Citation graph” above the list. A graph takes the place of the list: a paper is a dot, the years run from left to right, a line means that one paper cites another, and the larger a dot, the more papers of this set cite it.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/cited-07-graph.jpg" width="1372" height="870" loading="lazy" alt="The citation graph: a line above it with “31 papers, 17 citations”, “Draw 105 more”, “Outside works” and “Hand it to the assistant”; seven columns from 2003 to 2026 with solid green dots and hollow circles joined by grey lines; the right column starts with “Most cited 3”, the first being Zhang et al. 2021, cited by 7, and then “Joining parts 4”.">
-          <figcaption><b>Figure 7.</b> The citation graph of the whole library. Solid dots are these papers, hollow ones are not in the library.</figcaption>
+          <figcaption><b>Figure 12.</b> The citation graph of the whole library. Solid dots are these papers, hollow ones are not in the library.</figcaption>
         </figure>
         <p>The line above the graph says “31 papers, 17 citations”. The right column begins with the graph as a whole. The first under “Most cited” is the paper on the rice root added in passing in section 1: 7 papers of this set cite it. The third is Tarashansky 2021, added by the check. The papers under “Joining parts” hold parts of the graph together; they are often reviews, or work that connects two directions.</p>
         <p>The hollow circles are worth more attention: works that are not in the library although at least two papers of this set cite them. The right column lists them under “Cited by several, not in the library”. If they crowd the graph, click “Outside works” above it to put them away.</p>
 
         <aside class="note"><b>Tip</b> The graph shows the papers the list shows at the moment, so search, filters and the tags of the sidebar can narrow it first. “Cited by” counts the papers of this set only, not citations worldwide.</aside>
         <h3>Papers whose citations are unknown</h3>
-        <p>Who cites whom is read from the reference list of each paper, on your machine. That is why the first opening takes a while; afterwards it is kept in the library. A paper without a full text cannot be read and is listed at the bottom of the right column under “Citations unknown”. If it has a DOI, “Get them from Crossref” uses the list its publisher registered instead, and only then are the DOIs sent. Section 5 does that.</p>
+        <p>Who cites whom is read from the reference list of each paper, on your machine. That is why the first opening takes a while; afterwards it is kept in the library. A paper without a full text cannot be read and is listed at the bottom of the right column under “Citations unknown”. If it has a DOI, “Get them from Crossref” uses the list its publisher registered instead, and only then are the DOIs sent. Section 6 does that.</p>
       </section>
 
-      <section id="s5">
-        <h2><i>5</i>Keep following the graph</h2>
+      <section id="s6">
+        <h2><i>6</i>Keep following the graph</h2>
         <h3>Add the one that is missing</h3>
         <p>Click the hollow circle “Zhang 2019” on the graph. Everything else fades, and only what is tied to it stays. The right column shows its title, “A single-cell RNA sequencing profiles the developmental landscape of Arabidopsis root”, then “cited by 10 · Not in the library”, and below that the 10 papers that cite it. When 10 papers of a plant single-cell library cite the same work and you do not have it, it belongs in the library.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/cited-08-outside.jpg" width="1372" height="870" loading="lazy" alt="The hollow circle Zhang 2019 is picked on the citation graph, with green lines to the 10 papers that cite it and the rest faded; the right column has its title, “cited by 10 · Not in the library”, the button “Add to library” and “Cited by 10”.">
-          <figcaption><b>Figure 8.</b> Pick a work outside the library to see who cites it.</figcaption>
+          <figcaption><b>Figure 13.</b> Pick a work outside the library to see who cites it.</figcaption>
         </figure>
         <p>Click “Add to library”. The record comes in, the hollow circle turns solid, and the line above the graph now says “32 papers, 27 citations”: one paper brought 10 more lines. No open full text of it was found, so it joins the “Citations unknown”, 11 in all.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/cited-09-unknown.jpg" width="1372" height="870" loading="lazy" alt="The citation graph with “32 papers, 27 citations” above it and Zhang 2019 as a solid green dot; the right column is scrolled to its end: “Citations unknown 11”, “For 11 papers the list the publisher registered with Crossref can be used instead; looking it up sends the DOIs.” and the button “Get them from Crossref”.">
-          <figcaption><b>Figure 9.</b> The 11 papers under “Citations unknown”; the lists of all of them can be had from Crossref.</figcaption>
+          <figcaption><b>Figure 14.</b> The 11 papers under “Citations unknown”; the lists of all of them can be had from Crossref.</figcaption>
         </figure>
         <p>Click “Get them from Crossref”. Within seconds the lists of all 11 are here, the graph is drawn anew, and it has 34 citations.</p>
         <h3>The sentences behind a line</h3>
@@ -163,7 +212,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/cited-10-tie.jpg" width="1372" height="870" loading="lazy" alt="Only the green line from Zhang 2021 to Chau 2025 is lit on the citation graph; the right column says that Chau et al. 2025 cites Zhang et al. 2021, “Sentences that cite it 4”, each with its page and “Check citations” below it.">
-          <figcaption><b>Figure 10.</b> The 4 sentences of one line. The page opens it in the PDF, and “Check citations” goes on to check it.</figcaption>
+          <figcaption><b>Figure 15.</b> The 4 sentences of one line. The page opens it in the PDF, and “Check citations” goes on to check it.</figcaption>
         </figure>
         <p>Click the page to see the sentence in the PDF; click “Check citations” to do with it what section 3 did.</p>
         <h3>Hand it to the assistant</h3>
@@ -173,7 +222,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/cited-11-asked.jpg" width="1372" height="870" loading="lazy" alt="The assistant’s answer: the chip “Pasted text · 13329 chars · 98 lines” above the question; the answer starts with a short version, that the 32 papers are held together by two root-atlas papers, Zhang 2019 and Zhang 2021, and goes on with “Directions and what each goes back to”.">
-          <figcaption><b>Figure 11.</b> How the papers hang together, as the assistant reads it from the graph.</figcaption>
+          <figcaption><b>Figure 16.</b> How the papers hang together, as the assistant reads it from the graph.</figcaption>
         </figure>
         <p>This is worked out from who cites whom, not from reading every paper. Take it as a list of what to read next, go back to the graph, and click “Add to library” one by one.</p>
       </section>
@@ -184,6 +233,7 @@
           <li>Click a citation number in the text to see on the spot which works it stands for; “Go to this entry on page N” and “Back to where you were” take you there and back.</li>
           <li>The “References” tab lists everything the paper cites: a tick is in the library, a “+” adds it and looks for an open full text.</li>
           <li>Select a sentence with citations and click “Check citations” for a verdict and quotations for each paper. Add a missing full text yourself, or click “Check now anyway”.</li>
+          <li>Type <code>/citecheck</code> with nothing after it to check every citation of a paper; in Writing it checks your own manuscript. Compare what it reports with the original before you decide.</li>
           <li>“Citation graph” above the list shows who cites whom in a set of papers. A hollow circle is cited by several and missing here, which often makes it the one to add.</li>
           <li>Click a line for the sentences behind it; “Get them from Crossref” fills in the papers whose reference list could not be read; “Hand it to the assistant” asks how it all hangs together.</li>
         </ul>
@@ -209,7 +259,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots and numbers come from a real run on December 4, 2026, on macOS with v0.29.0 and the English interface, on a copy of the library “Plant single-cell transcriptomics”; the app was opened several times for the pictures. The model for the check and for the overview was <code>claude/claude-sonnet-5-5</code> through a local gateway. A model answers differently each time, and which paper has an open full text changes too, but the steps are the same. Not tried here, and written from the feature description: the check starting by itself after “Add PDF”, double-clicking a dot to open the paper, and selecting a few papers before opening the graph.</p>
+      <p><b>About this tutorial.</b> The screenshots and numbers come from a real run on December 4, 2026, on macOS with v0.29.0 and the English interface, on a copy of the library “Plant single-cell transcriptomics”; the app was opened several times for the pictures. The model for the check and for the overview was <code>claude/claude-sonnet-5-5</code> through a local gateway. A model answers differently each time, and which paper has an open full text changes too, but the steps are the same. Not tried here, and written from the feature description: the check starting by itself after “Add PDF”, double-clicking a dot to open the paper, and selecting a few papers before opening the graph. Section 4 was added on December 14, 2026 with v0.38.0 and the same model, in the Chinese interface, so its pictures show Chinese and the words quoted from its answers are translated. It used another copy of the same library, without the papers added in sections 1, 3 and 6. Adding the works, the check, going on after a stop and the manuscript were done in separate openings of the app, and the four sentences of the manuscript were written for the example.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation; check key numbers and conclusions against the original.</p>
     </div>
   </div>
