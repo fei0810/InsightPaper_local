@@ -1135,6 +1135,9 @@ impl Workspace {
         if ((!bar.floating && tools) || !has) && !bar.figures_tab {
             let (open, width) = button("pdf-open", Some("link"), "link", t("用系统应用打开"), false, None, named && bar.width >= 700.);
             put((open.on_click(self.on(Cmd::OpenFile(bar.file_id.clone()), cx)), width));
+            // Where the file lies: by its icon alone at every level, like the whole page and the turn.
+            let (place, width) = button("pdf-reveal", None, "folder-open", ui::reveal_label(), false, None, false);
+            put((place.on_click(self.on(Cmd::RevealFile(bar.file_id.clone()), cx)), width));
         }
         // Where the tools stand; the same click in the same place puts them back.
         // Not `panel-right`: in Zotero and every editor that one opens a side panel, and was read so (#446).
@@ -1263,7 +1266,8 @@ impl Workspace {
             .child(tool("pdf-float-podcast", "headphones", podcast, if podcast { pause_tip } else { "播客：两位主持人聊这篇论文" }).on_click(self.on(Cmd::Podcast, cx)))
             .children(self.lib.as_ref().and_then(|lib| lib.files.iter().find(|f| f.id == file_id)).map(|f| f.paper_id.clone()).and_then(|paper| self.podcast_save_button("pdf-float-podcast-save", &paper, 28., cx)))
             .child(line())
-            .child(tool("pdf-float-open", "link", false, "用系统应用打开").on_click(self.on(Cmd::OpenFile(file_id), cx)))
+            .child(tool("pdf-float-open", "link", false, "用系统应用打开").on_click(self.on(Cmd::OpenFile(file_id.clone()), cx)))
+            .child(tool("pdf-float-reveal", "folder-open", false, ui::reveal_label()).on_click(self.on(Cmd::RevealFile(file_id), cx)))
             .into_any_element()
     }
 }

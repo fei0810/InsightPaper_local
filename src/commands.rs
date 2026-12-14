@@ -1796,12 +1796,7 @@ impl Workspace {
                 self.keep_glance();
                 if let Some(lib) = &self.lib && let Some(file) = lib.files.iter().find(|f| f.id == id) { self.open_elsewhere(&lib.store.file_path(file), cx) }
             }
-            Cmd::RevealFile(id) => {
-                self.keep_glance();
-                if let Some(lib) = &self.lib && let Some(file) = lib.files.iter().find(|f| f.id == id) {
-                    cx.reveal_path(&lib.store.file_path(file));
-                }
-            }
+            Cmd::RevealFile(id) => self.reveal_file(&id, cx),
             Cmd::RemoveFile(id) => self.remove_file(id, cx),
             Cmd::SwapFile(id) => self.pick_swap(id, cx),
             Cmd::EditFileNote(id) => self.file_note_dialog(id, window, cx),

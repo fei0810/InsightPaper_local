@@ -80,7 +80,20 @@ fn still(info: &LibraryInfo, store: &Store) -> Result<bool> {
     let [file] = files.as_slice() else { return Ok(false) };
     let (copy, source) = (store.file_path(file), &glance.source);
     if !file.note.is_empty() || source.canonicalize()?.starts_with(info.dir.canonicalize()?) { return Ok(false) }
-    Ok(std::fs::metadata(&copy)?.len() == std::fs::metadata(source)?.len() && crate::store::file_hash(&copy)? == crate::store::file_hash(source)?)
+    same(&copy, source)
+}
+
+/// Whether two files hold the same bytes.
+fn same(a: &Path, b: &Path) -> Result<bool> {
+    Ok(std::fs::metadata(a)?.len() == std::fs::metadata(b)?.len() && crate::store::file_hash(a)? == crate::store::file_hash(b)?)
+}
+
+/// The person's own file that `copy`, a file of the conversation, was made from, while it is still where it was with the
+/// same bytes: asked where the PDF is, that is the place they know, not the copy under the app's name for it. Reads both
+/// files whole, so not on the window's thread.
+pub fn original(info: &LibraryInfo, copy: &Path) -> Option<PathBuf> {
+    let source = &info.glance.as_ref().filter(|_| info.draft)?.source;
+    same(copy, source).unwrap_or(false).then(|| source.clone())
 }
 
 /// Whether the paper was worked on, not only looked at: something asked, marked, cut out, kept or noted, a tag or a star.
@@ -210,6 +223,28 @@ mod tests {
         info.name = "Roots and water".into();
         mark(&mut info, &store, &desk.source).unwrap();
         assert!(untouched(&info, &store));
+    }
+
+    #[test]
+    fn the_original_is_the_persons_file_while_it_is_the_same() {
+        let desk = Desk::new("original");
+        let (mut info, store, _) = desk.read();
+        let copy = store.file_path(&store.list_files().unwrap()[0]);
+        assert_eq!(original(&info, &copy), Some(desk.source.clone()));
+        // Another file of the conversation did not come from there.
+        let other = info.dir.join("other.pdf");
+        std::fs::write(&other, b"%PDF-1.4").unwrap();
+        assert_eq!(original(&info, &other), None);
+        // Written over, or gone: the copy is all there is.
+        std::fs::write(&desk.source, b"%PDF-1.4 another").unwrap();
+        assert_eq!(original(&info, &copy), None);
+        std::fs::remove_file(&desk.source).unwrap();
+        assert_eq!(original(&info, &copy), None);
+        std::fs::copy(&copy, &desk.source).unwrap();
+        assert!(original(&info, &copy).is_some());
+        // A library of the shelf has files of its own.
+        info.draft = false;
+        assert_eq!(original(&info, &copy), None);
     }
 
     /// Each of these is something done, and the conversation stays.

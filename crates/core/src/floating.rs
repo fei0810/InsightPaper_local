@@ -98,7 +98,7 @@ pub fn button_at(stored: Option<(f32, f32)>, area: (f32, f32)) -> (f32, f32) {
 /// The PDF's tools floating as a column over the page (`Settings::pdf_tools_at`): its size,
 /// how near the area's edges it may go, and where it stands until it is moved (under 标注, clear of the
 /// scrollbar at the right edge).
-pub const TOOLS: (f32, f32) = (36., 236.);
+pub const TOOLS: (f32, f32) = (36., 325.);
 pub const TOOLS_MARGIN: f32 = 4.;
 pub const TOOLS_HOME: (f32, f32) = (16., 44.);
 
@@ -133,7 +133,7 @@ mod tests {
         assert_eq!(tools_at(Some((-50., -50.)), AREA), (TOOLS_MARGIN, TOOLS_MARGIN));
         assert_eq!(tools_at(Some((5000., 5000.)), AREA), (AREA.0 - TOOLS.0 - TOOLS_MARGIN, AREA.1 - TOOLS.1 - TOOLS_MARGIN));
         // A place left in a large window, read in a small one; an area smaller than the column.
-        assert_eq!(tools_at(Some((600., 600.)), (400., 300.)), (400. - TOOLS.0 - TOOLS_MARGIN, 300. - TOOLS.1 - TOOLS_MARGIN));
+        assert_eq!(tools_at(Some((600., 600.)), (400., 400.)), (400. - TOOLS.0 - TOOLS_MARGIN, 400. - TOOLS.1 - TOOLS_MARGIN));
         assert_eq!(tools_at(Some((20., 20.)), (10., 10.)), (TOOLS_MARGIN, TOOLS_MARGIN));
         assert_eq!(tools_at(Some((f32::NAN, 60.)), AREA), (TOOLS_MARGIN, 60.));
     }
