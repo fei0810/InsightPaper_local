@@ -514,8 +514,9 @@ impl Workspace {
 
     /// The assistant's page with the review beside the conversation.
     pub(crate) fn render_with_referee(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let row = self.beside_row("referee", width, window);
         let column = self.render_referee(self.beside_width(width), window, cx);
-        self.render_beside_conversation(width, column, window, cx)
+        self.render_beside_conversation(width, column, row, window, cx)
     }
 
     /// The review's column: its head, the field for a referee of one's own, and the record read by parts.
@@ -551,7 +552,8 @@ impl Workspace {
         let title = if run.title.is_empty() { t("审稿").to_string() } else { run.title.clone() };
         let head = ui::column_head()
             .child(ui::icon("scan-text", 15., Theme::text_secondary()))
-            .child(div().flex_1().min_w_0().flex().flex_col().pl(px(4.))
+            // What is reviewed is what the report is held by, to be carried to the conversation's other side (carry.rs).
+            .child(self.held_by(div().h_full().justify_center(), crate::carry::Held::Pane("column"), true, cx).flex_1().min_w_0().flex().flex_col().pl(px(4.))
                 .child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(ui::one_line(&title))))
                 .child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(state)))
             .when(busy && rv.pending.is_none(), |d| d.child(act("referee-stop", "pause", t("停下：正在做的做完，不再做下一步").into(), Do::Stop, self, cx)))

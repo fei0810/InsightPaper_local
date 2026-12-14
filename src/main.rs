@@ -163,6 +163,7 @@ mod write;
 mod write_find;
 mod write_seek;
 mod write_read;
+mod write_row;
 mod write_agent;
 mod write_assist;
 mod write_paint;

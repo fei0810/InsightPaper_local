@@ -1092,7 +1092,7 @@ impl Workspace {
                 if attachments.is_empty() { line } else { line + &tf!("，以及 {} 个附件：{}", ", plus {} attachments: {}", attachments.len(), attachments.join(" · ")) }
             }
             // The assistant that writes draws on the whole library and writes into the manuscript beside it.
-            None if talk == Talk::Write => tf!("读文献库的 {} 篇文献{textless_note}，写进右边的稿件", "Reads the library's {} papers{textless_note} and writes into the manuscript at the right", lib.papers.len()),
+            None if talk == Talk::Write => tf!("读文献库的 {} 篇文献{textless_note}，写进旁边的稿件", "Reads the library's {} papers{textless_note} and writes into the manuscript beside it", lib.papers.len()),
             None if talk == Talk::Library && !lib.asked.is_empty() => tf!("范围：只读你选定的 {} 篇文献，以及其中已存 PDF 的相关页面{textless_note}。「新对话」回到当前列表", "Scope: only the {} papers you picked, with relevant saved PDF pages{textless_note}. “New chat” returns to the current list", in_scope.len()),
             None if talk == Talk::Library && lib.scope_hits.is_some() => tf!("范围：当前列表里符合「{}」的 {} 篇文献，以及其中已存 PDF 的相关页面{textless_note}", "Scope: the {1} papers in the current list matching “{0}”, with relevant saved PDF pages{textless_note}", lib.scope_words.trim(), in_scope.len()),
             None => tf!("范围：当前列表的 {} 篇文献（受左侧视图、搜索和筛选影响），以及其中已存 PDF 的相关页面{textless_note}", "Scope: {} papers in the current list (affected by views, search and filters), with relevant saved PDF pages{textless_note}", lib.shown.len()),
@@ -1191,7 +1191,9 @@ impl Workspace {
                             .flex_1()
                             .min_w_0()
                             // Beside the papers, the line over the conversation is what it is held by, to carry it to their other side (carry.rs).
-                            .map(|d| if talk == Talk::Paper && lib.row.chat.is_some() { self.held_by(d.h_full().justify_center(), crate::carry::Held::Chat, true, cx) } else { d })
+                            // Beside the manuscript it writes the conversation is a pane of 写作's row (write_row.rs), and beside a canvas or a report
+                            // a pane of that page's (`render_explore_page`, `render_beside_conversation`): held by the same line.
+                            .map(|d| if talk == Talk::Paper && lib.row.chat.is_some() { self.held_by(d.h_full().justify_center(), crate::carry::Held::Chat, true, cx) } else if matches!(talk, Talk::Write | Talk::Library) && self.carries(&crate::carry::Held::Pane("chat")) { self.held_by(d.h_full().justify_center(), crate::carry::Held::Pane("chat"), true, cx) } else { d })
                             .when(talk == Talk::Library, |d| d.child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(if draft { ui::one_line(&lib.info.name) } else if every { t("全部历史对话").to_string() } else if listing { t("助手的历史对话").to_string() } else { t("助手").to_string() })))
                             .when(talk == Talk::Write, |d| d.child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(if listing { t("这份稿件的历史对话") } else { t("助手写") })))
                             // The paper's panel has its title above; its history says whose it is.
@@ -1216,17 +1218,17 @@ impl Workspace {
                     .when(!chat.messages.is_empty() && !listing && !draft, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-new-{side}")), Some("plus"), Some(t("新对话").into())).on_click(self.on(Cmd::NewChat(talk), cx))))
                     .when(draft && !self.home.listing, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-new-{side}")), Some("plus"), Some(t("新对话").into())).on_click(self.on(Cmd::Draft(crate::draft::Do::New), cx))))
                     // So is a canvas closed beside it (`explore.rs`), in a conversation or in a library's 助手.
-                    .when(talk == Talk::Library && !self.home.listing && lib.exploring.as_ref().is_some_and(|ex| ex.away), |d| d.child(ui::ghost_button("explore-show", Some("git-branch"), None).tooltip(ui::tip(t("把探索的画布放回对话右边"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Show(true)), cx))))
+                    .when(talk == Talk::Library && !self.home.listing && lib.exploring.as_ref().is_some_and(|ex| ex.away), |d| d.child(ui::ghost_button("explore-show", Some("git-branch"), None).tooltip(ui::tip(t("把探索的画布放回对话旁边"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Show(true)), cx))))
                     // With none, where one begins (`explore_library.rs`): a library has its own way into 探索.
                     .when(talk == Talk::Library && !listing && !draft && lib.exploring.is_none() && lib.explore_side.start.is_none(), |d| d.child(ui::ghost_button("explore-start", Some("git-branch"), None).tooltip(ui::tip(t("探索一个方向：从这个文献库出发"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Start(vec![])), cx))))
                     // And the report of a review (`referee.rs`).
-                    .when(talk == Talk::Library && !self.home.listing && lib.refereeing.as_ref().is_some_and(|rv| rv.away), |d| d.child(ui::ghost_button("referee-show", Some("scan-text"), None).tooltip(ui::tip(t("把审稿报告放回对话右边"))).on_click(self.on(Cmd::Referee(crate::referee::Do::Beside(true)), cx))))
+                    .when(talk == Talk::Library && !self.home.listing && lib.refereeing.as_ref().is_some_and(|rv| rv.away), |d| d.child(ui::ghost_button("referee-show", Some("scan-text"), None).tooltip(ui::tip(t("把审稿报告放回对话旁边"))).on_click(self.on(Cmd::Referee(crate::referee::Do::Beside(true)), cx))))
                     // And a talk at the round table (`roundtable.rs`).
-                    .when(talk == Talk::Library && !self.home.listing && lib.roundtable.as_ref().is_some_and(|rt| rt.away), |d| d.child(ui::ghost_button("roundtable-show", Some("users"), None).tooltip(ui::tip(t("把圆桌放回对话右边"))).on_click(self.on(Cmd::Roundtable(crate::roundtable::Do::Beside(true)), cx))))
+                    .when(talk == Talk::Library && !self.home.listing && lib.roundtable.as_ref().is_some_and(|rt| rt.away), |d| d.child(ui::ghost_button("roundtable-show", Some("users"), None).tooltip(ui::tip(t("把圆桌放回对话旁边"))).on_click(self.on(Cmd::Roundtable(crate::roundtable::Do::Beside(true)), cx))))
                     // And a game of 狼人杀 (`werewolf.rs`).
-                    .when(talk == Talk::Library && !self.home.listing && lib.werewolf.as_ref().is_some_and(|table| table.away), |d| d.child(ui::ghost_button("werewolf-show", Some("users"), None).tooltip(ui::tip(t("把狼人杀放回对话右边"))).on_click(self.on(Cmd::Werewolf(crate::werewolf::Do::Beside(true)), cx))))
+                    .when(talk == Talk::Library && !self.home.listing && lib.werewolf.as_ref().is_some_and(|table| table.away), |d| d.child(ui::ghost_button("werewolf-show", Some("users"), None).tooltip(ui::tip(t("把狼人杀放回对话旁边"))).on_click(self.on(Cmd::Werewolf(crate::werewolf::Do::Beside(true)), cx))))
                     // And a game of 掼蛋 (`guandan.rs`).
-                    .when(talk == Talk::Library && !self.home.listing && lib.guandan.as_ref().is_some_and(|table| table.away), |d| d.child(ui::ghost_button("guandan-show", Some("users"), None).tooltip(ui::tip(t("把掼蛋放回对话右边"))).on_click(self.on(Cmd::Guandan(crate::guandan::Do::Beside(true)), cx))))
+                    .when(talk == Talk::Library && !self.home.listing && lib.guandan.as_ref().is_some_and(|table| table.away), |d| d.child(ui::ghost_button("guandan-show", Some("users"), None).tooltip(ui::tip(t("把掼蛋放回对话旁边"))).on_click(self.on(Cmd::Guandan(crate::guandan::Do::Beside(true)), cx))))
                     // And the record of a check of its data (`audit.rs`).
                     .when(talk == Talk::Library && !self.home.listing && (lib.auditing.is_some() || lib.picturing.is_some()) && !lib.audit_desk.open, |d| d.child(ui::ghost_button("audit-show", Some("search-check"), None).tooltip(ui::tip(t("把核查记录放回对话右边"))).on_click(self.on(Cmd::Audit(crate::audit::Do::Beside(true)), cx))))
                     // A manuscript closed beside the conversation is a click away.
