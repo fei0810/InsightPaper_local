@@ -2279,6 +2279,8 @@ impl Workspace {
                 // `float` / `float:off`: the paper's conversation over its PDF, or beside it; `fold` / `fold:off` folds it up or opens it.
                 "float" => Some(Cmd::FloatChat(arg != "off")),
                 "fold" => Some(Cmd::FoldChat(arg != "off")),
+                // `follow:pin`, `unpin`, `fold`, `unfold`, `close`, `open`, `auto`: 助手's conversation floating over the other pages.
+                "follow" => crate::follow::Do::from_key(arg).map(Cmd::Follow),
                 // `pdfsplit:side`, `pdfsplit:stacked`, `pdfsplit:off`: the PDF on show twice, or once again.
                 "pdfsplit" => Some(Cmd::PdfSplit(match arg {
                     "side" => Split::Side,

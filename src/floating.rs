@@ -3,7 +3,8 @@
 //! that is moved by its title bar, sized by its bottom-right corner and
 //! folded up into a round button. It is the same `Chat` and the same input
 //! as beside the PDF; only where it is drawn differs. Where the window may
-//! stand is `wisp_core::floating`.
+//! stand is `wisp_core::floating`. The library's conversation floats over the
+//! other pages in the same window and button (`Over`, `follow.rs`).
 
 use crate::i18n::t;
 use crate::app::{Cmd, Tab, Talk, Workspace};
@@ -17,12 +18,21 @@ const PDF_BAR: f32 = 36.;
 const TITLE_H: f32 = 36.;
 const CORNER: f32 = 18.;
 
+/// Whose conversation floats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// A paper's, over its PDF.
+    Paper,
+    /// The library's, over a page that is not its own (`follow.rs`).
+    Page,
+}
+
 /// What the pointer holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {
     /// The title bar: the window moves.
     Title,
-    /// The bottom-right corner: the window grows or shrinks.
+    /// The corner it is sized by, the bottom right; the top left of the one that stands at the bottom right.
     Corner,
     /// The folded-up button: it moves once the pointer went far enough, else it is a click.
     Button,
@@ -34,6 +44,7 @@ pub enum Hold {
 #[derive(Clone, Copy, Debug)]
 pub struct Drag {
     pub hold: Hold,
+    over: Over,
     from: Point<Pixels>,
     rect: Rect,
     button: (f32, f32),
@@ -46,6 +57,16 @@ impl Drag {
     /// The PDF's floating tools are being moved.
     pub fn held_tools(&self) -> bool {
         self.hold == Hold::Tools && self.moved
+    }
+}
+
+impl Over {
+    /// What the ids of its window and button begin with.
+    fn name(self) -> &'static str {
+        match self {
+            Over::Paper => "float-chat",
+            Over::Page => "follow-chat",
+        }
     }
 }
 
@@ -77,7 +98,11 @@ impl Workspace {
         let over = if area.0 <= 0. || area.1 <= 0. {
             None
         } else if floating.folded {
-            Some(self.render_float_button(area, cx))
+            let chat = &lib.paper_chat;
+            // Something waits to be sent: the passages and pictures added while it was folded say so.
+            let waiting = !chat.quotes.is_empty() || !chat.attachments.is_empty();
+            let at = geo::button_at(floating.button, area);
+            Some(self.render_float_button(Over::Paper, at, chat.busy, waiting, cx))
         } else {
             Some(self.render_float_window(geo::shown(floating.rect, area), window, cx))
         };
@@ -91,26 +116,39 @@ impl Workspace {
 
     fn render_float_window(&mut self, rect: Rect, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let chat = self.render_chat(Talk::Paper, window, cx);
-        let held = self.lib.as_ref().and_then(|lib| lib.float_drag).map(|drag| drag.hold);
+        let title = if self.lib.as_ref().is_some_and(|lib| lib.talk_papers().len() > 1) { t("就这几篇文献提问") } else { t("就这篇文献提问") };
+        let buttons = vec![
+            ui::ghost_button("float-chat-dock", Some("panel-left"), Some(t("分栏").into())).h(text_px(26.)).text_size(text_px(12.)).on_click(self.on(Cmd::FloatChat(false), cx)).into_any_element(),
+            ui::ghost_button("float-chat-fold", Some("minus"), None).h(text_px(26.)).min_w(px(26.)).tooltip(ui::tip(t("收起成一个按钮，点它再展开"))).on_click(self.on(Cmd::FoldChat(true), cx)).into_any_element(),
+        ];
+        self.float_window(Over::Paper, rect, title, buttons, chat, cx)
+    }
+
+    /// The window a conversation floats in: the title bar it is moved by, with its buttons, the conversation, and the corner it is sized by.
+    pub(crate) fn float_window(&self, over: Over, rect: Rect, title: &'static str, buttons: Vec<AnyElement>, chat: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let name = over.name();
+        let id = |part: &str| SharedString::from(format!("{name}-{part}"));
+        let held = self.lib.as_ref().and_then(|lib| lib.float_drag).filter(|drag| drag.over == over).map(|drag| drag.hold);
         // The buttons of the title bar are not a place to take hold of it.
         let keep_press = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
+        let low = over == Over::Page;
         let title = div()
-            .id("float-chat-title")
+            .id(id("title"))
             .flex()
             .flex_none()
             .items_center()
             .gap(px(4.))
             .h(text_px(TITLE_H))
-            .pl(px(12.))
+            .pl(px(if low { 18. } else { 12. }))
             .pr(px(6.))
             .border_b_1()
             .border_color(Theme::line())
             .bg(Theme::bg_sunken())
             .cursor(if held == Some(Hold::Title) { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.float_press(Hold::Title, event.position, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| this.float_press(over, Hold::Title, event.position, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.float_release(window, cx)))
             .child(ui::icon("sparkle", 14., Theme::accent()))
-            .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text_secondary()).child(if self.lib.as_ref().is_some_and(|lib| lib.talk_papers().len() > 1) { t("就这几篇文献提问") } else { t("就这篇文献提问") }))
+            .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text_secondary()).child(title))
             .child(
                 div()
                     .flex()
@@ -118,25 +156,25 @@ impl Workspace {
                     .items_center()
                     .cursor_default()
                     .on_mouse_down(MouseButton::Left, keep_press)
-                    .child(ui::ghost_button("float-chat-dock", Some("panel-left"), Some(t("分栏").into())).h(text_px(26.)).text_size(text_px(12.)).on_click(self.on(Cmd::FloatChat(false), cx)))
-                    .child(ui::ghost_button("float-chat-fold", Some("minus"), None).h(text_px(26.)).min_w(px(26.)).tooltip(ui::tip(t("收起成一个按钮，点它再展开"))).on_click(self.on(Cmd::FoldChat(true), cx))),
+                    .children(buttons),
             );
         // The corner: two short strokes, as on any window that can be sized.
+        let stroke = if held == Some(Hold::Corner) { Theme::accent() } else { Theme::line_strong() };
+        let strokes = div().absolute().size(px(8.)).border_color(stroke);
         let corner = div()
-            .id("float-chat-corner")
+            .id(id("corner"))
             .absolute()
-            .right_0()
-            .bottom_0()
+            .map(|d| if low { d.left_0().top_0() } else { d.right_0().bottom_0() })
             .size(px(CORNER))
             .cursor(CursorStyle::ResizeUpLeftDownRight)
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.float_press(Hold::Corner, event.position, cx)
+                this.float_press(over, Hold::Corner, event.position, cx)
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.float_release(window, cx)))
-            .child(div().absolute().right(px(4.)).bottom(px(4.)).size(px(8.)).border_r_2().border_b_2().rounded_br(px(3.)).border_color(if held == Some(Hold::Corner) { Theme::accent() } else { Theme::line_strong() }));
+            .child(if low { strokes.left(px(4.)).top(px(4.)).border_l_2().border_t_2().rounded_tl(px(3.)) } else { strokes.right(px(4.)).bottom(px(4.)).border_r_2().border_b_2().rounded_br(px(3.)) });
         let frame = div()
-            .id("float-chat")
+            .id(name)
             .relative()
             .flex()
             .flex_col()
@@ -151,19 +189,17 @@ impl Workspace {
             .child(title)
             .child(div().flex().flex_col().flex_1().min_h_0().child(chat))
             .child(corner);
-        ui::fade_in("float-chat-in", div().absolute().left(px(rect.x)).top(px(rect.y)).w(px(rect.width)).h(px(rect.height)).rounded(px(12.)).shadow(theme::shadow_panel()).child(frame)).into_any_element()
+        ui::fade_in(id("in"), div().absolute().left(px(rect.x)).top(px(rect.y)).w(px(rect.width)).h(px(rect.height)).rounded(px(12.)).shadow(theme::shadow_panel()).child(frame)).into_any_element()
     }
 
-    /// The conversation folded up: a round button, moved by dragging, opened by a click.
-    fn render_float_button(&self, area: (f32, f32), cx: &mut Context<Self>) -> AnyElement {
-        let Some(lib) = self.lib.as_ref() else { return div().into_any_element() };
-        let (x, y) = geo::button_at(self.settings.floating.button, area);
-        let held = lib.float_drag.is_some_and(|drag| drag.hold == Hold::Button && drag.moved);
-        let busy = lib.paper_chat.busy;
-        // Something waits to be sent: the passages and pictures added while it was folded say so.
-        let waiting = !lib.paper_chat.quotes.is_empty() || !lib.paper_chat.attachments.is_empty();
+    /// A conversation folded up: a round button, moved by dragging, opened by a click.
+    /// `busy` turns a mark in it; `waiting` is a dot at its edge, for something in the conversation that wants the person.
+    pub(crate) fn render_float_button(&self, over: Over, (x, y): (f32, f32), busy: bool, waiting: bool, cx: &mut Context<Self>) -> AnyElement {
+        let name = over.name();
+        let id = |part: &str| SharedString::from(format!("{name}-{part}"));
+        let held = self.lib.as_ref().and_then(|lib| lib.float_drag).is_some_and(|drag| drag.over == over && drag.hold == Hold::Button && drag.moved);
         let button = div()
-            .id("float-chat-button")
+            .id(id("button"))
             .relative()
             .flex()
             .items_center()
@@ -174,12 +210,12 @@ impl Workspace {
             .cursor(if held { CursorStyle::ClosedHand } else { CursorStyle::PointingHand })
             .occlude()
             // The sparkle alone says an assistant, not that the conversation folded away is behind it (#446).
-            .when(!held, |d| d.tooltip(ui::tip(t("展开提问"))))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.float_press(Hold::Button, event.position, cx)))
+            .when(!held, |d| d.tooltip(ui::tip(if over == Over::Page { t("展开助手的对话") } else { t("展开提问") })))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| this.float_press(over, Hold::Button, event.position, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.float_release(window, cx)))
-            .child(if busy { ui::spinner("float-chat-busy", 20., Theme::on_accent()).into_any_element() } else { ui::icon("sparkle", 20., Theme::on_accent()).into_any_element() })
+            .child(if busy { ui::spinner(id("busy"), 20., Theme::on_accent()).into_any_element() } else { ui::icon("sparkle", 20., Theme::on_accent()).into_any_element() })
             .when(waiting, |d| d.child(div().absolute().top(px(2.)).right(px(2.)).size(px(12.)).rounded_full().border_2().border_color(Theme::accent()).bg(Theme::on_accent())));
-        ui::fade_in("float-chat-button-in", div().absolute().left(px(x)).top(px(y)).rounded_full().shadow(theme::shadow_panel()).child(button)).into_any_element()
+        ui::fade_in(id("button-in"), div().absolute().left(px(x)).top(px(y)).rounded_full().shadow(theme::shadow_panel()).child(button)).into_any_element()
     }
 
     /// While the window or the button is held, a layer over the whole window
@@ -213,11 +249,14 @@ impl Workspace {
         cx.notify();
     }
 
-    fn float_press(&mut self, hold: Hold, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let floating = &self.settings.floating;
+    fn float_press(&mut self, over: Over, hold: Hold, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let (rect, button) = match over {
+            Over::Paper => (geo::shown(self.settings.floating.rect, lib.float_area), geo::button_at(self.settings.floating.button, lib.float_area)),
+            Over::Page => (self.follow_rect(lib.follow.area), self.follow_button(lib.follow.area)),
+        };
         let Some(lib) = self.lib.as_mut() else { return };
-        let area = lib.float_area;
-        lib.float_drag = Some(Drag { hold, from: at, rect: geo::shown(floating.rect, area), button: geo::button_at(floating.button, area), tools: (0., 0.), moved: false });
+        lib.float_drag = Some(Drag { hold, over, from: at, rect, button, tools: (0., 0.), moved: false });
         cx.notify();
     }
 
@@ -235,7 +274,7 @@ impl Workspace {
             return self.save_settings(cx);
         }
         let tools = geo::tools_at(self.settings.pdf_tools_at, self.tools_area(cx));
-        self.float_press(Hold::Tools, event.position, cx);
+        self.float_press(Over::Paper, Hold::Tools, event.position, cx);
         if let Some(drag) = self.lib.as_mut().and_then(|lib| lib.float_drag.as_mut()) { drag.tools = tools }
     }
 
@@ -244,15 +283,16 @@ impl Workspace {
         let Some(mut drag) = lib.float_drag else { return };
         // Let go outside the window: the button is up by the time the pointer is back.
         if event.pressed_button != Some(MouseButton::Left) { return self.float_release(window, cx) }
-        let area = if drag.hold == Hold::Tools { self.tools_area(cx) } else { lib.float_area };
+        let area = if drag.hold == Hold::Tools { self.tools_area(cx) } else if drag.over == Over::Page { lib.follow.area } else { lib.float_area };
         let Some(lib) = self.lib.as_mut() else { return };
         let delta = (f32::from(event.position.x - drag.from.x), f32::from(event.position.y - drag.from.y));
         if !drag.moved && !geo::is_drag(delta) { return }
         drag.moved = true;
         lib.float_drag = Some(drag);
-        let floating = &mut self.settings.floating;
+        let floating = if drag.over == Over::Page { &mut self.settings.following } else { &mut self.settings.floating };
         match drag.hold {
             Hold::Title => floating.rect = Some(geo::moved(drag.rect, delta, area)),
+            Hold::Corner if drag.over == Over::Page => floating.rect = Some(geo::resized_up(drag.rect, delta, area)),
             Hold::Corner => floating.rect = Some(geo::resized(drag.rect, delta, area)),
             Hold::Button => floating.button = Some(geo::button_at(Some((drag.button.0 + delta.0, drag.button.1 + delta.1)), area)),
             // Its place is counted from the right edge: moving right brings it nearer.
@@ -265,7 +305,7 @@ impl Workspace {
     /// button pressed and let go without going anywhere opens the conversation.
     fn float_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.lib.as_mut().and_then(|lib| lib.float_drag.take()) else { return };
-        if drag.hold == Hold::Button && !drag.moved { return self.fold_chat(false, window, cx) }
+        if drag.hold == Hold::Button && !drag.moved { return if drag.over == Over::Page { self.run(Cmd::Follow(crate::follow::Do::Fold(false)), window, cx) } else { self.fold_chat(false, window, cx) } }
         if drag.moved { self.save_settings(cx) }
         cx.notify();
     }

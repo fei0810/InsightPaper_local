@@ -537,6 +537,8 @@ pub enum Cmd {
     FloatChat(bool),
     /// Fold the floating conversation into its button, or open it again.
     FoldChat(bool),
+    /// 助手's conversation floating over the other pages: pinned, folded, put away (`follow.rs`).
+    Follow(crate::follow::Do),
     /// A long section of the paper on show's 信息 opened or folded, for that paper (`folds.rs`).
     ToggleFold(crate::app::Fold),
     /// Show the selected paper's title and abstract translated, or stop showing it.
@@ -2041,6 +2043,7 @@ impl Workspace {
             }
             Cmd::FloatChat(on) => self.float_chat(on, window, cx),
             Cmd::FoldChat(fold) => self.fold_chat(fold, window, cx),
+            Cmd::Follow(what) => self.follow_do(what, window, cx),
             Cmd::PdfNext => {
                 let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) else { return };
                 // Three columns already, none of them the next page: nothing can come, and the way that is left is said.

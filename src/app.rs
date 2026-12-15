@@ -444,6 +444,8 @@ pub struct Library {
     pub float_drag: Option<crate::floating::Drag>,
     /// The size of the area the floating conversation keeps within, as last drawn.
     pub float_area: (f32, f32),
+    /// 助手's conversation floating over the pages that are not its own (follow.rs).
+    pub follow: crate::follow::Follow,
     /// A pane of the reading area while the pointer holds it by its head (carry.rs).
     pub carry: Option<crate::carry::Carry>,
     /// The conversation and the papers' panes as they were last drawn, which a pane carried changes places in (`render_detail`, `render_paper_area`).
@@ -765,6 +767,11 @@ impl Library {
         }
     }
 
+    /// The library's conversation can be read now: its page is on show, or it floats over another (follow.rs).
+    pub fn assistant_shown(&self) -> bool {
+        self.page == Page::Ask || self.follow.shown
+    }
+
     /// The conversation on show: a paper's where the paper is asked about (it stands over the page, or has the window),
     /// the library's on 助手, the one that writes on 写作 while the assistant leads there (`agent_writing`). None is
     /// where nothing is being talked over.
@@ -897,7 +904,7 @@ impl Library {
     /// The panel of the papers in scope is on show over the library's conversation.
     pub fn write_figures_shown(&self) -> bool {
         let chat = &self.library_chat;
-        self.page == Page::Ask && chat.materials_open && chat.history.is_none() && (chat.ctx.is_some() || chat.messages.is_empty() || self.info.draft)
+        self.assistant_shown() && chat.materials_open && chat.history.is_none() && (chat.ctx.is_some() || chat.messages.is_empty() || self.info.draft)
     }
 
     pub fn selected_paper(&self) -> Option<&Paper> {
@@ -1616,6 +1623,7 @@ impl Workspace {
             ask_drawn: false,
             float_drag: None,
             float_area: (0., 0.),
+            follow: Default::default(),
             immersed: Default::default(),
             handed: false,
             sat: Default::default(),
