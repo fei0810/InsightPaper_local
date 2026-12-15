@@ -40,10 +40,10 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 30 · Follow up</p>
     <h1>Several topics at once: work in the background, ask across libraries</h1>
-    <p class="lead">You have more than one topic on the go: plant single-cell transcriptomics and root hair development, each with a library of its own. In this tutorial one library's assistant screens its papers in the background while you work in the other, and it is done when you come back. Then, on the home page, you ask the assistant a question that spans both libraries: it looks in both, every source of its answer says which library it comes from, and a click takes you to that paper in that library. Last, you copy a paper both topics can use into the other library, and choose between appending and overwriting where that library already has the same paper. And when you remember a paper but not which library it went into, <kbd>⌘</kbd> + <kbd>K</kbd> on the home page looks through all of them at once. Nor do you have to go back to the home page: in a library’s assistant, type @ and the name of another library to have it look there, and say so when you want what it found copied over. To keep two libraries open at once, open another window.</p>
+    <p class="lead">You have more than one topic on the go: plant single-cell transcriptomics and root hair development, each with a library of its own. In this tutorial one library's assistant screens its papers in the background while you work in the other, and it is done when you come back. Then, on the home page, you ask the assistant a question that spans both libraries: it looks in both, every source of its answer says which library it comes from, and a click takes you to that paper in that library. Last, you copy a paper both topics can use into the other library, and choose between appending and overwriting where that library already has the same paper. And when you remember a paper but not which library it went into, <kbd>⌘</kbd> + <kbd>K</kbd> on the home page looks through all of them at once. Nor do you have to go back to the home page: in a library’s assistant, type @ and the name of another library to have it look there, and say so when you want what it found copied over. To keep two libraries open at once, open another window. And once there are many libraries: split a batch out of a wide library into a new one, put the home page’s libraries in groups, name a paper of another library in a question, and copy one over while writing.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>“<span lang="zh-CN">植物单细胞转录组</span>” (plant single-cell transcriptomics) has 40 papers waiting to be screened, “<span lang="zh-CN">根毛发育</span>” (root hair development) 30 papers just brought in from PubMed; do the two meet anywhere on root hairs? A root atlas on the single-cell side would serve the root hair side too.</dd></div>
-      <div><dt>Needs</dt><dd>Two libraries, and a model provider set up in “Settings › AI”.</dd></div>
+      <div><dt>Needs</dt><dd>Two libraries (five in sections 13 to 16), and a model provider set up in “Settings › AI”.</dd></div>
       <div><dt>Time</dt><dd>About 15 minutes, of which screening 40 papers took a little over a minute in the background.</dd></div>
     </dl>
   </header>
@@ -64,6 +64,10 @@
         <li><a href="#s10">Ask another library from inside one</a></li>
         <li><a href="#s11">Have the assistant copy them over</a></li>
         <li><a href="#s12">Open another window</a></li>
+        <li><a href="#s13">Split one out of a wide library</a></li>
+        <li><a href="#s14">Many libraries: groups on the home page</a></li>
+        <li><a href="#s15">Name a paper of another library in a question</a></li>
+        <li><a href="#s16">Writing with a paper of another library</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -138,12 +142,13 @@
         </figure>
 
         <p>Click the card “P2 (<span lang="zh-CN">根毛发育</span>)”: the window opens the root hair library with this paper's details on the right, Glucose-TOR Signaling Regulates Root Hair Elongation in Arabidopsis via the RHD6-RSL4 Transcriptional Cascade. The conversation stays under “Recent conversations” on the home page.</p>
+        <p>Since v0.39.0 a click on a source no longer takes the whole window away: a paper with a PDF opens in the reading window at the page cited, and the home page’s conversation stays where it is (see section 15). A paper with no PDF yet, as here, has the top of the window say which library it is in and that it has no PDF to read here, with “Open library” beside it; that button opens the paper in its library as above.</p>
         <p>“Recent conversations” lists more than the home page’s own: the conversations of every library on the shelf (with its assistant and with a single paper) are in it by time, each row saying which library and which paper, and a click opens that library at that conversation. The search box above the list looks through everything asked and answered in all of them, <code>root hair</code> for example: under each row found is the sentence that says it, with the words marked, and the conversation opens at that turn, with no scrolling up to find it.</p>
         <p>Since v0.27.0 the list holds the latest 10, and when there are more it ends with “See all N conversations”. That opens the page “All conversations”: at the left all of them, those of the home page and each library, to see only one of these; at the right the same search box, with “Newest first” or “Oldest first”. Open a conversation from here and the top left reads “← All conversations”. Click it to come back, with the library, the order and the words you searched for as you left them.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/libraries-07-source.jpg" width="1372" height="867" loading="lazy" alt="The root hair library open, with the Info tab of Glucose-TOR Signaling Regulates Root Hair Elongation in Arabidopsis via the RHD6-RSL4 Transcriptional Cascade on the right: authors, Plants (Basel, Switzerland) 15(17) · 2026 · Published, DOI and PMID, Unread, Pending, Linked, and the abstract below.">
-          <figcaption><b>Figure 7.</b> A click on a source card opens that paper in its library.</figcaption>
+          <figcaption><b>Figure 7.</b> That paper opened in its library (since v0.39.0, for a paper with no PDF, through “Open library” in the notice).</figcaption>
         </figure>
 
         <aside class="note warn"><b>Note</b>In a conversation of the home page, the other libraries are read-only: the assistant can list papers, search and read full texts and read marks, but not add tags, change a status or import papers; open that library to change it. The “Assistant” inside a library usually keeps to that library; to have it search another, see section 10.</aside>
@@ -228,10 +233,10 @@
 
         <figure class="shot">
           <img src="../../img/t/libraries-15-shelf-answer.jpg" width="1372" height="870" loading="lazy" alt="The root hair library’s assistant, its answer in Chinese in three groups: those that study root hairs or the root epidermis directly, [P32] Ryu et al. 2019, Plant Physiology, and [P38] Thibivilliers &amp; Libault 2021, Frontiers in Plant Science; those that touch the epidermis in passing, [P41] Farmer et al. 2021, [P35] Wang et al. 2021, [P37] Wang et al. 2023; and a supplement noting that the root hair library already has [P24] Cervantes-Perez et al. 2022. The last line offers to copy any of them over, with the window asking you first.">
-          <figcaption><b>Figure 15.</b> Asked from the root hair library about the single-cell one: the labels are that library’s papers, and a click opens them there.</figcaption>
+          <figcaption><b>Figure 15.</b> Asked from the root hair library about the single-cell one: the labels are that library’s papers, and a click opens them in the reading window.</figcaption>
         </figure>
         <p>The answer is grouped by how close each paper comes: two study root hairs or the root epidermis directly (Ryu 2019, which ran more than ten thousand Arabidopsis root cells through a droplet platform and analysed the epidermis on its own, and an opinion piece by Thibivilliers and Libault, 2021), three touch the epidermis in passing. It says it read only abstracts, since none of their full texts is stored there, and adds that the root hair library already has a related paper of its own (Cervantes-Perez 2022, on Medicago).</p>
-        <p>Labels such as [P32] are papers of the single-cell library: they can be read in full and cited as usual, and a click opens them in that library. A paper this library already has is marked in the answer.</p>
+        <p>Labels such as [P32] are papers of the single-cell library: they can be read in full and cited as usual. A click opens the paper in the reading window, the conversation staying where it is; where it has no PDF yet, a notice says which library it is in, with “Open library” beside it. A paper this library already has is marked in the answer.</p>
         <aside class="note"><b>Tip</b>Other libraries are read-only here: the assistant can search and read them but not tag papers or change a status there. To change something, open that library; to bring papers over, see the next section.</aside>
       </section>
 
@@ -258,19 +263,107 @@
         <p>A library is open in one window at a time. Here the first window had the single-cell library open; clicking that library on the home page of the second window did not open it there: by the feature notes, the window that has it comes to the front. Clicking the root hair library opened it in the second window. There is one set of settings: change it in one window and the others follow.</p>
       </section>
 
+      <section id="s13">
+        <h2><i>13</i>Split one out of a wide library</h2>
+        <p>Many libraries begin this way: the direction is not settled yet, so you make one library that takes in a lot and look at everything. Here “<span lang="zh-CN">植物根系（宽）</span>” (plant roots, wide) holds 115 papers on root tips, lateral roots, root hairs, hormones and responses to the environment. After a while, root hairs are what you want to follow on their own. One topic is one library, so they want a library of their own; and it need not start from nothing, since the papers, the inclusion criteria and the searches are already in the library at hand. Since v0.39.0, “New library from this one” takes them along.</p>
+        <p>First narrow “All papers” down to the batch you want: search, click a tag, add a filter. Here <code>root hair</code> in the search box leaves 30 papers in the list (“30 / 115” at the bottom). Press <kbd>⌘</kbd> + <kbd>K</kbd>, type a few letters of it and choose “New library from this one…”:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/libraries-18-derive-palette.jpg" width="1372" height="870" loading="lazy" alt="The wide root library, root hair in the search box, the list showing Developmental responses of roots to limited phosphate…, The peptide GOLVEN10 alters root development…, Root hair lifespan is antagonistically controlled… and more, with 30 of 115 shown at the bottom. The command palette is open above it with two rows: New library from this one… (chosen) and a full-text search for what was typed (the Chinese interface).">
+          <figcaption><b>Figure 18.</b> Thirty papers left in the list, and “New library from this one…” in the command palette.</figcaption>
+        </figure>
+
+        <p>You can also select a few papers and right-click to make a library of them; or right-click “Copy to library…” and choose “New library…” at the end of the places; on the home page, a library’s menu has “New library from this one…” too (Figure 20).</p>
+        <p>In the dialog, “Papers to take” already has “The 30 the list shows” chosen, with no paper to tick one by one; the other choices are all 115 (those the wide library excluded stay behind) and “No papers”. “Bring along” lists what the wide library has: here its “Inclusion criteria” and “Saved searches (2)”, which carry their queries and switches but not their runs or schedule; both are ticked. The topic starts as the wide library’s, to be narrowed to the new direction.</p>
+        <p>The sparkle beside the name has the model read these 30 papers’ titles, abstracts and tags (the first 40 at most) and put what they share into a name and a topic. Here it proposed “<span lang="zh-CN">植物根毛发育调控与环境适应</span>” (regulation of root hair development and environmental adaptation), and a topic saying what is collected (root hair fate, initiation, tip growth and lifespan; hormones, peptide signals, ROS/Ca²⁺/pH; responses to nutrients and stress; microbes; imaging), what is not (work on the main root, lateral roots or root architecture that does not touch root hairs), and that a few studies of lateral roots and root plasticity are mixed in. I shortened the name to “<span lang="zh-CN">根毛发育</span>” (root hair development):</p>
+
+        <figure class="shot">
+          <img src="../../img/t/libraries-19-derive-dialog.jpg" width="1372" height="870" loading="lazy" alt="The dialog New library from this one (the Chinese interface): a new library out of the wide root library, the two going their own ways afterwards. Name: 根毛发育, a sparkle at its right; Topic: the paragraph the model proposed, on root hairs in Arabidopsis, rice, legumes and others, ending with what is not collected. Papers to take: The 30 the list shows (chosen), all 115 (excluded ones stay behind), No papers, with a note that PDFs, marks, notes and conversations are copied and screening starts again at Pending. Bring along: Inclusion criteria and Saved searches (2), both ticked. Buttons Cancel and Create.">
+          <figcaption><b>Figure 19.</b> The 30 papers narrowed down, with the criteria and the searches; the model proposed the name and topic, and the name was shortened.</figcaption>
+        </figure>
+
+        <p>Click “Create”. The copying runs in the background, and a few seconds later the top of the window says the new library was made out of the wide one with 30 papers, waiting there to be judged, with “Open” beside it. The papers come as “Copy to library” brings them: PDFs, marks, notes and each paper’s conversations are copied; the screening decisions are not, and every paper starts at “Pending” in the new library, since they were judged against the wide library’s topic. The wide library does not change.</p>
+        <p>Back on the home page, the new library’s card has a line under its name, “From <span lang="zh-CN">植物根系（宽）</span>”; the wide library has a small fork and a 1 beside its count, whose tooltip lists the libraries made out of it (Figure 20). It is a record and nothing more: from then on each library has its own papers, criteria and searches, and a change on one side never reaches the other. Inside the new library, have the assistant draft searches for the new topic and set them to run on a schedule, and new papers in this direction come in by themselves.</p>
+      </section>
+
+      <section id="s14">
+        <h2><i>14</i>Many libraries: groups on the home page</h2>
+        <p>One topic to a library means more and more libraries. The home page here has five: two on roots, one single-cell, one on flowering time, one on large language models in research. Since v0.39.0 they can be put in groups. Right-click a library on the home page (or click its “⋯”) and choose “New group…”, give it a name, and the library is in the new group; another library goes in through “Move to “…”” in its menu, or by dragging its card onto the group’s heading. Here there are two groups, “<span lang="zh-CN">根系</span>” (roots) and “<span lang="zh-CN">方法与工具</span>” (methods and tools):</p>
+
+        <figure class="shot">
+          <img src="../../img/t/libraries-20-groups.jpg" width="1372" height="870" loading="lazy" alt="The home page (the Chinese interface). At the top, in no group, the flowering time library (20 papers) and the dashed card for a new library. Below, the heading 根系 · 3 libraries with three cards: the wide root library, 115 papers with a fork and 1 beside the count; the single-cell library; and 根毛发育, a line under its name saying it comes from the wide library, 30 papers. Last, a folded line 方法与工具 · 1 library. A context menu is open on the flowering time library: Open, edit name and topic, New library from this one…; Move to 根系, Move to 方法与工具, New group…; export with and without PDFs, Hide library, remove.">
+          <figcaption><b>Figure 20.</b> The roots group open, the methods group folded to one line; a library’s menu says which group it can go into.</figcaption>
+        </figure>
+
+        <p>Libraries in no group come first, as the page was before there were groups, with “New library” among them. Click a group’s heading and it folds to one line, “name · N libraries”; click again to open it, and the page remembers which. A group’s heading has “Rename…” and “Ungroup” on a right click: ungrouping only takes the group away, its libraries go back to the top, and “Undo” in the notice brings the group back. Drag one group’s heading onto another’s and they change places.</p>
+        <p>A group has a name and nothing else: no topic, no criteria, no assistant of its own. It only arranges the home page; every library in it stays a library of its own, and no folder moves. Elsewhere in the window where libraries are listed (the places to move or copy to, the command palette, all conversations) there are no groups, only the same order as the home page.</p>
+        <aside class="note"><b>Tip</b>Before a demo or a screenshot, libraries you would rather not show can be hidden: right-click one and choose “Hide library”, or type “hide” in the command palette, where each library has a row “Hide library: …” and Return leaves the palette open for the next. Once some are marked, the palette has “Show hidden libraries (N)”, and an eye appears at the top right of the home page: a click shows them all, another hides them again. While hidden, a library is in none of the window’s lists, and the assistant does not see it; the library itself does not change. It is no encryption: “Settings › Storage”, the <code>wisp</code> command line and paired phones still read it.</aside>
+      </section>
+
+      <section id="s15">
+        <h2><i>15</i>Name a paper of another library in a question</h2>
+        <p>In section 10 the assistant went looking in another library. When you already know which paper you mean, since v0.39.0 you can point at it, with nothing copied. Here, in the root hair library’s assistant, the question is about a root atlas in the single-cell library: write the question and end it with <code>@atlas</code>. The list shows papers of other libraries whose title, authors or year match, each with its library, authors and year at the right:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/libraries-21-at-paper.jpg" width="1372" height="870" loading="lazy" alt="The root hair library’s Assistant page (the Chinese interface). The box holds a question in Chinese, how this single-cell atlas tells root hair cells apart and whether that agrees with the root hair fate papers of this library, ending with @atlas. The list above it has seven rows, each a paper with, in grey at the right, 植物单细胞转录组 and its authors and year: A single-cell Arabidopsis root atlas reveals develo… (Shahan 2022, chosen), A large-scale integrated transcriptomic atlas for soyb… (Fan 2025), Single-cell transcriptome atlases of soybean root a…, A single-cell transcriptome atlas reveals the trajectory… (Yin 2024) and more; at the bottom the keys to choose with.">
+          <figcaption><b>Figure 21.</b> @ and a few letters list the papers of other libraries, each saying where it is.</figcaption>
+        </figure>
+
+        <p>Return takes the first row, and <code>@atlas</code> turns into “Shahan et al. 2022” in blue, as a paper of this library would. A bare <code>@</code> lists what it did before, no other library; where this library has matching papers too, those of other libraries come last, under “Papers in other libraries”, with two rows kept for them.</p>
+        <p>Send it. The assistant is given the paper’s title, authors, abstract and whether it has a full text, and is told which library it is in and that it is read-only there. Here it searched and read the paper’s full text section by section, answering in under a minute; the paper’s label is [P31]:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/libraries-22-elsewhere-answer.jpg" width="1372" height="870" loading="lazy" alt="The root hair library’s assistant (the Chinese interface): the question ending with Shahan 等 2022, then a line of tools: search full text ×3, read full text by section ×3, read full text, read paper. The answer in Chinese: root hair cells were not told apart by one marker but by three annotation methods together, and nothing contradicts this library’s root hair fate papers, though they meet only on gene names. It says the P31 full text it read is the 2020 bioRxiv preprint, so pages are the preprint’s. Three points quote English sentences cited as [P31 p.25], [P31 p.4] and [P31 p.27], then two from [P31 p.28]: a cell counted when two of the three methods agreed, and all cells were then annotated again against new references. A table comparing with this library begins at the bottom.">
+          <figcaption><b>Figure 22.</b> The [P31] the answer cites is the single-cell library’s paper; nothing was added to the root hair library.</figcaption>
+        </figure>
+
+        <p>The answer first says that the text it read is the bioRxiv preprint, so the pages are the preprint’s; then how the atlas tells root hair cells apart (three annotation methods, a label taken where two of them agree); last, a table against this library’s papers on root hair fate, saying plainly that this side has only abstracts, so the two meet on gene names alone. Its sources carry the other library’s name.</p>
+        <p>Click [P31 p.28 …]: the paper opens in the reading window, at page 28, and the main window stays on this conversation in the root hair library instead of being taken to the other one:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/libraries-23-reading-window.jpg" width="900" height="571" loading="lazy" alt="The reading window: its bar reads A single-cell Arabidopsis root atlas reveals developmental trajecto…, page 28 of 45, 106%, a folder icon and Main window at the right. A note at the top of the page says the citation gives only a page number and the page is marked (in Chinese); the text is the paragraph Combination of annotation methods: Final cell type annotations were assigned by combining information from the three annotation approaches…">
+          <figcaption><b>Figure 23.</b> The other library’s paper in the reading window, at the page cited.</figcaption>
+        </figure>
+
+        <p>To go to that library, click “Main window” at the top right of the reading window. Where the paper has no PDF yet, the top of the window says which library it is in, with “Open library” beside it. A paper of another library can be named this way in the home page’s assistant and in a single paper’s conversation too; not in Writing’s “Assistant writes”, as the next section says.</p>
+      </section>
+
+      <section id="s16">
+        <h2><i>16</i>Writing with a paper of another library</h2>
+        <p>A library is one library: “Assistant writes” on the Writing page uses this library’s papers only, has no tools for other libraries, and its <code>@</code> lists only this library. What a manuscript cites has to be this library’s first. When a paper of another library is wanted halfway through, since v0.39.0 you do not have to leave the Writing page: press <kbd>⌘</kbd> + <kbd>K</kbd> and choose “Copy a paper from another library…” (there while the shelf has another library), and the palette looks only in other libraries. Here, on the root hair library’s Writing page, <code>atlas</code>:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/libraries-24-copy-from.jpg" width="1372" height="870" loading="lazy" alt="The root hair library’s Writing page (the Chinese interface), the outline Abstract, Introduction (chosen), Methods, Results, Discussion at the left. The command palette above it holds atlas and twelve rows, each a paper with authors and year and its library’s name in that library’s colour: A single-cell Arabidopsis root atlas reveal… (Shahan, Rachel et al. 2022, 植物单细胞转录组, chosen), A large-scale integrated transcriptomic atlas… (Fan, Jingwei et al. 2025) and five more of the single-cell library; Comparative spatial transcriptomics reveals ro… (Zhong, Liyuan et al. 2025) and Advancing root developmental research through… (Minne, Max et al. 2022) of the wide root library.">
+          <figcaption><b>Figure 24.</b> “Copy a paper from another library…”: only other libraries, each row saying which.</figcaption>
+        </figure>
+
+        <p>A paper this library already has (the same record, or the same DOI) is not listed. Return on Shahan 2022 asks first: one paper copied here from the single-cell library, with its PDF, attachments, marks and notes, that library unchanged, and the paper’s authors, year and title. Click “Copy here”:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/libraries-25-copied.jpg" width="1372" height="870" loading="lazy" alt="The root hair library’s Writing page still, a notice at the top: copied from 植物单细胞转录组: “A single-cell Arabidopsis root atl…”, with Open beside it. The sentence finder at the right now reads one full text.">
+          <figcaption><b>Figure 25.</b> Still on the Writing page once it is copied; its full text is this library’s now, and the sentence finder reads one full text.</figcaption>
+        </figure>
+
+        <p>The page stays as it was; the notice says which paper came from which library, and “Open” opens it beside the page. It is this library’s paper now: in the list, under “Find citations” and under the <code>@</code> of “Assistant writes”, and the sentence finder reads its full text. It brings what “Copy to library…” brings; where this library has the same paper already (the same title, the same PDF), the dialog says so, and it is joined to the paper here.</p>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
           <li>While a library screens, extracts, finds full texts or translates, leave it and work elsewhere: it goes on in the background, and its results go into its own library.</li>
           <li>The home page's card and the bottom of another library's sidebar say how far it is, and a click goes back; when it is done, the top of the window says so.</li>
           <li>A question across libraries is asked on the home page: click “Ask my libraries”, or just say “look in my libraries for …”.</li>
-          <li>The source cards of the answer name each paper's library, and a click opens that paper there; the other libraries are read-only in that conversation.</li>
+          <li>The source cards of the answer name each paper's library; a click opens a paper with a PDF in the reading window, the conversation staying put, and one with no PDF through “Open library” in the notice. The other libraries are read-only in that conversation.</li>
           <li>A paper both topics can use: right-click, “Copy to library…”. The original stays as it is, the other library gets a copy whose screening starts at “Pending”, and from then on each side changes its own.</li>
           <li>Where the other library already has the same paper, the dialog asks first: “Append” keeps what is there and adds what is here, “Overwrite” lets this side win wherever both have something; neither adds a paper.</li>
           <li>A paper you remember but cannot place: go back to the home page, press ⌘K and type a few words; each row says which library it is in, and Return opens that paper there.</li>
           <li>A library’s own assistant can ask other libraries too: @ and the beginning of a name chooses one, @all chooses all of them, or say it in words; they are read-only from here.</li>
           <li>Say “copy these over” and the assistant puts up a card first; nothing is copied until you click “Allow”. A paper this library already has is joined to its entry, not overwritten.</li>
           <li>Two libraries open at once: “New window” (⌘⌥N). A library is open in one window at a time.</li>
+          <li>A direction to split out of a wide library: narrow the list to that batch, then ⌘K “New library from this one…”. Papers, criteria and searches go along, screening starts again, the wide library stays as it is; the sparkle has the model propose a name and topic.</li>
+          <li>Many libraries: groups on the home page, through “New group…” and “Move to “…”” in a library’s menu; a click on a heading folds it. A group only arranges the page. “Hide library” keeps a few out of sight for a demo.</li>
+          <li>A paper of another library in a question: @ and words of its title, the other libraries’ papers listed last; nothing is copied, and a click on its citation reads it in the reading window.</li>
+          <li>A paper of another library while writing: ⌘K “Copy a paper from another library…”, then cite it, without leaving the Writing page.</li>
           <li>Next: write the screening suggestions in, see “Confirm the screening decisions” in <a href="start.html#s6">Start from a topic</a>.</li>
           <li>To use one library together with your group, see <a href="share.html">Share one library with a group</a>.</li>
         </ul>
@@ -296,7 +389,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots come from one real run in November 2026 on macOS with v0.19.0, with the English interface; the Chinese page shows a run of its own with the Chinese interface, whose numbers differ. Screening used GPT-6.1 Sol and the question Claude Sonnet 5.5, both through a local gateway; the 30 root hair papers were fetched from PubMed that day. Sections 7 and 8 come from another run, on November 28, 2026 with v0.22.0 and the English interface: both libraries were fetched anew from PubMed, 40 single-cell studies of plant roots and 30 root hair studies, so the lists differ from the earlier sections; no model was used in them. Section 9 comes from yet another run, on December 7, 2026 with v0.33.0 and the Chinese interface, so its two pictures show Chinese: a set of demo libraries (28 papers in the single-cell library, 20 in the root hair one), and no model. Sections 10 to 12 come from a run on December 11, 2026 with v0.35.0 and the Chinese interface, so their pictures show Chinese and the question and answers are given here in English: both libraries fetched anew from PubMed, 30 papers each, and the question asked of claude/claude-sonnet-5-5 through a local gateway. Section 12 was tried by opening libraries in two windows, with no screenshot; the second display and the shortcut are described from the feature notes. A model judges and answers differently each time, so numbers and wording will differ when you follow along; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The screenshots come from one real run in November 2026 on macOS with v0.19.0, with the English interface; the Chinese page shows a run of its own with the Chinese interface, whose numbers differ. Screening used GPT-6.1 Sol and the question Claude Sonnet 5.5, both through a local gateway; the 30 root hair papers were fetched from PubMed that day. Sections 7 and 8 come from another run, on November 28, 2026 with v0.22.0 and the English interface: both libraries were fetched anew from PubMed, 40 single-cell studies of plant roots and 30 root hair studies, so the lists differ from the earlier sections; no model was used in them. Section 9 comes from yet another run, on December 7, 2026 with v0.33.0 and the Chinese interface, so its two pictures show Chinese: a set of demo libraries (28 papers in the single-cell library, 20 in the root hair one), and no model. Sections 10 to 12 come from a run on December 11, 2026 with v0.35.0 and the Chinese interface, so their pictures show Chinese and the question and answers are given here in English: both libraries fetched anew from PubMed, 30 papers each, and the question asked of claude/claude-sonnet-5-5 through a local gateway. Section 12 was tried by opening libraries in two windows, with no screenshot; the second display and the shortcut are described from the feature notes. A model judges and answers differently each time, so numbers and wording will differ when you follow along; the steps are the same. Sections 13 to 16 come from a run on December 15, 2026 with v0.39.0 and the Chinese interface, so their pictures show Chinese: five libraries fetched from PubMed that day (115 papers in the wide root library; 30 in the single-cell one, 5 of them with PDFs from the app’s own search for open full texts; 20 on flowering time; 15 on large language models), and the root hair library made out of the wide one in section 13. The proposed name and topic and the question of section 15 were asked of claude/claude-sonnet-5-5 through a local gateway. Figure 23 is the upper part of the reading window, turned to the page by the debugging script, so no sentence is marked in it; hiding libraries is described from the feature notes, with no screenshot.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation; check key numbers and conclusions against the original.</p>
     </div>
   </div>
