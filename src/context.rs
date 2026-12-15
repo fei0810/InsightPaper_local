@@ -5,6 +5,8 @@
 use crate::i18n::t;
 use crate::app::{Cmd, Library, MenuItem, MenuKind, Page, Tab, Talk, Workspace};
 use gpui::*;
+use std::collections::HashSet;
+use std::rc::Rc;
 use wisp_core::model::READINGS;
 
 /// A key that moves: in an open menu, else in the list of papers on show.
@@ -31,15 +33,40 @@ pub enum Nav {
     MarkRight,
 }
 
-/// The papers as lines to hand to somebody, one a paper (`wisp_core::citeline`): all the record says, or who, where
-/// and when.
-fn cite_items(papers: &[&wisp_core::model::Paper]) -> [MenuItem; 2] {
-    use wisp_core::citeline::{brief, full};
-    let lines = |line: fn(&wisp_core::model::Paper) -> String| papers.iter().map(|paper| line(paper)).collect::<Vec<_>>().join("\n");
-    [(t("复制完整引用"), lines(full)), (t("复制简短引用"), lines(brief))].map(|(label, text)| MenuItem { label: label.into(), checked: false, note: None, cmd: Cmd::CopyText(text) })
+/// What is copied of papers to hand to somebody: lines, one a paper (`wisp_core::citeline`), with all the record says or
+/// who, where and when; or their BibTeX.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CiteAs {
+    Full,
+    Brief,
+    Bibtex,
+}
+
+impl CiteAs {
+    fn text(self, papers: &[&wisp_core::model::Paper]) -> String {
+        use wisp_core::citeline::{brief, full};
+        let lines = |line: fn(&wisp_core::model::Paper) -> String| papers.iter().map(|paper| line(paper)).collect::<Vec<_>>().join("\n");
+        match self {
+            CiteAs::Full => lines(full),
+            CiteAs::Brief => lines(brief),
+            CiteAs::Bibtex => wisp_core::export::bibtex(papers),
+        }
+    }
+}
+
+/// The rows that copy the papers as lines. The text is written once a row is chosen (`Workspace::copy_cited`): a menu
+/// over a whole library opens without it.
+fn cite_items(ids: Rc<[String]>) -> [MenuItem; 2] {
+    [(t("复制完整引用"), CiteAs::Full), (t("复制简短引用"), CiteAs::Brief)].map(|(label, way)| MenuItem { label: label.into(), checked: false, note: None, cmd: Cmd::CopyCited(ids.clone(), way) })
 }
 
 impl Workspace {
+    /// The papers to the clipboard, as a row of their menu said.
+    pub(crate) fn copy_cited(&mut self, ids: &[String], way: CiteAs, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.lib.as_ref().map(|lib| way.text(&lib.papers_of(ids))) else { return };
+        self.run(Cmd::CopyText(text), window, cx);
+    }
+
     /// What a right click on something does: the menu of `kind`, where the pointer is.
     pub fn on_context(&self, kind: MenuKind, cx: &mut Context<Self>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -57,7 +84,8 @@ impl Workspace {
             let Some(lib) = this.lib.as_mut() else { return };
             let kind = if lib.marked.len() > 1 && lib.marked.contains(&id) {
                 // In the order of the list, whatever order they were marked in.
-                MenuKind::Papers(lib.shown.iter().map(|&i| lib.papers[i].id.clone()).filter(|id| lib.marked.contains(id)).collect())
+                let marked: HashSet<&str> = lib.marked.iter().map(String::as_str).collect();
+                MenuKind::Papers(lib.shown.iter().map(|&i| &lib.papers[i].id).filter(|id| marked.contains(id.as_str())).cloned().collect())
             } else {
                 if !lib.marked.contains(&id) { lib.marked.clear() }
                 MenuKind::Paper(id.clone())
@@ -248,8 +276,9 @@ impl Workspace {
                 breaks.push(items.len());
                 items.push(item(t("复制题目"), Cmd::CopyText(p.title.clone())));
                 if !p.doi.is_empty() { items.push(item(t("复制 DOI"), Cmd::CopyText(p.doi.clone()))) }
-                items.extend(cite_items(&[p]));
-                items.push(item(t("复制 BibTeX"), Cmd::CopyText(wisp_core::export::bibtex(&[p]))));
+                let one: Rc<[String]> = Rc::new([id.clone()]);
+                items.extend(cite_items(one.clone()));
+                items.push(item(t("复制 BibTeX"), Cmd::CopyCited(one, CiteAs::Bibtex)));
                 if !p.link().is_empty() { items.push(item(t("打开网页"), Cmd::OpenLink(id.clone()))) }
                 if let Some(file) = pdf { items.push(item(reveal_label(), Cmd::RevealFile(file.id.clone()))) }
 
@@ -264,7 +293,7 @@ impl Workspace {
                 }
                 items.push(MenuItem { label: t("移到回收站").into(), checked: false, note: Some(crate::shortcuts::pretty("secondary-backspace").into()), cmd: Cmd::TrashPaper(id.clone()) });
             }
-            MenuKind::PaperCite(id) => items.extend(lib.paper(id).into_iter().flat_map(|p| cite_items(&[p]))),
+            MenuKind::PaperCite(id) => if lib.paper(id).is_some() { items.extend(cite_items(Rc::new([id.clone()]))) },
             // The 信息 tab's ⋯ (detail.rs): the paper's filing and removing, by the names and notes of the menu above.
             MenuKind::PaperMore(id) => {
                 if lib.paper(id).is_none() { return (items, breaks) }
@@ -281,7 +310,7 @@ impl Workspace {
                 items.push(MenuItem { label: t("移到回收站").into(), checked: false, note: Some(crate::shortcuts::pretty("secondary-backspace").into()), cmd: Cmd::TrashPaper(id.clone()) });
             }
             MenuKind::Papers(ids) => {
-                let papers: Vec<&wisp_core::model::Paper> = ids.iter().filter_map(|id| lib.paper(id)).collect();
+                let papers = lib.papers_of(ids);
                 if papers.is_empty() { return (items, breaks) }
                 let count = papers.len();
                 items.push(item(&tf!("就这 {count} 篇提问", "Ask about these {count} papers"), Cmd::AskPapers(ids.clone())));
@@ -298,7 +327,8 @@ impl Workspace {
                 items.push(item(t("管理标签…"), Cmd::TagPapers(ids.clone())));
                 if self.can_file(ids) { items.push(item(t("归入已有文献…"), Cmd::AskFileInto(ids.clone()))) }
                 // Those without a PDF that have a number to be looked up by.
-                let lacking: Vec<String> = papers.iter().filter(|p| lib.pdf_file(&p.id).is_none() && wisp_core::openaccess::lookable(p)).map(|p| p.id.clone()).collect();
+                let with_pdf: HashSet<&str> = lib.files.iter().filter(|f| f.format == "pdf").map(|f| f.paper_id.as_str()).collect();
+                let lacking: Vec<String> = papers.iter().filter(|p| !with_pdf.contains(p.id.as_str()) && wisp_core::openaccess::lookable(p)).map(|p| p.id.clone()).collect();
                 if !lacking.is_empty() { items.push(MenuItem { label: t("查找开放全文").into(), checked: false, note: Some(tf!("{} 篇缺 PDF", "{} missing PDFs", lacking.len()).into()), cmd: Cmd::FindPdfsOf(lacking) }) }
                 // Those without an abstract or a number: their records looked up, and a table to go over (批量补全).
                 let wanting: Vec<String> = papers.iter().filter(|p| crate::complete_many::wanting(p)).map(|p| p.id.clone()).collect();
@@ -312,8 +342,9 @@ impl Workspace {
 
                 breaks.push(items.len());
                 items.push(item(t("复制题目"), Cmd::CopyText(papers.iter().map(|p| p.title.as_str()).collect::<Vec<_>>().join("\n"))));
-                items.extend(cite_items(&papers));
-                items.push(item(t("复制 BibTeX"), Cmd::CopyText(wisp_core::export::bibtex(&papers))));
+                let all: Rc<[String]> = ids.as_slice().into();
+                items.extend(cite_items(all.clone()));
+                items.push(item(t("复制 BibTeX"), Cmd::CopyCited(all, CiteAs::Bibtex)));
 
                 breaks.push(items.len());
                 if !self.move_targets().is_empty() { items.push(item(&tn!("把 {n} 篇移到文献库…", "Move {n} to library…", count, "paper"), Cmd::AskMovePapers(ids.clone()))) }

@@ -72,6 +72,7 @@ pub enum Do {
 
 /// How many words of a title the rows' filter matched: every word typed is in it.
 fn has_words(title: &str, words: &[String]) -> bool {
+    if words.is_empty() { return true }
     let title = title.to_lowercase();
     words.iter().all(|word| title.contains(word.as_str()))
 }
@@ -169,7 +170,7 @@ impl Workspace {
         self.load_title_translations();
         let prompt = ai::translation_prompt(&self.settings.translation_prompt);
         let Some(lib) = self.lib.as_ref() else { return };
-        let wanted: Vec<String> = ids.iter().filter(|id| lib.paper(id).is_some_and(|paper| !paper.title.trim().is_empty() && lib.title_translation(paper, prompt).is_none())).cloned().collect();
+        let wanted: Vec<String> = lib.papers_of(&ids).into_iter().filter(|paper| !paper.title.trim().is_empty() && lib.title_translation(paper, prompt).is_none()).map(|paper| paper.id.clone()).collect();
         if !wanted.is_empty() {
             if let Some(missing) = self.settings.profile_for_or_default(Task::Translate).missing() {
                 return self.fail(tf!("翻译题目需要一个模型服务（{}）。在设置 › AI 里配置后再试。", "Translating titles needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
@@ -193,7 +194,7 @@ impl Workspace {
     fn titles_decide(&mut self, status: &str, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.title_ids(cx);
         let Some(lib) = self.lib.as_ref() else { return };
-        let ticked: Vec<&Paper> = ids.iter().filter(|id| lib.screen.titles.ticked.contains(*id)).filter_map(|id| lib.paper(id)).collect();
+        let ticked: Vec<&Paper> = lib.papers_of(&ids).into_iter().filter(|paper| lib.screen.titles.ticked.contains(&paper.id)).collect();
         if ticked.is_empty() { return }
         let decisions: Vec<_> = ticked.iter().map(|paper| crate::screen_record::decision(paper, status, &screening::reason_for(paper, lib.current_suggestion(&paper.id), status))).collect();
         let counts = screening::tally(decisions.iter().map(|d| d.status.as_str()));
@@ -291,7 +292,7 @@ impl Workspace {
         let lib = self.lib.as_ref().unwrap();
         let titles = &lib.screen.titles;
         let rows = lib.title_rows(&words);
-        let waiting = lib.screen_queue().iter().filter(|p| p.screening == "pending").count();
+        let waiting = lib.standing().pending;
         let ticked = rows.iter().filter(|p| titles.ticked.contains(&p.id)).count();
         let narrow = width < 620.;
 

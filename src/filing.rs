@@ -9,6 +9,7 @@ use crate::input::InputEvent;
 use crate::theme::{Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
+use std::collections::HashSet;
 use wisp_core::filter;
 
 /// How many papers the dialog draws: the box over them narrows a longer list.
@@ -24,7 +25,8 @@ impl Workspace {
     /// Whether these papers can be filed under another: each has a file, and another paper is there to take them.
     pub(crate) fn can_file(&self, papers: &[String]) -> bool {
         let Some(lib) = &self.lib else { return false };
-        lib.papers.len() > papers.len() && papers.iter().all(|id| lib.files.iter().any(|f| &f.paper_id == id))
+        let filed: HashSet<&str> = lib.files.iter().map(|f| f.paper_id.as_str()).collect();
+        lib.papers.len() > papers.len() && papers.iter().all(|id| filed.contains(id.as_str()))
     }
 
     /// The papers the dialog offers, in the order of the library (the newest first): every paper but those

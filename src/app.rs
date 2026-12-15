@@ -853,6 +853,14 @@ impl Library {
         self.papers.iter().chain(&self.inbox).find(|p| p.id == id)
     }
 
+    /// The papers of these ids, in their order; one that is gone is left out. For many of them: `paper` goes through
+    /// the library once for each, which for all of a library of thousands is tens of millions of ids compared.
+    pub fn papers_of(&self, ids: &[String]) -> Vec<&Paper> {
+        if ids.len() < 8 { return ids.iter().filter_map(|id| self.paper(id)).collect() }
+        let held: HashMap<&str, &Paper> = self.screenable().map(|p| (p.id.as_str(), p)).collect();
+        ids.iter().filter_map(|id| held.get(id.as_str()).copied()).collect()
+    }
+
     /// Whether a paper waits in the inbox of the search that brought it in.
     pub fn in_inbox(&self, id: &str) -> bool {
         self.inbox_from.contains_key(id)
@@ -1024,6 +1032,7 @@ impl Library {
         self.elsewhere.stale = true;
         self.references.stale = true;
         self.cite_checks.stale = true;
+        self.standing_changed();
         self.note_links = self.store.note_links()?;
         self.obsidian_links = self.store.obsidian_links()?;
         self.papers = self.store.list_papers()?;

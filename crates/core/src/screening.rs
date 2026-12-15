@@ -53,10 +53,10 @@ pub const ORDERS: [(&str, &str); 3] = [("", "按助手的建议"), ("year-desc",
 /// The queue in the order asked for. By year, the papers of one year stay as the queue had them (the
 /// suggested ones first), and a paper without a year comes last either way: it is not the newest, nor the
 /// oldest. A key no build knows leaves the queue as it is.
-pub fn in_order<'a>(mut queue: Vec<&'a Paper>, order: &str) -> Vec<&'a Paper> {
+fn in_order<T>(mut queue: Vec<T>, order: &str, year: impl Fn(&T) -> Option<i32>) -> Vec<T> {
     match order {
-        "year-desc" => queue.sort_by_key(|p| (p.year.is_none(), std::cmp::Reverse(p.year))),
-        "year-asc" => queue.sort_by_key(|p| (p.year.is_none(), p.year)),
+        "year-desc" => queue.sort_by_key(|p| (year(p).is_none(), std::cmp::Reverse(year(p)))),
+        "year-asc" => queue.sort_by_key(|p| (year(p).is_none(), year(p))),
         _ => {}
     }
     queue
@@ -83,6 +83,13 @@ pub fn rechecking(paper: &Paper, suggestion: Option<&Suggestion>, goal: &str) ->
 /// instead (`order`, `LibraryInfo::screen_order`). Every face of 筛选 follows it, and so does a phone's
 /// (`tools::screening_queue`). `papers` is what 筛选 decides on: the library's and those waiting in the inbox.
 pub fn queue<'a>(papers: impl Iterator<Item = &'a Paper>, suggestions: &HashMap<String, Suggestion>, goal: &str, order: &str) -> Vec<&'a Paper> {
+    let papers: Vec<&Paper> = papers.collect();
+    places(&papers, suggestions, goal, order).into_iter().map(|at| papers[at]).collect()
+}
+
+/// `queue` as places in `papers`, which a window keeps from one frame to the next (`Standing`). What a paper ranks by is
+/// looked up once for each, not with every comparison: a queue can hold thousands.
+fn places(papers: &[&Paper], suggestions: &HashMap<String, Suggestion>, goal: &str, order: &str) -> Vec<usize> {
     let rank = |p: &Paper| {
         let suggestion = suggestions.get(&p.id);
         let sure = -suggestion.and_then(|s| s.confidence).unwrap_or(0.);
@@ -93,10 +100,60 @@ pub fn queue<'a>(papers: impl Iterator<Item = &'a Paper>, suggestions: &HashMap<
             verdict => (SCREENINGS.iter().position(|(key, _)| *key == verdict).unwrap_or(9), sure),
         }
     };
-    let mut queue: Vec<&Paper> = papers.filter(|p| p.screening == "pending" || rechecking(p, suggestions.get(&p.id), goal)).collect();
+    let mut queue: Vec<((usize, f64), usize)> = papers.iter().enumerate().filter(|(_, p)| p.screening == "pending" || rechecking(p, suggestions.get(&p.id), goal)).map(|(at, p)| (rank(p), at)).collect();
     // Stable: within a group the library's own order holds.
-    queue.sort_by(|a, b| rank(a).partial_cmp(&rank(b)).unwrap_or(std::cmp::Ordering::Equal));
-    in_order(queue, order)
+    queue.sort_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    in_order(queue.into_iter().map(|(_, at)| at).collect(), order, |at| papers[*at].year)
+}
+
+/// 筛选's queue and what its page counts, worked out together in one pass: the window keeps it until the papers, the
+/// suggestions, the goal or the order change (`Library::standing`), and a frame only reads it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Standing {
+    /// The queue (`queue`), as places in the papers it was made of.
+    pub queue: Vec<usize>,
+    /// How many of the queue are in each part of it (`group`), the empty parts left out: a suggested verdict each, in
+    /// the order of `SCREENINGS`, then `differs`, `stale` and `none`.
+    pub parts: Vec<(&'static str, usize)>,
+    /// The papers waiting for a decision, and those of them with a suggestion for the goal as it is now.
+    pub pending: usize,
+    pub suggested: usize,
+    /// The decided papers without a suggestion for the goal as it is now, and the included ones among them.
+    pub unchecked: usize,
+    pub narrowing: usize,
+    /// The suggestions of the queue that can be confirmed, by verdict in the order of `SCREENINGS`.
+    pub confirmable: [usize; 4],
+}
+
+impl Standing {
+    pub fn of(papers: &[&Paper], suggestions: &HashMap<String, Suggestion>, goal: &str, order: &str) -> Standing {
+        let mut standing = Standing { queue: places(papers, suggestions, goal, order), ..Default::default() };
+        for paper in papers.iter().filter(|p| p.screening != "pending" && !suggestions.get(&p.id).is_some_and(|s| s.made_for(goal))) {
+            standing.unchecked += 1;
+            if paper.screening == "included" { standing.narrowing += 1 }
+        }
+        let keys = || SCREENINGS.iter().map(|(key, _)| *key).filter(|key| *key != "pending").chain(["differs", "stale", "none"]);
+        let mut counts: Vec<(&'static str, usize)> = keys().map(|key| (key, 0)).collect();
+        for paper in standing.queue.iter().map(|&at| papers[at]) {
+            let suggestion = suggestions.get(&paper.id);
+            let group = group(paper, suggestion, goal);
+            if let Some(part) = counts.iter_mut().find(|(key, _)| *key == group) { part.1 += 1 }
+            let current = suggestion.filter(|s| s.made_for(goal));
+            if paper.screening == "pending" {
+                standing.pending += 1;
+                if current.is_some() { standing.suggested += 1 }
+            }
+            if let Some(at) = current.and_then(|s| SCREENINGS.iter().position(|(key, _)| *key == s.verdict)) { standing.confirmable[at] += 1 }
+        }
+        counts.retain(|(_, count)| *count > 0);
+        standing.parts = counts;
+        standing
+    }
+
+    /// How many of the queue are in this part of it.
+    pub fn part(&self, key: &str) -> usize {
+        self.parts.iter().find(|(part, _)| *part == key).map_or(0, |(_, count)| *count)
+    }
 }
 
 /// What a paper was before a decision, so the decision can be taken back (`screening_record`).
@@ -320,11 +377,43 @@ mod tests {
     fn the_queue_by_year_keeps_its_own_order_within_one() {
         let year = |id: &str, year: Option<i32>| Paper { year, ..paper(id, "pending") };
         let papers = [year("a", Some(2021)), year("b", None), year("c", Some(2024)), year("d", Some(2021)), year("e", Some(2019))];
-        let ids = |order: &str| in_order(papers.iter().collect(), order).iter().map(|p| p.id.as_str()).collect::<String>();
+        let ids = |order: &str| in_order(papers.iter().collect(), order, |p: &&Paper| p.year).iter().map(|p| p.id.as_str()).collect::<String>();
         assert_eq!((ids(""), ids("year-desc"), ids("year-asc"), ids("impact-desc")), ("abcde".into(), "cadeb".into(), "eadcb".into(), "abcde".into()));
         // Every order has a key of its own, and the first is the queue as it is made.
         assert_eq!(ORDERS[0].0, "");
         assert_eq!(ORDERS.iter().map(|(key, _)| *key).collect::<BTreeSet<_>>().len(), ORDERS.len());
+    }
+
+    /// What the page counts is what going through the queue says, whatever the papers and the suggestions are.
+    #[test]
+    fn the_standing_counts_what_the_queue_holds() {
+        let goal = "plants";
+        let mut papers = vec![];
+        let mut suggestions = HashMap::new();
+        for n in 0..60 {
+            let id = format!("p{n:02}");
+            papers.push(Paper { year: (n % 7 > 0).then_some(2020 + n % 5), reviewed_at: "2026-01-02".into(), ..paper(&id, SCREENINGS[(n % 4) as usize].0) });
+            if n % 3 == 0 { continue }
+            let criteria = Some(if n % 5 == 0 { "animals" } else { goal }.to_string());
+            let made = if n % 11 == 0 { "2026-01-01" } else { "2026-01-03" };
+            suggestions.insert(id.clone(), Suggestion { criteria, created_at: made.into(), ..suggestion(&id, SCREENINGS[(n % 3) as usize + 1].0, f64::from(n % 10) / 10.) });
+        }
+        let all: Vec<&Paper> = papers.iter().collect();
+        let now = |p: &Paper| suggestions.get(&p.id).filter(|s| s.made_for(goal));
+        for order in ["", "year-desc", "year-asc"] {
+            let standing = Standing::of(&all, &suggestions, goal, order);
+            let queue = queue(papers.iter(), &suggestions, goal, order);
+            assert_eq!(standing.queue.iter().map(|&at| &papers[at].id).collect::<Vec<_>>(), queue.iter().map(|p| &p.id).collect::<Vec<_>>());
+            assert_eq!(standing.pending, queue.iter().filter(|p| p.screening == "pending").count());
+            assert_eq!(standing.suggested, queue.iter().filter(|p| p.screening == "pending" && now(p).is_some()).count());
+            assert_eq!(standing.unchecked, papers.iter().filter(|p| p.screening != "pending" && now(p).is_none()).count());
+            assert_eq!(standing.narrowing, papers.iter().filter(|p| p.screening == "included" && now(p).is_none()).count());
+            assert_eq!(standing.parts.iter().map(|(_, count)| count).sum::<usize>(), queue.len());
+            for (key, count) in &standing.parts { assert_eq!(*count, queue.iter().filter(|p| group(p, suggestions.get(&p.id), goal) == *key).count(), "{key}") }
+            assert!(["differs", "stale", "none"].iter().all(|key| standing.part(key) > 0) && standing.part("pending") == 0);
+            for (n, (verdict, _)) in SCREENINGS.iter().enumerate() { assert_eq!(standing.confirmable[n], queue.iter().filter(|p| now(p).is_some_and(|s| s.verdict == *verdict)).count(), "{verdict}") }
+        }
+        assert_eq!(Standing::of(&[], &suggestions, goal, ""), Standing::default());
     }
 
     #[test]
