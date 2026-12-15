@@ -810,7 +810,7 @@ impl Workspace {
         let Some(pin) = lib.pins.get(n) else { return div().into_any_element() };
         let (paper, view) = (pin.paper.clone(), pin.view.clone());
         let title = lib.paper(&paper).map_or(String::new(), |p| ui::one_line(&p.title));
-        let library_chat = lib.page == crate::app::Page::Ask;
+        let library_chat = lib.assistant_shown();
         view.update(cx, |pdf, _| {
             pdf.set_width(width);
             pdf.library_chat = library_chat;
@@ -898,7 +898,7 @@ impl Workspace {
         // 朗读 or 播客: how the reading of this file stands, while it is read.
         let aloud = lib.playing_here(&file_id).and_then(|kind| Some((kind, lib.aloud_shown.clone()?)));
         // With the library's conversation on show as well, a selection can go to either.
-        let library_chat = lib.page == crate::app::Page::Ask;
+        let library_chat = lib.assistant_shown();
         // Another file of the paper in the other half: each half is a viewer of its own, drawn in its place
         // whichever is worked in.
         // 图库 is one file's figures: the other half waits with the pages.

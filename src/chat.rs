@@ -1114,6 +1114,9 @@ impl Workspace {
         let side = talk.side();
         // A conversation of the home page not yet made a library: its title, what it has kept, and the way to make it one (`draft.rs`).
         let draft = talk == Talk::Library && lib.info.draft;
+        // The library's conversation on its own page. Floating over another (`follow.rs`), the bar of its window has its name,
+        // and what would open a column beside it has no page to stand in.
+        let own_page = talk == Talk::Library && !lib.follow.shown;
 
         // The papers in scope that have a PDF no text came of: said, so that nobody takes them for read.
         let in_scope = if talk == Talk::Write { lib.papers.iter().collect() } else { lib.scope_papers() };
@@ -1270,8 +1273,8 @@ impl Workspace {
         // is whole on hover), and what comes after: the icons that bring back what was put away beside the
         // conversation, and in a conversation not yet a library the way to make it one. The count of the questions
         // has its place before there is one, or the head would change its look with the second question.
-        let title = if talk == Talk::Paper && !listing { 40. } else { 96. };
-        let after = if draft { 170. } else if talk == Talk::Library { 32. } else { 0. };
+        let title = if (talk == Talk::Paper || talk == Talk::Library && !own_page) && !listing { 40. } else { 96. };
+        let after = if draft { 170. } else if own_page { 64. } else { 0. };
         let counted = worded.iter().any(|button| button.counts);
         let to_come = if listing || counted { 0. } else { 50. };
         let needed = 32. + f32::from(text_px(title)) + worded.iter().map(|button| button.width(false, window) + 4.).sum::<f32>() + to_come + after + HEAD_SPARE;
@@ -1285,7 +1288,7 @@ impl Workspace {
             .child(
                 ui::column_head()
                     // The paper's conversation sits under the paper's own header: one line is enough there.
-                    .when(talk == Talk::Paper && !listing, |d| d.h(text_px(40.)))
+                    .when((talk == Talk::Paper || talk == Talk::Library && !own_page) && !listing, |d| d.h(text_px(40.)))
                     .child(
                         div()
                             .flex()
@@ -1296,7 +1299,7 @@ impl Workspace {
                             // Beside the manuscript it writes the conversation is a pane of 写作's row (write_row.rs), and beside a canvas or a report
                             // a pane of that page's (`render_explore_page`, `render_beside_conversation`): held by the same line.
                             .map(|d| if talk == Talk::Paper && lib.row.chat.is_some() { self.held_by(d.h_full().justify_center(), crate::carry::Held::Chat, true, cx) } else if matches!(talk, Talk::Write | Talk::Library) && self.carries(&crate::carry::Held::Pane("chat")) { self.held_by(d.h_full().justify_center(), crate::carry::Held::Pane("chat"), true, cx) } else { d })
-                            .when(talk == Talk::Library, |d| d.child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(if draft { ui::one_line(&lib.info.name) } else if every { t("全部历史对话").to_string() } else if listing { t("助手的历史对话").to_string() } else { t("助手").to_string() })))
+                            .when(talk == Talk::Library && (own_page || listing), |d| d.child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(if draft { ui::one_line(&lib.info.name) } else if every { t("全部历史对话").to_string() } else if listing { t("助手的历史对话").to_string() } else { t("助手").to_string() })))
                             .when(talk == Talk::Write, |d| d.child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(if listing { t("这份稿件的历史对话") } else { t("助手写") })))
                             // The paper's panel has its title above; its history says whose it is.
                             .when(talk == Talk::Paper && listing, |d| d.child(div().truncate().font_weight(FontWeight::MEDIUM).child(if every { t("全部历史对话") } else if several > 1 { t("这几篇文献的历史对话") } else { t("这篇文献的历史对话") })))
@@ -1312,20 +1315,22 @@ impl Workspace {
                             })),
                     )
                     .children(worded.into_iter().map(|button| button.draw(bare)))
+                    // Pinned, the conversation comes along to the other pages, at work or not (`follow.rs`). Over one of them the window's own bar has the pin.
+                    .when(own_page && !draft, |d| d.child(self.follow_pin("chat-pin", cx)))
                     // So is a canvas closed beside it (`explore.rs`), in a conversation or in a library's 助手.
-                    .when(talk == Talk::Library && !self.home.listing && lib.exploring.as_ref().is_some_and(|ex| ex.away), |d| d.child(ui::ghost_button("explore-show", Some("git-branch"), None).tooltip(ui::tip(t("把探索的画布放回对话旁边"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Show(true)), cx))))
+                    .when(own_page && !self.home.listing && lib.exploring.as_ref().is_some_and(|ex| ex.away), |d| d.child(ui::ghost_button("explore-show", Some("git-branch"), None).tooltip(ui::tip(t("把探索的画布放回对话旁边"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Show(true)), cx))))
                     // With none, where one begins (`explore_library.rs`): a library has its own way into 探索.
-                    .when(talk == Talk::Library && !listing && !draft && lib.exploring.is_none() && lib.explore_side.start.is_none(), |d| d.child(ui::ghost_button("explore-start", Some("git-branch"), None).tooltip(ui::tip(t("探索一个方向：从这个文献库出发"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Start(vec![])), cx))))
+                    .when(own_page && !listing && !draft && lib.exploring.is_none() && lib.explore_side.start.is_none(), |d| d.child(ui::ghost_button("explore-start", Some("git-branch"), None).tooltip(ui::tip(t("探索一个方向：从这个文献库出发"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Start(vec![])), cx))))
                     // And the report of a review (`referee.rs`).
-                    .when(talk == Talk::Library && !self.home.listing && lib.refereeing.as_ref().is_some_and(|rv| rv.away), |d| d.child(ui::ghost_button("referee-show", Some("scan-text"), None).tooltip(ui::tip(t("把审稿报告放回对话旁边"))).on_click(self.on(Cmd::Referee(crate::referee::Do::Beside(true)), cx))))
+                    .when(own_page && !self.home.listing && lib.refereeing.as_ref().is_some_and(|rv| rv.away), |d| d.child(ui::ghost_button("referee-show", Some("scan-text"), None).tooltip(ui::tip(t("把审稿报告放回对话旁边"))).on_click(self.on(Cmd::Referee(crate::referee::Do::Beside(true)), cx))))
                     // And a talk at the round table (`roundtable.rs`).
-                    .when(talk == Talk::Library && !self.home.listing && lib.roundtable.as_ref().is_some_and(|rt| rt.away), |d| d.child(ui::ghost_button("roundtable-show", Some("users"), None).tooltip(ui::tip(t("把圆桌放回对话旁边"))).on_click(self.on(Cmd::Roundtable(crate::roundtable::Do::Beside(true)), cx))))
+                    .when(own_page && !self.home.listing && lib.roundtable.as_ref().is_some_and(|rt| rt.away), |d| d.child(ui::ghost_button("roundtable-show", Some("users"), None).tooltip(ui::tip(t("把圆桌放回对话旁边"))).on_click(self.on(Cmd::Roundtable(crate::roundtable::Do::Beside(true)), cx))))
                     // And a game of 狼人杀 (`werewolf.rs`).
-                    .when(talk == Talk::Library && !self.home.listing && lib.werewolf.as_ref().is_some_and(|table| table.away), |d| d.child(ui::ghost_button("werewolf-show", Some("users"), None).tooltip(ui::tip(t("把狼人杀放回对话旁边"))).on_click(self.on(Cmd::Werewolf(crate::werewolf::Do::Beside(true)), cx))))
+                    .when(own_page && !self.home.listing && lib.werewolf.as_ref().is_some_and(|table| table.away), |d| d.child(ui::ghost_button("werewolf-show", Some("users"), None).tooltip(ui::tip(t("把狼人杀放回对话旁边"))).on_click(self.on(Cmd::Werewolf(crate::werewolf::Do::Beside(true)), cx))))
                     // And a game of 掼蛋 (`guandan.rs`).
-                    .when(talk == Talk::Library && !self.home.listing && lib.guandan.as_ref().is_some_and(|table| table.away), |d| d.child(ui::ghost_button("guandan-show", Some("users"), None).tooltip(ui::tip(t("把掼蛋放回对话旁边"))).on_click(self.on(Cmd::Guandan(crate::guandan::Do::Beside(true)), cx))))
+                    .when(own_page && !self.home.listing && lib.guandan.as_ref().is_some_and(|table| table.away), |d| d.child(ui::ghost_button("guandan-show", Some("users"), None).tooltip(ui::tip(t("把掼蛋放回对话旁边"))).on_click(self.on(Cmd::Guandan(crate::guandan::Do::Beside(true)), cx))))
                     // And the record of a check of its data (`audit.rs`).
-                    .when(talk == Talk::Library && !self.home.listing && (lib.auditing.is_some() || lib.picturing.is_some()) && !lib.audit_desk.open, |d| d.child(ui::ghost_button("audit-show", Some("search-check"), None).tooltip(ui::tip(t("把核查记录放回对话右边"))).on_click(self.on(Cmd::Audit(crate::audit::Do::Beside(true)), cx))))
+                    .when(own_page && !self.home.listing && (lib.auditing.is_some() || lib.picturing.is_some()) && !lib.audit_desk.open, |d| d.child(ui::ghost_button("audit-show", Some("search-check"), None).tooltip(ui::tip(t("把核查记录放回对话右边"))).on_click(self.on(Cmd::Audit(crate::audit::Do::Beside(true)), cx))))
                     // A manuscript closed beside the conversation is a click away.
                     .when(draft && !self.home.listing && self.draft_manuscript() && lib.writing.away, |d| d.child(ui::ghost_button("draft-manuscript-show", Some("file-text"), Some(t("稿件").into())).tooltip(ui::tip(t("把稿件放回对话右边"))).on_click(self.on(Cmd::Draft(crate::draft::Do::Manuscript(true)), cx))))
                     // One PDF being read goes into a library, whichever (shelve.rs); over the pages alone the paper's header says so.
@@ -1420,8 +1425,8 @@ impl Workspace {
         // So the page's width is worked out here (less its padding, edge lines and a scroll bar): two cards to a row while each keeps a readable width, else one, as wide as reads well.
         const GAP: f32 = 12.;
         let page = f32::from(window.viewport_size().width) - self.sidebar_width(window) - self.detail_width(window);
-        // Beside a canvas or a report the conversation is a column of the page.
-        let column = self.lib.as_ref().map_or(0., |lib| if self.referee_on_show() || self.audit_on_show() { lib.library_chat.drawn_width } else if self.explore_on_show() { lib.explore_side.chat } else { 0. });
+        // Beside a canvas or a report the conversation is a column of the page; over another page it is a window (`follow.rs`).
+        let column = self.lib.as_ref().map_or(0., |lib| if lib.follow.shown || self.referee_on_show() || self.audit_on_show() { lib.library_chat.drawn_width } else if self.explore_on_show() { lib.explore_side.chat } else { 0. });
         let room = if column > 0. { column.min(page) } else { page } - 60.;
         let paired = room >= 2. * 270. + GAP;
         let width = if paired { ((room - GAP) / 2.).min(348.) } else { room.clamp(240., 520.) };
