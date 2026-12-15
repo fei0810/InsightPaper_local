@@ -2257,12 +2257,23 @@ impl Workspace {
     pub(crate) fn chat_goto(&mut self, id: &str, at: usize, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut().filter(|_| !id.is_empty()) else { return };
         let Some(talk) = [Talk::Library, Talk::Paper, Talk::Write].into_iter().find(|&talk| lib.chat(talk).id == id) else { return };
+        self.chat_stand(talk, at, cx);
+    }
+
+    /// The conversation of `talk` stands at the question the thing said `at` belongs to: a search found words
+    /// there, or the question was chosen in the list of them (提问目录, `asked.rs`). The person went back to it, so
+    /// an answer still arriving is not followed to the end (`Chat::back`; `chat_measured` says whether the place
+    /// turned out to be the end).
+    pub(crate) fn chat_stand(&mut self, talk: Talk, at: usize, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
         let chat = lib.chat_mut(talk);
         if at >= chat.messages.len() { return }
         let asked = (0..=at).rev().find(|k| matches!(chat.messages[*k], ChatItem::User { .. })).unwrap_or(at);
-        // A scroll of its own: the one it had may still be going to the end.
+        // A scroll of its own: the one it had may still be going to the end. With none laid out yet, every row is
+        // drawn whole in the frame that goes there (`rows::band`), the rows it comes to among them.
         chat.scroll = ScrollHandle::new();
         chat.goto = Some(asked);
+        chat.back = true;
         cx.notify();
     }
 

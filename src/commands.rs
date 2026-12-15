@@ -584,6 +584,8 @@ pub enum Cmd {
     OpenChat(Talk, String),
     /// The same, standing at the thing said (by its place among the conversation's items) a search found the words in.
     OpenChatAt(Talk, String, usize),
+    /// 提问目录: the conversation on show stands at one of its questions, by its place among the conversation's items (`asked.rs`).
+    AskedGo(Talk, usize),
     AskRemoveChat(Talk, String),
     RemoveChat(Talk, String),
     /// 历史 lists every conversation of the library (true) or only those of this place: the library's, the paper's.
@@ -2295,6 +2297,7 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_ref() { lib.chat(paper).input.read(cx).focus(window) }
             }
             // Taken up as any other (in its own place when it is another's), then put at the thing said.
+            Cmd::AskedGo(talk, at) => self.chat_stand(talk, at, cx),
             Cmd::OpenChatAt(paper, id, at) => {
                 self.run(Cmd::OpenChat(paper, id.clone()), window, cx);
                 self.chat_goto(&id, at, cx);

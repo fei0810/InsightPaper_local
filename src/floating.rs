@@ -55,10 +55,9 @@ impl Workspace {
         self.lib.as_ref().is_some_and(|lib| lib.split && lib.tab == Tab::Ask && lib.selected.as_deref().is_some_and(|id| lib.pdf_file(id).is_some())) && self.detail_width(window) >= crate::detail::SPLIT_MIN
     }
 
-    /// The button in the header of the conversation beside the PDF that lets it float instead.
-    pub fn render_float_switch(&self, talk: Talk, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if talk != Talk::Paper || self.settings.floating.on || !self.paper_beside(window) { return None }
-        Some(ui::ghost_button("chat-float", Some("picture-in-picture-2"), Some(t("悬浮").into())).on_click(self.on(Cmd::FloatChat(true), cx)).into_any_element())
+    /// Whether the header of the conversation beside the PDF has the button that lets it float instead (`render_chat`).
+    pub fn float_switch(&self, talk: Talk, window: &Window) -> bool {
+        talk == Talk::Paper && !self.settings.floating.on && self.paper_beside(window)
     }
 
     /// The panel asking about a paper, with the conversation floating over the PDF.

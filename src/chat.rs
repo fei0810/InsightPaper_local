@@ -646,6 +646,54 @@ fn tools_summary(calls: &[&str]) -> String {
     counted.into_iter().map(|(title, count)| if count > 1 { format!("{title} ×{count}") } else { title.to_string() }).collect::<Vec<_>>().join(" · ")
 }
 
+/// What a conversation's head keeps free beside what it holds before its buttons give up their words: a line that
+/// only just fits does not fit (the text can be set larger, and English is longer).
+const HEAD_SPARE: f32 = 12.;
+
+/// A button of a conversation's head that carries words: its icon and the words, and what a click does. In a head
+/// with no room for the words of all of them it is the icon alone, the words said on hover.
+pub(crate) struct HeadButton {
+    id: SharedString,
+    icon: &'static str,
+    words: SharedString,
+    /// The words are a number (how many questions were asked): no room for words does not take it away.
+    counts: bool,
+    /// What hovering says while the words are on show: what a number counts.
+    tip: Option<&'static str>,
+    /// Its menu is open: lit, and saying nothing on hover.
+    lit: bool,
+    click: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+}
+
+impl HeadButton {
+    pub(crate) fn new(id: impl Into<SharedString>, icon: &'static str, words: impl Into<SharedString>, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        HeadButton { id: id.into(), icon, words: words.into(), counts: false, tip: None, lit: false, click: Box::new(click) }
+    }
+
+    /// The same for a number, with what it counts said on hover; `lit` while its menu is open.
+    pub(crate) fn counting(mut self, tip: &'static str, lit: bool) -> Self {
+        (self.counts, self.tip, self.lit) = (true, Some(tip), lit);
+        self
+    }
+
+    /// How wide it is drawn, with its words or `bare` (`ui::ghost_button`: the icon, a gap, the words, its padding).
+    fn width(&self, bare: bool, window: &Window) -> f32 {
+        if bare && !self.counts { return 28. }
+        16. + 5. + ui::text_width(&self.words, text_px(13.), window) + 16.
+    }
+
+    fn draw(self, bare: bool) -> AnyElement {
+        let worded = !bare || self.counts;
+        let tip = if self.lit { None } else if worded { self.tip.map(str::to_string) } else { Some(self.words.to_string()) };
+        let click = self.click;
+        ui::ghost_button(self.id, Some(self.icon), worded.then_some(self.words))
+            .when(self.lit, |d| d.bg(Theme::hover()))
+            .when_some(tip, |d, tip| d.tooltip(ui::tip(tip)))
+            .on_click(move |event, window, cx| click(event, window, cx))
+            .into_any_element()
+    }
+}
+
 impl Workspace {
     /// A conversation was drawn this wide: the next frame keeps its column to the reading width within it (`reading_pad`).
     pub(crate) fn chat_measured(&mut self, talk: Talk, width: f32, cx: &mut Context<Self>) {
@@ -655,13 +703,17 @@ impl Workspace {
             // Drawn at its settled width, it stood at the thing said it was opened at: the scroll is the person's again.
             // The row was put at the page's very top: it is given the margin the page's first row has (the scroll's
             // padding), unless the page ends before the row can stand that high.
-            if chat.goto.take().is_some() {
+            if let Some(at) = chat.goto.take() {
                 let mut offset = chat.scroll.offset();
                 if offset.y > -chat.scroll.max_offset().height {
                     offset.y = (offset.y + px(14.)).min(px(0.));
                     chat.scroll.set_offset(offset);
                     cx.notify();
                 }
+                chat.stood = Some((at, -f32::from(offset.y)));
+                // Away from the end, what arrives is not followed there (`chat_stand`); a thing said so near the end
+                // that the page stands at it is read at the end, as after a wheel down to it (`chat_wheel`).
+                chat.back = offset.y > -chat.scroll.max_offset().height + px(1.);
             }
             return;
         }
@@ -1200,6 +1252,30 @@ impl Workspace {
         let pinnable = listable && chat.ctx.is_none() && !draft;
         // Once it was asked, a paper dragged in is named in the next question instead (`mention_paper`).
         let mentionable = listable && !pinnable;
+        // The head's buttons that carry words, in the order they stand.
+        let mut worded: Vec<HeadButton> = vec![];
+        if self.float_switch(talk, window) { worded.push(HeadButton::new("chat-float", "picture-in-picture-2", t("悬浮"), self.on(Cmd::FloatChat(true), cx))) }
+        if talk != Talk::Write && !draft { worded.push(HeadButton::new(format!("chat-export-{side}"), "file-text", t("保存 / 导出"), self.on(Cmd::NoteOpen(Some(talk)), cx))) }
+        if listable { worded.push(HeadButton::new("chat-materials", if chat.materials_open { "chevron-up" } else { "list" }, if chat.materials_open { t("收起").to_string() } else if draft { tf!("文献 {}", "Papers {}", lib.papers.len()) } else { t("文献").to_string() }, self.on(Cmd::ToggleMaterials, cx))) }
+        // The questions of this conversation, to go back to one (`asked.rs`): beside 历史, which goes to another conversation.
+        if !listing && !(draft && self.home.listing) { worded.extend(self.asked_button(talk, chat, cx)) }
+        // In a conversation not yet made a library, 历史 lists the other conversations and 新对话 is the assistant's empty page (`draft.rs`).
+        let history_listing = if draft { self.home.listing } else { listing };
+        worded.push(HeadButton::new(format!("chat-history-{side}"), if history_listing { "arrow-left" } else { "history" }, if history_listing { t("返回") } else { t("历史") }, self.on(if draft { Cmd::Draft(crate::draft::Do::History) } else { Cmd::ToggleHistory(talk) }, cx)));
+        if draft && !self.home.listing { worded.push(HeadButton::new(format!("chat-new-{side}"), "plus", t("新对话"), self.on(Cmd::Draft(crate::draft::Do::New), cx))) }
+        if !chat.messages.is_empty() && !listing && !draft { worded.push(HeadButton::new(format!("chat-new-{side}"), "plus", t("新对话"), self.on(Cmd::NewChat(talk), cx))) }
+        // The head is one line (design.md, 17): when the words have no room beside the title, the buttons give them up
+        // together, the icon left and the words on hover. Beside them stand the head's padding, the title (cut short
+        // last, so counted at a few words' width; the paper's head has only the line that says what was read, which
+        // is whole on hover), and what comes after: the icons that bring back what was put away beside the
+        // conversation, and in a conversation not yet a library the way to make it one. The count of the questions
+        // has its place before there is one, or the head would change its look with the second question.
+        let title = if talk == Talk::Paper && !listing { 40. } else { 96. };
+        let after = if draft { 170. } else if talk == Talk::Library { 32. } else { 0. };
+        let counted = worded.iter().any(|button| button.counts);
+        let to_come = if listing || counted { 0. } else { 50. };
+        let needed = 32. + f32::from(text_px(title)) + worded.iter().map(|button| button.width(false, window) + 4.).sum::<f32>() + to_come + after + HEAD_SPARE;
+        let bare = chat.drawn_width > 0. && needed > chat.drawn_width;
         div()
             .relative()
             .flex()
@@ -1235,14 +1311,7 @@ impl Workspace {
                                 (false, _) => brief,
                             })),
                     )
-                    .children(self.render_float_switch(talk, window, cx))
-                    .when(talk != Talk::Write && !draft, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-export-{side}")), Some("file-text"), Some(t("保存 / 导出").into())).on_click(self.on(Cmd::NoteOpen(Some(talk)), cx))))
-                    .when(listable, |d| d.child(ui::ghost_button("chat-materials", Some(if chat.materials_open { "chevron-up" } else { "list" }), Some(if chat.materials_open { t("收起").into() } else if draft { tf!("文献 {}", "Papers {}", lib.papers.len()).into() } else { t("文献").into() })).on_click(self.on(Cmd::ToggleMaterials, cx))))
-                    // In a conversation not yet made a library, 历史 lists the other conversations and 新对话 is the assistant's empty page (`draft.rs`).
-                    .when(!draft, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-history-{side}")), Some(if listing { "arrow-left" } else { "history" }), Some(if listing { t("返回").into() } else { t("历史").into() })).on_click(self.on(Cmd::ToggleHistory(talk), cx))))
-                    .when(draft, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-history-{side}")), Some(if self.home.listing { "arrow-left" } else { "history" }), Some(if self.home.listing { t("返回").into() } else { t("历史").into() })).on_click(self.on(Cmd::Draft(crate::draft::Do::History), cx))))
-                    .when(!chat.messages.is_empty() && !listing && !draft, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-new-{side}")), Some("plus"), Some(t("新对话").into())).on_click(self.on(Cmd::NewChat(talk), cx))))
-                    .when(draft && !self.home.listing, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-new-{side}")), Some("plus"), Some(t("新对话").into())).on_click(self.on(Cmd::Draft(crate::draft::Do::New), cx))))
+                    .children(worded.into_iter().map(|button| button.draw(bare)))
                     // So is a canvas closed beside it (`explore.rs`), in a conversation or in a library's 助手.
                     .when(talk == Talk::Library && !self.home.listing && lib.exploring.as_ref().is_some_and(|ex| ex.away), |d| d.child(ui::ghost_button("explore-show", Some("git-branch"), None).tooltip(ui::tip(t("把探索的画布放回对话旁边"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Show(true)), cx))))
                     // With none, where one begins (`explore_library.rs`): a library has its own way into 探索.

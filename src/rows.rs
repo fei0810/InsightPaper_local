@@ -140,6 +140,11 @@ impl Rows {
         div().relative().children(start).child(build()).child(end).into_any_element()
     }
 
+    /// Where the row `id` begins in the scrolled page, as it was last drawn or stood empty: `None` before it was drawn.
+    pub fn top(&self, id: u64) -> Option<f32> {
+        self.kept.borrow().get(&id).map(|row| row.top)
+    }
+
     /// How many rows are known, and how many of them stood empty in the last frame drawn (`stands_empty`).
     #[cfg(test)]
     fn len(&self) -> usize {

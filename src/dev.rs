@@ -2370,6 +2370,20 @@ impl Workspace {
                     if let Some(lib) = self.lib.as_ref() { lib.library_chat.input.update(cx, |input, cx| input.set_text(arg, cx)) }
                     Some(Cmd::Ask(Talk::Library))
                 }
+                // 提问目录 of the conversation on show (the library's on its page, else the paper's): `asked` opens the list
+                // (at the head's right, not hung under its button: a `click:` on the button does that), `asked:<n>` goes to
+                // the n-th question, from 0, as a click on its row.
+                "asked" => {
+                    let Some(lib) = self.lib.as_ref() else { return };
+                    let talk = if lib.page == Page::Ask { Talk::Library } else { Talk::Paper };
+                    match arg.parse::<usize>() {
+                        Ok(n) => crate::asked::asked(&lib.chat(talk).messages).get(n).map(|at| Cmd::AskedGo(talk, *at)),
+                        Err(_) => {
+                            self.open_menu(MenuKind::Asked(talk), point(px(900.), px(60.)), cx);
+                            return;
+                        }
+                    }
+                }
                 // The library's conversation, by places from 0: `retract:<n>` takes back the n-th question, `unretract` puts it back,
                 // `regenerate` asks for the last answer again, `continue` goes on from an answer an error broke off (继续 / 重试),
                 // `fork:<n>` branches after the n-th answer.

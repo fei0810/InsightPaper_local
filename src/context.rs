@@ -419,10 +419,10 @@ impl Workspace {
         if let Some(menu) = self.menu.as_mut() {
             let count = menu.items.len();
             match nav {
-                Nav::Down => menu.active = Some(menu.active.map_or(0, |at| (at + 1) % count)),
-                Nav::Up => menu.active = Some(menu.active.map_or(count - 1, |at| (at + count - 1) % count)),
-                Nav::First => menu.active = Some(0),
-                Nav::Last => menu.active = Some(count - 1),
+                Nav::Down => menu.light(menu.active.map_or(0, |at| (at + 1) % count)),
+                Nav::Up => menu.light(menu.active.map_or(count - 1, |at| (at + count - 1) % count)),
+                Nav::First => menu.light(0),
+                Nav::Last => menu.light(count - 1),
                 Nav::Open => {
                     if let Some(cmd) = menu.active.and_then(|at| menu.items.get(at)).map(|item| item.cmd.clone()) { self.run(cmd, window, cx) }
                 }
