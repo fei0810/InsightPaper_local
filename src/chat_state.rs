@@ -302,6 +302,9 @@ pub struct Chat {
     /// that found the words there (`Workspace::chat_goto`). Asked of the scroll with every frame until the
     /// conversation was drawn at its settled width (`chat_measured`), since a change of width lays its lines out anew.
     pub(crate) goto: Option<usize>,
+    /// The thing said it last stood at so, and how far down the page was then: while the page is still there, that
+    /// is the question being read, whatever stands at the view's top (`Workspace::asked_now`).
+    pub(crate) stood: Option<(usize, f32)>,
     /// The person wheeled back from the end to read what was said earlier: nothing that arrives brings the
     /// conversation to its end again until they wheel down to it, ask, or take 回到最新回答 (#785; `at_end`, `go_to_end`).
     pub(crate) back: bool,
@@ -546,6 +549,7 @@ impl Chat {
             note: String::new(),
             scroll: ScrollHandle::new(),
             goto: None,
+            stood: None,
             back: false,
             input_scroll,
             sources_open: Default::default(),
@@ -783,6 +787,7 @@ impl Chat {
         self.mentions = Default::default();
         self.history = None;
         self.goto = None;
+        self.stood = None;
         self.back = false;
         self.pending = None;
         self.permissions = ToolPermissions::default();

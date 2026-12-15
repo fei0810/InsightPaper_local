@@ -265,6 +265,8 @@ const ROW_OPENED: f32 = 132.;
 impl Workspace {
     fn render_menu(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
+        // A list of sentences (提问目录) has a width of its own: a menu's is for names.
+        let (scroll, wide) = (menu.scroll.clone(), matches!(menu.kind, crate::menus::MenuKind::Asked(_)));
         if menu.kind == crate::menus::MenuKind::WriteLanguage {
             let (from, at) = (menu.from, menu.at);
             return self.render_write_language_layer(from, at, window, cx);
@@ -275,7 +277,8 @@ impl Workspace {
             if let crate::menus::MenuKind::Tag(tag) = &menu.kind && menu.breaks.last() == Some(&i) { rows.push(self.render_tag_colors(tag, cx)) }
             // A line between two groups of a longer menu.
             if menu.breaks.contains(&i) { rows.push(div().flex_none().h(px(1.)).mx(px(6.)).my(px(4.)).bg(Theme::line()).into_any_element()) }
-            rows.push(ui::menu_row(("menu", i), item.label.clone(), item.checked, item.note.clone()).when(menu.active == Some(i), |d| d.bg(Theme::hover())).on_click(self.on(item.cmd.clone(), cx)).into_any_element());
+            // A row keeps its height: a menu longer than its card scrolls, its rows are not pressed flat to fit.
+            rows.push(ui::menu_row(("menu", i), item.label.clone(), item.checked, item.note.clone()).flex_none().when(menu.active == Some(i), |d| d.bg(Theme::hover())).on_click(self.on(item.cmd.clone(), cx)).into_any_element());
         }
         // Opened by a button or a row, it stands by that (as tall as its rows, a line between groups, the shell's edge); by a right click, under the pointer.
         let height = (text_px(30.) * menu.items.len() as f32 + px(9. * menu.breaks.len() as f32 + 10.)).min(px(520.));
@@ -300,7 +303,7 @@ impl Workspace {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(close))
                 .on_mouse_down(MouseButton::Right, cx.listener(close))
-                .child(anchored().anchor(corner).position(at).snap_to_window_with_margin(px(8.)).child(ui::popover().id("menu").max_h(px(520.)).overflow_y_scroll().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()).children(rows)))
+                .child(anchored().anchor(corner).position(at).snap_to_window_with_margin(px(8.)).child(ui::popover().id("menu").max_h(px(520.)).when(wide, |d| d.max_w(px(crate::asked::WIDTH))).overflow_y_scroll().track_scroll(&scroll).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()).children(rows)))
                 .into_any_element(),
         )
     }

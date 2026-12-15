@@ -9,6 +9,7 @@ mod i18n;
 #[macro_use]
 mod app;
 mod answer_files;
+mod asked;
 mod assets;
 mod chat_run;
 mod chat_state;

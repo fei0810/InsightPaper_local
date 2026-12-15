@@ -38,6 +38,8 @@ pub enum MenuKind {
     TaskModel(Task),
     /// 提取: the model to read what the last run left with.
     ExtractRetry,
+    /// 提问目录: the questions of a conversation, to go back to one (`asked.rs`).
+    Asked(crate::app::Talk),
     /// 圆桌: the model a guest speaks with, by the guest's number (`roundtable.rs`).
     GuestModel(usize),
     /// What 圆桌's record is written out as.
@@ -149,6 +151,9 @@ pub enum MenuKind {
     PodcastMore(String),
 }
 
+/// How many of the items before the one a list opens at are in sight over it.
+const BEFORE: usize = 3;
+
 pub struct MenuItem {
     pub label: SharedString,
     pub checked: bool,
@@ -171,6 +176,32 @@ pub struct Menu {
     pub paper: Option<String>,
     /// A filter's choices: the card of all the filters stays open under it (`render_papers`).
     pub filter: bool,
+    /// A menu longer than its card scrolls: the item the arrow keys are on is kept in sight, and a list opens at
+    /// the one in use.
+    pub scroll: ScrollHandle,
+}
+
+impl Menu {
+    /// Where the item `at` stands among what the menu draws: under a line for each group that begins at it or
+    /// before it, and under a tag's colours, drawn over its last group (`render_menu`).
+    pub(crate) fn row_of(&self, at: usize) -> usize {
+        let colours = matches!(self.kind, MenuKind::Tag(_)) && self.breaks.last().is_some_and(|first| *first <= at);
+        at + self.breaks.iter().filter(|first| **first <= at).count() + usize::from(colours)
+    }
+
+    /// The arrow keys went to the item `at`: it is the one lit, scrolled into sight.
+    pub(crate) fn light(&mut self, at: usize) {
+        self.active = Some(at);
+        self.scroll.scroll_to_item(self.row_of(at));
+    }
+
+    /// A list opens at the item in use: lit, and in sight with a few of those before it. By its top, which a card
+    /// not laid out yet can be asked for: the least scroll that shows an item is worked out only once the card knows
+    /// that it scrolls, a frame later. The card holds the offset to its ends.
+    fn open_at(&mut self, at: usize) {
+        self.active = Some(at);
+        self.scroll.scroll_to_top_of_item(self.row_of(at.saturating_sub(BEFORE)));
+    }
 }
 
 /// Where a menu stands by what opened it: under a button, or to the right of a row of a column of rows (the sidebar),
@@ -389,11 +420,14 @@ impl Workspace {
             _ => None,
         };
         let filter = matches!(kind, MenuKind::Filter(_));
+        // The item a list opens at: the one in use, lit and in sight.
+        let mut reading = None;
         match kind {
             MenuKind::Paper(_) | MenuKind::PaperMore(_) | MenuKind::PaperCite(_) | MenuKind::Papers(_) | MenuKind::Trashed(_) | MenuKind::TrashedMany(_) | MenuKind::File(_) | MenuKind::Tag(_) | MenuKind::Conversation(..) | MenuKind::Text(_) | MenuKind::Answer(..) | MenuKind::ReadPiece(..) => (items, breaks) = self.context_menu(&kind),
             MenuKind::Figure(id) => (items, breaks) = self.figure_menu(&id),
             MenuKind::Shelve(from) => (items, breaks) = self.shelve_menu(&from),
             MenuKind::TagOrder => items = self.tag_order_menu(),
+            MenuKind::Asked(talk) => (items, reading) = self.asked_menu(talk),
             MenuKind::Games => (items, breaks) = self.games_menu(),
             MenuKind::AuditExport => items = self.audit_export_menu(),
             MenuKind::PdfExport | MenuKind::PdfFile(_) | MenuKind::PdfPages => (items, breaks) = self.pdf_mode_menu(&kind),
@@ -769,7 +803,9 @@ impl Workspace {
             }
         }
         if items.is_empty() && menu_kind != MenuKind::WriteLanguage { return }
-        self.menu = Some(Menu { kind: menu_kind, at, from: None, items, breaks, active: None, paper, filter });
+        let mut menu = Menu { kind: menu_kind, at, from: None, items, breaks, active: None, paper, filter, scroll: ScrollHandle::new() };
+        if let Some(at) = reading { menu.open_at(at) }
+        self.menu = Some(menu);
         cx.notify();
     }
 }
@@ -777,8 +813,22 @@ impl Workspace {
 #[cfg(test)]
 mod menu_tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{MenuSide, menu_place};
-    use gpui::{Bounds, Corner, point, px, size};
+    use super::{Menu, MenuKind, MenuSide, menu_place};
+    use gpui::{Bounds, Corner, ScrollHandle, point, px, size};
+
+    #[test]
+    fn an_item_stands_under_the_lines_drawn_over_it() {
+        let menu = |kind: MenuKind, breaks: Vec<usize>| Menu { kind, at: point(px(0.), px(0.)), from: None, items: vec![], breaks, active: None, paper: None, filter: false, scroll: ScrollHandle::new() };
+        // No groups: an item is its own row.
+        let plain = menu(MenuKind::Sort, vec![]);
+        assert_eq!((plain.row_of(0), plain.row_of(7)), (0, 7));
+        // A line over the third item and one over the sixth.
+        let grouped = menu(MenuKind::Sort, vec![2, 5]);
+        assert_eq!([0, 1, 2, 4, 5, 6].map(|at| grouped.row_of(at)), [0, 1, 3, 5, 7, 8]);
+        // A tag's colours are a row more, over its last group.
+        let tag = menu(MenuKind::Tag("a".into()), vec![2, 5]);
+        assert_eq!([1, 2, 4, 5].map(|at| tag.row_of(at)), [1, 3, 5, 8]);
+    }
 
     #[test]
     fn a_menu_stands_by_what_opened_it_and_never_over_it() {
