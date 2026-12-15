@@ -342,7 +342,7 @@ impl Workspace {
             .gap(px(6.))
             .child(ui::status_chip(&paper.screening, label(&SCREENINGS, &paper.screening)))
             .child(ui::status_chip(&paper.fulltext, label(&FULLTEXTS, &paper.fulltext)))
-            .when(lib.screen_group(&paper.id) == "differs", |d| d.child(ui::chip(t("助手按当前目标看法不同"), Theme::warning(), theme::status_colors("uncertain").1)))
+            .when(lib.screen_group(paper) == "differs", |d| d.child(ui::chip(t("助手按当前目标看法不同"), Theme::warning(), theme::status_colors("uncertain").1)))
             .child(div().flex_1())
             .child(tools);
         let title = div()

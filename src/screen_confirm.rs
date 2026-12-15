@@ -12,6 +12,7 @@ use crate::context::Nav;
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
+use std::collections::HashMap;
 use std::ops::Range;
 use wisp_core::model::{Paper, SCREENINGS};
 use wisp_core::screening::{self, Before, DECISIONS};
@@ -104,10 +105,12 @@ impl Workspace {
     fn confirm_apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_ref() else { return };
         if lib.screen.running() { return self.say(t("助手还在判断，等这一轮结束再确认。"), cx) }
-        let plan = lib.screen.confirm.plan(&lib.confirm_rows());
+        let rows = lib.confirm_rows();
+        let plan = lib.screen.confirm.plan(&rows);
         if plan.is_empty() { return }
         let now = time::now_iso();
-        let decisions: Vec<Decision> = plan.iter().filter_map(|line| lib.paper(&line.paper_id).map(|paper| Decision { before: Before::of(paper), status: line.status.clone(), reason: line.reason.clone(), reviewed_at: now.clone() })).collect();
+        let held: HashMap<&str, &Paper> = rows.iter().map(|(paper, _)| (paper.id.as_str(), *paper)).collect();
+        let decisions: Vec<Decision> = plan.iter().filter_map(|line| held.get(line.paper_id.as_str()).map(|paper| Decision { before: Before::of(paper), status: line.status.clone(), reason: line.reason.clone(), reviewed_at: now.clone() })).collect();
         let papers = decisions.len();
         let Some(write) = self.record_confirmation(decisions, cx) else { return };
         self.select(None, window, cx);

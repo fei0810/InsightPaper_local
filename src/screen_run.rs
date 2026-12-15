@@ -6,9 +6,11 @@ use crate::app::{Cmd, Library, Step, Workspace};
 use crate::i18n::t;
 use crate::input::TextInput;
 use gpui::*;
+use std::cell::RefCell;
+use std::rc::Rc;
 use wisp_core::ai;
 use wisp_core::model::*;
-use wisp_core::screening::{Confirming, Round};
+use wisp_core::screening::{Confirming, Round, Standing};
 use wisp_core::settings::Task;
 use wisp_core::store::Suggestion;
 
@@ -47,6 +49,9 @@ pub struct Screen {
     pub learn: crate::screen_learn::Learning,
     /// What the last confirmation wrote, until the page is left: shown in place of the list, and how it is taken back.
     pub confirmed: Option<Confirmed>,
+    /// The queue as it stands and what it was made of: the goal, the order, how many papers, waiting ones and
+    /// suggestions there were (`Library::standing`).
+    standing: RefCell<Option<((String, String, [usize; 3]), Rc<Standing>)>>,
     /// The write of 筛选记录 that decisions go into: this round's of 逐篇, or this visit's to the queue (`screen_record.rs`).
     pub open: Option<i64>,
     /// What this visit to the page wrote, the last last: what Z and ⌘Z take back.
@@ -85,7 +90,7 @@ impl Screen {
     pub(crate) fn new(criteria: &str, cx: &mut App) -> Screen {
         let criteria = cx.new(|cx| TextInput::new("例如：只收以人类样本做单细胞测序的原始研究；综述、方法学文章不收。留空则按文献库的主题判断。", cx).multiline(3).with_text(criteria));
         let titles_find = cx.new(|cx| TextInput::new("题目里有这些词", cx));
-        Screen { criteria, todo: vec![], reading: vec![], total: 0, done: 0, failed: 0, streak: 0, model: String::new(), filter: String::new(), error: String::new(), run: 0, mode: ScreenMode::Batch, round: Round::default(), confirm: Confirming::default(), titles: Default::default(), titles_find, titles_scroll: UniformListScrollHandle::new(), learn: Default::default(), confirmed: None, open: None, steps: vec![], rail_scroll: UniformListScrollHandle::new(), confirm_scroll: UniformListScrollHandle::new(), paper_scroll: ScrollHandle::new() }
+        Screen { criteria, todo: vec![], reading: vec![], total: 0, done: 0, failed: 0, streak: 0, model: String::new(), filter: String::new(), error: String::new(), run: 0, mode: ScreenMode::Batch, round: Round::default(), confirm: Confirming::default(), titles: Default::default(), titles_find, titles_scroll: UniformListScrollHandle::new(), learn: Default::default(), confirmed: None, standing: Default::default(), open: None, steps: vec![], rail_scroll: UniformListScrollHandle::new(), confirm_scroll: UniformListScrollHandle::new(), paper_scroll: ScrollHandle::new() }
     }
 
     /// Whether the assistant is working through the papers right now.
@@ -109,15 +114,31 @@ impl Library {
     /// The papers waiting for a decision, and the decided ones back for another look, in the order the person keeps
     /// (`wisp_core::screening::queue`): every face of 筛选 follows it.
     pub fn screen_queue(&self) -> Vec<&Paper> {
-        wisp_core::screening::queue(self.screenable(), &self.suggestions, &self.info.criteria, &self.info.screen_order)
+        self.standing().queue.iter().filter_map(|&at| self.papers.get(at).or_else(|| self.inbox.get(at - self.papers.len()))).collect()
     }
 
-    /// Which part of the queue a paper belongs to (`wisp_core::screening::group`).
-    pub fn screen_group(&self, paper_id: &str) -> &str {
-        match self.paper(paper_id) {
-            Some(paper) => wisp_core::screening::group(paper, self.suggestions.get(paper_id), &self.info.criteria),
-            None => self.suggestions.get(paper_id).map_or("none", |s| if s.made_for(&self.info.criteria) { s.verdict.as_str() } else { "stale" }),
-        }
+    /// The queue and what the page counts of it (`wisp_core::screening::Standing`), kept until what it is made of
+    /// changes: a frame reads it, and works nothing out over thousands of papers. The goal, the order and the numbers
+    /// of papers and suggestions are compared here; whatever else changes a paper or a suggestion in place says so
+    /// with `standing_changed`, as `reload` does.
+    pub fn standing(&self) -> Rc<Standing> {
+        let made_of = (self.info.criteria.clone(), self.info.screen_order.clone(), [self.papers.len(), self.inbox.len(), self.suggestions.len()]);
+        if let Some((of, standing)) = self.screen.standing.borrow().as_ref() && *of == made_of { return standing.clone() }
+        let papers: Vec<&Paper> = self.screenable().collect();
+        let standing = Rc::new(Standing::of(&papers, &self.suggestions, &self.info.criteria, &self.info.screen_order));
+        *self.screen.standing.borrow_mut() = Some((made_of, standing.clone()));
+        standing
+    }
+
+    /// A paper or a suggestion is another one than it was: the queue is made again when it is next asked for.
+    pub fn standing_changed(&mut self) {
+        self.screen.standing.take();
+    }
+
+    /// Which part of the queue a paper belongs to (`wisp_core::screening::group`). It takes the paper, not its id: it
+    /// is asked of one paper after another, and to find each by its id again goes through the whole library every time.
+    pub fn screen_group(&self, paper: &Paper) -> &str {
+        wisp_core::screening::group(paper, self.suggestions.get(&paper.id), &self.info.criteria)
     }
 
     /// The papers the assistant is still to be asked about against the
@@ -143,8 +164,8 @@ impl Library {
     pub fn screen_view(&self) -> (Vec<&Paper>, &str) {
         let queue = self.screen_queue();
         let filter = self.screen.filter.as_str();
-        if filter.is_empty() || !queue.iter().any(|p| self.screen_group(&p.id) == filter) { return (queue, "") }
-        (queue.into_iter().filter(|p| self.screen_group(&p.id) == filter).collect(), filter)
+        if filter.is_empty() || self.standing().part(filter) == 0 { return (queue, "") }
+        (queue.into_iter().filter(|p| self.screen_group(p) == filter).collect(), filter)
     }
 }
 
@@ -246,7 +267,10 @@ impl Workspace {
             let mut suggestion = Suggestion { paper_id: id, verdict: "uncertain".into(), reason: t("这篇文献没有摘要，也没有保存全文，无法判断。").into(), basis: basis.into(), author, criteria, ..Default::default() };
             let saved = lib.store.save_suggestion(&mut suggestion);
             lib.screen.done += 1;
-            if saved.is_ok() { lib.suggestions.insert(suggestion.paper_id.clone(), suggestion); }
+            if saved.is_ok() {
+                lib.suggestions.insert(suggestion.paper_id.clone(), suggestion);
+                lib.standing_changed();
+            }
             return self.screen_next(run, cx);
         }
         // A model that judges is asked its own way, about the abstract (the first pages without one): it answers
@@ -286,6 +310,7 @@ impl Workspace {
                     Ok(suggestion) => {
                         lib.screen.streak = 0;
                         lib.suggestions.insert(suggestion.paper_id.clone(), suggestion);
+                        lib.standing_changed();
                         this.screen_next(run, cx);
                     }
                     Err(err) => {

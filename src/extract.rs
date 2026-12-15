@@ -207,7 +207,7 @@ impl Library {
     /// Which papers a run reads, each with the fields it asks about.
     fn extract_plan(&self, papers: &[String], fields: &[String], again: bool) -> Vec<(String, Vec<String>)> {
         let fields: Vec<FieldDef> = self.fields.iter().filter(|field| fields.contains(&field.id)).cloned().collect();
-        papers.iter().filter_map(|id| self.paper(id)).filter(|paper| readable(paper)).filter_map(|paper| {
+        self.papers_of(papers).into_iter().filter(|paper| readable(paper)).filter_map(|paper| {
             let wanted: Vec<String> = extract::wanted(paper, &fields, &self.extract.proposals, again).into_iter().map(|field| field.id.clone()).collect();
             (!wanted.is_empty()).then(|| (paper.id.clone(), wanted))
         }).collect()
@@ -399,7 +399,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_ref() else { return Ok(()) };
         let todo = lib.extract_plan(&papers, &fields, again);
         if todo.is_empty() && !lib.extract.running() {
-            let nothing = !papers.iter().filter_map(|id| lib.paper(id)).any(readable);
+            let nothing = !lib.papers_of(&papers).into_iter().any(readable);
             return Err(if nothing { t("这些文献没有摘要，也没有保存全文，助手没有可读的内容。") } else { t("没有要读的：这些文献的这些词条都已经填好，或已经问过。勾选「重新提取」可以再问一遍。") }.into());
         }
         self.extract_begin(todo, String::new(), cx)?;
@@ -696,8 +696,10 @@ impl Workspace {
         let lib = self.lib.as_ref()?;
         let Some(Modal::Extract(form)) = self.modal.as_ref() else { return None };
         let plan = lib.extract_plan(&form.papers, &form.fields, form.again);
-        let with_text = plan.iter().filter(|(id, _)| lib.paper(id).is_some_and(|paper| paper.fulltext == "stored")).count();
-        let unreadable = form.papers.iter().filter_map(|id| lib.paper(id)).filter(|paper| !readable(paper)).count();
+        let held = lib.papers_of(&form.papers);
+        let asked: HashSet<&str> = plan.iter().map(|(id, _)| id.as_str()).collect();
+        let with_text = held.iter().filter(|paper| paper.fulltext == "stored" && asked.contains(paper.id.as_str())).count();
+        let unreadable = held.iter().filter(|paper| !readable(paper)).count();
         let resting = form.papers.len() - plan.len() - unreadable;
         let profile = self.settings.speaking_profile_for(Task::Screen);
         let configured = self.screen_configured();

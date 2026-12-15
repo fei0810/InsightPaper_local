@@ -649,6 +649,8 @@ pub enum Cmd {
     /// Show or put away the summary a compacted conversation goes on from.
     ToggleCompacted(Talk),
     CopyText(String),
+    /// These papers, as their menu's row says: the text is written when the row is chosen, not with the menu.
+    CopyCited(std::rc::Rc<[String]>, crate::context::CiteAs),
     /// The diagram of this Mermaid source, to the clipboard as a picture on white.
     CopyDiagram(String),
     /// Open a conversation picture at full size in a preview modal.
@@ -2512,6 +2514,7 @@ impl Workspace {
                 self.save_settings(cx);
                 self.me_changed();
             }
+            Cmd::CopyCited(ids, way) => self.copy_cited(&ids, way, window, cx),
             Cmd::CopyText(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 self.say(t("已复制"), cx);
