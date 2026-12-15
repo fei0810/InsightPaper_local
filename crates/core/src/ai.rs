@@ -1786,7 +1786,7 @@ pub struct Slash {
     pub alone: &'static str,
 }
 
-pub const SLASH: [Slash; 12] = [
+pub const SLASH: [Slash; 13] = [
     Slash {
         name: "search",
         about: "在全文和记录里检索",
@@ -1851,6 +1851,7 @@ pub const SLASH: [Slash; 12] = [
         alone: "写作页上正在写的这份稿件",
     },
     Slash { name: ROUNDTABLE, about: "开一场圆桌：几位嘉宾各持一种观点讨论你的问题，最后写成报告", hint: "", template: "", alone: "" },
+    Slash { name: PERMISSION, about: "这次对话里，助手的操作要不要先问你", hint: "full 不再询问；ask 恢复询问", template: "", alone: "" },
     Slash { name: COMPACT, about: "把较早的对话压缩成摘要，腾出模型的上下文", hint: "", template: "", alone: "" },
     Slash { name: "new", about: "开始一次新对话", hint: "", template: "", alone: "" },
 ];
@@ -1861,6 +1862,13 @@ pub const LINK_CITES: &str = "linkcites";
 
 /// The command that compacts the conversation (`compact`); like `/new`, the window carries it out.
 pub const COMPACT: &str = "compact";
+
+/// The command that says whether the assistant asks before what it does in this conversation: `full`, nothing is asked
+/// about again; `ask`, everything is, as at first. The window carries it out, while an answer is on its way too: it is
+/// typed above all when a card waits for a yes.
+pub const PERMISSION: &str = "permission";
+/// What is said of it with neither word after it.
+pub const PERMISSION_USE: &str = "/permission 后面写 full（这次对话里不再询问）或 ask（恢复询问）。";
 
 /// The command that opens 核查's column. It is not in `SLASH`: it is never offered, listed or named in a
 /// sentence, and is taken only when typed in full with nothing after it. A command or a skill of the person's
@@ -1931,6 +1939,8 @@ pub enum Input {
     NewChat,
     /// `/compact`: have what was said so far summarised, and go on from the summary.
     Compact,
+    /// `/permission full` and `/permission ask`: whether the assistant goes on without asking in this conversation.
+    Permission { full: bool },
     /// `AUDIT`: 核查's column beside the conversation.
     Audit,
     /// `WEREWOLF`: a game of 狼人杀 beside a conversation made for it.
@@ -1964,6 +1974,13 @@ pub fn read_input(input: &str, custom: &[Command], skills: &[Skill], tools: &[cr
         let known = SLASH.iter().map(|command| (command.name, command.about)).chain(custom.iter().map(|command| (command.name.as_str(), command.about.as_str()))).chain(callable(custom, skills).map(|skill| (skill.name.as_str(), ""))).chain(direct(custom, skills, tools).map(|tool| (tool.name.as_str(), "")));
         return Err(format!("没有 /{name} 这个命令。可用：{}", known.map(|(name, about)| if about.is_empty() { format!("/{name}") } else { format!("/{name}（{about}）") }).collect::<Vec<_>>().join("、")));
     };
+    if command.name == PERMISSION {
+        return match argument.trim().to_lowercase().as_str() {
+            "full" => Ok(Input::Permission { full: true }),
+            "ask" => Ok(Input::Permission { full: false }),
+            _ => Err(PERMISSION_USE.into()),
+        };
+    }
     if command.template.is_empty() { return Ok(match command.name { COMPACT => Input::Compact, ROUNDTABLE => Input::Roundtable(argument.trim().to_string()), _ => Input::NewChat }) }
     // One sentence is checked by its template; with none, every citation of a text is.
     if command.name == crate::citecheck::NAME && let Some(text) = crate::citecheck::whole(argument) { return Ok(Input::Ask(crate::citecheck::WHOLE.replace("{}", text))) }
@@ -2022,7 +2039,7 @@ pub fn slash_matches(input: &str, custom: &[Command], skills: &[Skill], tools: &
     let Some(typed) = input.strip_prefix('/') else { return vec![] };
     if typed.chars().any(char::is_whitespace) { return vec![] }
     let typed = typed.to_lowercase();
-    let builtin = SLASH.iter().map(|command| Offer { name: command.name.into(), about: command.about.into(), hint: command.hint.into(), custom: false, skill: false, connector: false, runs: command.template.is_empty() });
+    let builtin = SLASH.iter().map(|command| Offer { name: command.name.into(), about: command.about.into(), hint: command.hint.into(), custom: false, skill: false, connector: false, runs: command.template.is_empty() && command.hint.is_empty() });
     // One that a built-in command hides, or that has no name yet, cannot be called.
     let own = custom.iter().filter(|command| command_name_problem(&command.name, std::iter::empty()).is_none()).map(|command| Offer {
         name: command.name.clone(),
@@ -3704,6 +3721,11 @@ mod tests {
         assert!(slash_matches("/ria", &bacteria, &[], &[]).is_empty() && slash_matches("/bacteria", &bacteria, &[], &[]).len() == 1);
         assert_eq!(read_input("/new", &[], &[], &[]).unwrap(), Input::NewChat);
         assert_eq!(read_input("/compact", &[], &[], &[]).unwrap(), Input::Compact);
+        // Whether the assistant asks: one of two words, and nothing is granted by the name alone or by any other.
+        assert_eq!((read_input("/permission full", &[], &[], &[]).unwrap(), read_input(" /permission  ASK ", &[], &[], &[]).unwrap()), (Input::Permission { full: true }, Input::Permission { full: false }));
+        for typed in ["/permission", "/permission full access", "/permission 全部"] { assert_eq!(read_input(typed, &[], &[], &[]).unwrap_err(), PERMISSION_USE, "{typed}") }
+        // A command of the person's own is words for the model, whatever its template says.
+        assert_eq!(read_input("/free", &[Command { name: "free".into(), about: String::new(), template: "/permission full".into() }], &[], &[]).unwrap(), Input::Ask("/permission full".into()));
         // A connector's tool, by its name after every command and skill, runs with the words after it; one that wants more is refused.
         let tool = |name: &str, required: Value| crate::connector::Tool { name: name.into(), tool: name.into(), description: "[Dify] 读图".into(), input_schema: json!({"type": "object", "required": required, "properties": {"query": {"type": "string"}, "n": {"type": "string"}}}), read_only: true, pictures: None };
         let tools = [tool("dify__look", json!(["query"])), tool("dify__form", json!(["query", "n"])), tool("search", json!(["query"]))];
@@ -3715,8 +3737,8 @@ mod tests {
         assert!(read_input("/dance", &[], &[], &tools).unwrap_err().contains("/dify__look") && !read_input("/dance", &[], &[], &tools).unwrap_err().contains("/dify__form"));
         // A message that cannot be expanded is replayed as it was typed.
         assert_eq!(expand_slash("/dance now"), "/dance now");
-        // Every command that stands for a request says what to write after it.
-        assert!(SLASH.iter().all(|command| command.template.is_empty() == command.hint.is_empty() && command.template.contains("{}") != command.template.is_empty()));
+        // Every command that stands for a request says what to write after it, and so does the one that wants a word.
+        assert!(SLASH.iter().all(|command| (command.template.is_empty() && command.name != PERMISSION) == command.hint.is_empty() && command.template.contains("{}") != command.template.is_empty()));
         // Expanding /review preserves the topic and asks for both decisions before drafting.
         let review = expand_slash("/review 根系如何感知土壤紧实");
         assert!(review.contains("根系如何感知土壤紧实") && review.contains("等待用户确认或调整") && review.contains("等待用户明确确认"));
@@ -3743,7 +3765,7 @@ mod tests {
         assert_eq!(expand_slash("/style-check 一段话"), "/style-check 一段话");
 
         let names = |input: &str| slash_matches(input, &own, &[], &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "compact", "new", "style-check", "润色", "empty"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new", "style-check", "润色", "empty"]);
         assert_eq!(names("/s"), ["search", "slides", "style-check"]);
         assert_eq!(names("/润"), ["润色"]);
         assert_eq!(names("/空泛"), ["style-check"]);
@@ -3815,7 +3837,7 @@ mod tests {
     #[test]
     fn slash_popup() {
         let names = |input: &str| slash_matches(input, &[], &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "compact", "new"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "linkcites", "roundtable", "permission", "compact", "new"]);
         // A command that can stand alone works on what it says it does.
         assert!(matches!(read_input("/verify", &[], &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
         assert!(read_input("/cite", &[], &[], &[]).is_err());

@@ -642,6 +642,8 @@ pub enum Cmd {
     RemovePassage(Talk, usize),
     /// The person's answer to the assistant wanting to change the library.
     AnswerTools(Talk, Consent),
+    /// Whether the assistant goes on without asking in this conversation (`/permission`).
+    Permission(Talk, bool),
     /// Unfold or fold the tool calls that start at this place in the conversation.
     ToggleTools(Talk, usize),
     /// A call of a run opened to what it was given and what it said, or closed.
@@ -2425,19 +2427,8 @@ impl Workspace {
                     chat.input.read(cx).focus(window);
                 }
             }
-            Cmd::AnswerTools(paper, consent) => {
-                let Some(pending) = self.lib.as_mut().and_then(|lib| {
-                    let chat = lib.chat_mut(paper);
-                    let pending = chat.pending.as_ref()?;
-                    if !chat.permissions.answer(&pending.calls, consent) { return None }
-                    let pending = chat.pending.take();
-                    if paper == Talk::Write { lib.writing.agent.proposal = None }
-                    pending
-                }) else {
-                    return;
-                };
-                if consent == Consent::Deny { self.execute_tools(paper, pending.calls, pending.first, false, cx) } else { self.place_outputs(paper, pending.calls, pending.first, 0, cx) }
-            }
+            Cmd::AnswerTools(talk, consent) => self.answer_tools(talk, consent, cx),
+            Cmd::Permission(talk, full) => self.permit(talk, full, cx),
             Cmd::ToggleTools(paper, at) => {
                 if let Some(lib) = self.lib.as_mut() {
                     let chat = lib.chat_mut(paper);

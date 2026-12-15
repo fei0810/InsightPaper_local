@@ -4,7 +4,7 @@
 //! conversation set aside while it answers goes on through `in_chat`.
 
 use crate::app::{Cmd, Library, Pick, ScopeDo, Talk, Workspace};
-use crate::chat_state::{Chat, ChatImage, ChatItem, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Spent, Unanswered, exchange, put_first, said, unanswered, wire_images};
+use crate::chat_state::{Chat, ChatImage, ChatItem, Consent, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Spent, Unanswered, exchange, put_first, said, unanswered, wire_images};
 use crate::i18n::t;
 use crate::input::InputEvent;
 use crate::ui;
@@ -613,6 +613,12 @@ impl Workspace {
     /// Enter in a conversation's box, or its send button. While an answer is on its way the question waits its turn
     /// (`Chat::queued`); so does one sent while others still wait, behind them, and the first of them goes now.
     pub(crate) fn ask(&mut self, talk: Talk, cx: &mut Context<Self>) {
+        // `/permission` neither waits nor is refused while an answer is on its way: a card may be waiting for this very word.
+        let typed = self.lib.as_ref().map(|lib| lib.chat(talk).input.read(cx).text().to_string()).unwrap_or_default();
+        if let Ok(ai::Input::Permission { full }) = ai::read_input(&typed, &[], &[], &[]) {
+            if let Some(lib) = self.lib.as_mut() { lib.chat_mut(talk).input.update(cx, |input, cx| input.set_text("", cx)) }
+            return self.permit(talk, full, cx);
+        }
         if self.lib.as_ref().is_some_and(|lib| lib.chat(talk).busy || !lib.chat(talk).queued.is_empty()) && self.queue_question(talk, cx) {
             self.send_queued(talk, cx);
             return;
@@ -875,6 +881,11 @@ impl Workspace {
             Ok(ai::Input::Compact) => {
                 chat.input.update(cx, |input, cx| input.set_text("", cx));
                 self.compact_chat(talk, true, cx);
+                return false;
+            }
+            // Taken before this by `ask`.
+            Ok(ai::Input::Permission { full }) => {
+                self.permit(talk, full, cx);
                 return false;
             }
             // 核查's column, beside the library's conversation (`audit_desk.rs`).
@@ -1764,6 +1775,39 @@ impl Workspace {
         }
         if talk == Talk::Write { lib.writing.agent.proposal = None }
         self.place_outputs(talk, prepared, first, 0, cx);
+    }
+
+    /// The person's answer to the card that asks: the calls it holds run, or are told they may not.
+    pub(crate) fn answer_tools(&mut self, talk: Talk, consent: Consent, cx: &mut Context<Self>) {
+        let Some(pending) = self.lib.as_mut().and_then(|lib| {
+            let chat = lib.chat_mut(talk);
+            let pending = chat.pending.as_ref()?;
+            if !chat.permissions.answer(&pending.calls, consent) { return None }
+            let pending = chat.pending.take();
+            if talk == Talk::Write { lib.writing.agent.proposal = None }
+            pending
+        }) else {
+            return;
+        };
+        if consent == Consent::Deny { self.execute_tools(talk, pending.calls, pending.first, false, cx) } else { self.place_outputs(talk, pending.calls, pending.first, 0, cx) }
+    }
+
+    /// `/permission full` and `/permission ask`, in this conversation alone: nothing is asked about again, and a card
+    /// that waits is answered by it; or everything is asked about as at first, what the card's buttons granted too.
+    /// Where a new file goes is still asked (`place_outputs`): that is a place to choose, not a yes.
+    pub(crate) fn permit(&mut self, talk: Talk, full: bool, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let chat = lib.chat_mut(talk);
+        if chat.error == ai::PERMISSION_USE { chat.error.clear() }
+        if !full {
+            chat.permissions = Default::default();
+        } else if chat.pending.is_some() {
+            self.answer_tools(talk, Consent::Full, cx);
+        } else {
+            chat.permissions.answer(&[], Consent::Full);
+        }
+        self.say(if full { t("这次对话里，助手的操作不再询问。输入 /permission ask 恢复询问。") } else { t("助手改动文献库、运行程序之前会先问你。") }, cx);
+        cx.notify();
     }
 
     /// Before a call that writes a new file runs (`PLACED`: a Word file cited anew, slides), the person says where the
