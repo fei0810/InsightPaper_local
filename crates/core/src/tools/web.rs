@@ -350,10 +350,15 @@ pub const CITING_MOST: usize = 1000;
 /// A library of the works citing `cited` (those of `works` with a title), and `cited` itself as the index knows it,
 /// so that 引文图 there draws who cites it and, once their PDFs are in, the sentences that do. The works go into its
 /// list as `add_paper` puts a paper there, not into 筛选: the library is made of them on purpose. Nothing is fetched.
-pub fn citing_library(root: &std::path::Path, cited: &Paper, works: &[crate::citedby::Citing], source: crate::citedby::Source, name: &str) -> Result<Value> {
+pub fn citing_library(root: &std::path::Path, from: Option<&crate::libraries::LibraryInfo>, cited: &Paper, works: &[crate::citedby::Citing], source: crate::citedby::Source, name: &str) -> Result<Value> {
     let name = if name.trim().is_empty() { crate::citedby::library_name(cited) } else { name.trim().to_string() };
     let topic = format!("引用「{}」{}的文献，按 {} 的记录。", cited.title, if cited.doi.is_empty() { String::new() } else { format!("（DOI {}）", cited.doi) }, source.name());
-    let info = crate::libraries::create(root, &name, &topic, "blue")?;
+    let mut info = crate::libraries::create(root, &name, &topic, "blue")?;
+    // Made out of a paper of a library on the shelf, it says so (`libraries::Origin`); a conversation is no library to name.
+    if let Some(from) = from.filter(|from| !from.draft) {
+        info.origin = Some(crate::libraries::Origin::of(from, crate::libraries::CITING));
+        crate::libraries::save(&info)?;
+    }
     let mut store = Store::open(&info.dir)?;
     let mut papers = vec![crate::citedby::cited_copy(cited)];
     papers.extend(works.iter().filter(|work| !work.title.trim().is_empty()).map(|work| work.paper(source)));
@@ -393,7 +398,7 @@ pub(super) fn create_citing_library(root: &std::path::Path, args: &Value, fetch:
         }
     }
     works.truncate(limit);
-    let mut out = citing_library(root, &paper, &works, work.source, args["name"].as_str().unwrap_or(""))?;
+    let mut out = citing_library(root, Some(&info), &paper, &works, work.source, args["name"].as_str().unwrap_or(""))?;
     out["citedBy"] = json!(work.cited);
     out["order"] = json!(if work.source.sorts() { order.key() } else { "source" });
     if !found.passed.is_empty() { out["notAnswered"] = json!(found.passed) }

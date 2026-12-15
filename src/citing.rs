@@ -144,8 +144,8 @@ impl Workspace {
         let cited = &mut lib.references.cited_by;
         let Some(source) = cited.work.as_ref().map(|work| work.source).filter(|_| cited.of == paper.id && !cited.citing.is_empty() && !cited.making) else { return };
         cited.making = true;
-        let (works, root, library) = (cited.citing.clone(), self.root.clone(), lib.info.id.clone());
-        let made = cx.background_executor().spawn(async move { wisp_core::tools::citing_library(&root, &paper, &works, source, "").map_err(|e| format!("{e:#}")) });
+        let (works, root, library, from) = (cited.citing.clone(), self.root.clone(), lib.info.id.clone(), lib.info.clone());
+        let made = cx.background_executor().spawn(async move { wisp_core::tools::citing_library(&root, Some(&from), &paper, &works, source, "").map_err(|e| format!("{e:#}")) });
         cx.spawn(async move |this, cx| {
             let made = made.await;
             this.update(cx, |this, cx| {

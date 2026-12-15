@@ -116,6 +116,43 @@ impl Workspace {
                     id.map(|id| Cmd::Hidden(if name == "hide" { crate::hidden::Do::Hide(id) } else { crate::hidden::Do::Unhide(id) }))
                 }
                 "hidden" => Some(Cmd::Hidden(crate::hidden::Do::All(arg != "off"))),
+                // 延伸出新库 (`derive.rs`). `derive:<n>`: the dialog for a library made out of the n-th library of the home page, from 0; inside a
+                // library, `derive` alone is the dialog for the papers marked there. `derive:papers;all|none|marked|shown` and
+                // `derive:carry;criteria|searches|fields` are the dialog's choices, `derive:name;<text>` writes its name, `derive:propose;` is the sparkle by it and `submit` is its button.
+                "derive" => match arg.split_once(';') {
+                    Some(("papers", which)) => Some(Cmd::Derive(crate::derive::Do::Papers(match which { "none" => crate::derive::Which::None, "marked" => crate::derive::Which::Marked, "shown" => crate::derive::Which::Shown, _ => crate::derive::Which::All }))),
+                    Some(("name", text)) => {
+                        if let Some(Modal::Derive(form)) = &self.modal { form.name.update(cx, |input, cx| input.set_text(text, cx)) }
+                        None
+                    }
+                    Some(("propose", _)) => Some(Cmd::Derive(crate::derive::Do::Propose)),
+                    Some(("carry", part)) => Some(Cmd::Derive(crate::derive::Do::Carry(match part { "searches" => crate::derive::Part::Searches, "fields" => crate::derive::Part::Fields, _ => crate::derive::Part::Criteria }))),
+                    _ => match self.lib.as_ref() {
+                        Some(lib) => Some(Cmd::Derive(crate::derive::Do::Ask(lib.info.id.clone(), lib.marked.clone()))),
+                        None => self.settings.shelf(&self.libraries).get(arg.parse::<usize>().unwrap_or(0)).map(|info| Cmd::Derive(crate::derive::Do::Ask(info.id.clone(), vec![]))),
+                    },
+                },
+                // 文库组 (`groups.rs`). `group:<name>;<n>;<m>`: a group of that name made of the n-th and m-th libraries of the home page, from 0
+                // (none: an empty one); `groupfold:<n>`: the n-th group, from 0, folded or opened as a click on its heading does;
+                // `groupput:<n>;<g>`: the n-th library put into the g-th group, without `;<g>` taken out of its own; `groupout:<n>`: the n-th group taken apart.
+                "group" => {
+                    let mut parts = arg.split(';');
+                    let name = parts.next().unwrap_or_default().to_string();
+                    let shelf = self.settings.shelf(&self.libraries);
+                    let libraries: Vec<String> = parts.filter_map(|n| shelf.get(n.parse::<usize>().ok()?).map(|info| info.id.clone())).collect();
+                    self.group_submit(None, libraries, name, window, cx);
+                    None
+                }
+                "groupfold" | "groupout" => {
+                    let id = self.settings.library_groups.get(arg.parse::<usize>().unwrap_or(0)).map(|group| group.id.clone());
+                    id.map(|id| Cmd::Groups(if name == "groupfold" { crate::groups::Do::Fold(id) } else { crate::groups::Do::Disband(id) }))
+                }
+                "groupput" => {
+                    let (library, group) = arg.split_once(';').map_or((arg, None), |(library, group)| (library, Some(group)));
+                    let library = self.settings.shelf(&self.libraries).get(library.parse::<usize>().unwrap_or(0)).map(|info| info.id.clone());
+                    let group = group.and_then(|n| self.settings.library_groups.get(n.parse::<usize>().ok()?)).map(|group| group.id.clone());
+                    library.map(|library| Cmd::Groups(crate::groups::Do::Put(library, group)))
+                }
                 // The home page's invitation to star the project, due in this run; nothing is written until it is answered.
                 // 铃铛 on the home page: `bell` opens its list as a click on it does, `bell:<n>` is a click on its n-th row from 0, `bell:close` puts it away.
                 "bell" => match arg {

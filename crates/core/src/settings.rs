@@ -307,6 +307,10 @@ pub struct Settings {
     /// The libraries of the home page in the order the person dragged them to, by id (`libraries::shelf`); one not
     /// here comes after them in the order it was made.
     pub library_order: Vec<String>,
+    /// 文库组: the groups of the home page and the libraries in each, in the order the groups stand (`libraries::sections`).
+    /// How this person's shelf is arranged, as its order is: kept here, not in a library's own file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub library_groups: Vec<crate::libraries::Group>,
     /// The libraries the person marked to be hidden, by id: out of the window's sight while `hiding` is on (`hides`). How
     /// this person's window shows them, so kept here and not in the library's own file.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -344,7 +348,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], obsidian: BTreeMap::new(), skills_off: vec![], memory_off: false, plugins_on: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, play_best: BTreeMap::new(), plugin_runtime: Default::default(), fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, fulltext_proxy: DIRECT.into(), contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), palette: vec![], shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pane_order: BTreeMap::new(), pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], phones: vec![], phone_on: false, phone_relay: String::new(), phone_relay_key: String::new(), phone_near: false, phone_quiet: false, cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], version_habit: Default::default(), library_order: vec![], hidden_libraries: vec![], hiding: false, shelved_to: String::new(), days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], obsidian: BTreeMap::new(), skills_off: vec![], memory_off: false, plugins_on: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, play_best: BTreeMap::new(), plugin_runtime: Default::default(), fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, fulltext_proxy: DIRECT.into(), contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), palette: vec![], shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pane_order: BTreeMap::new(), pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], phones: vec![], phone_on: false, phone_relay: String::new(), phone_relay_key: String::new(), phone_near: false, phone_quiet: false, cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], version_habit: Default::default(), library_order: vec![], library_groups: vec![], hidden_libraries: vec![], hiding: false, shelved_to: String::new(), days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
         settings.tidy();
         settings
     }
@@ -750,9 +754,23 @@ impl Settings {
         if self.hidden_libraries.is_empty() { self.hiding = false }
     }
 
-    /// The libraries on the shelf in its order (`libraries::shelf`), but those hidden now: what the window lists.
+    /// The libraries on the shelf but those hidden now, in the order the home page reads: those in no group, then group
+    /// by group (`sections`), each in the shelf's order (`libraries::shelf`). What the window lists.
     pub fn shelf<'a>(&self, all: &'a [crate::libraries::LibraryInfo]) -> Vec<&'a crate::libraries::LibraryInfo> {
-        crate::libraries::shelf(all, &self.library_order).into_iter().filter(|info| !self.hides(&info.id)).collect()
+        self.sections(all).into_iter().flat_map(|section| section.libraries).collect()
+    }
+
+    /// The home page's stretches: the libraries on show in no group, then every group with those of its libraries on show.
+    pub fn sections<'g, 'l>(&'g self, all: &'l [crate::libraries::LibraryInfo]) -> Vec<crate::libraries::Section<'g, 'l>> {
+        let shown: Vec<&crate::libraries::LibraryInfo> = crate::libraries::shelf(all, &self.library_order).into_iter().filter(|info| !self.hides(&info.id)).collect();
+        crate::libraries::sections(&shown, &self.library_groups)
+    }
+
+    /// Whether a group has libraries and every one of them is hidden now: its heading is out of sight with them, since
+    /// a group's name says what it holds.
+    pub fn hides_group(&self, group: &crate::libraries::Group, all: &[crate::libraries::LibraryInfo]) -> bool {
+        let mut held = all.iter().filter(|info| !info.draft && group.libraries.contains(&info.id)).peekable();
+        held.peek().is_some() && held.all(|info| self.hides(&info.id))
     }
 
     /// How many of the libraries on the shelf are marked; one removed since, or of another data folder, is not counted.
@@ -1155,6 +1173,28 @@ fn migrate(legacy: Vec<Profile>, defaults: Vec<Provider>) -> Vec<Provider> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_lists_the_shelf_group_by_group() {
+        use crate::libraries::{self, LibraryInfo};
+        let all: Vec<LibraryInfo> = ["a", "b", "c", "d"].map(|id| LibraryInfo { id: id.into(), name: id.into(), created_at: id.into(), ..Default::default() }).into();
+        let mut settings = Settings::default();
+        let roots = libraries::add_group(&mut settings.library_groups, "根", &["a".to_string(), "c".to_string()]).unwrap();
+        let shown = |settings: &Settings| settings.shelf(&all).iter().map(|info| info.id.clone()).collect::<Vec<_>>().concat();
+        // As the home page reads: those in no group, then the group's.
+        assert_eq!(shown(&settings), "bdac");
+        // Kept over a restart; a file of before has no groups.
+        let mut settings: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!((shown(&settings).as_str(), settings.library_groups[0].id.as_str()), ("bdac", roots.as_str()));
+        assert!(serde_json::to_value(Settings::default()).unwrap().get("libraryGroups").is_none());
+        // A group whose libraries are all hidden is hidden with them; one with a library on show, or with none at all, is not.
+        settings.hide("a");
+        assert_eq!((shown(&settings).as_str(), settings.hides_group(&settings.library_groups[0], &all)), ("bdc", false));
+        settings.hide("c");
+        assert!(settings.hides_group(&settings.library_groups[0], &all) && settings.sections(&all)[1].libraries.is_empty());
+        libraries::add_group(&mut settings.library_groups, "空", &[]).unwrap();
+        assert!(!settings.hides_group(&settings.library_groups[1], &all));
+    }
 
     #[test]
     fn marked_libraries_are_hidden_and_shown_together() {

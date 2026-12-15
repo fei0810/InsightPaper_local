@@ -28,6 +28,8 @@ pub enum MenuKind {
     Reading(String),
     Screening(String),
     LibraryCard(String),
+    /// A group's heading on the home page (`groups.rs`): another name, folded or open, taken apart.
+    Group(String),
     /// A conversation of the home page's 最近对话: rename it, make it a library, remove it.
     Draft(String),
     /// The sections of the manuscript an answer can be added to: the text, or `None` for what is selected in the library's conversation.
@@ -458,11 +460,24 @@ impl Workspace {
             MenuKind::LibraryCard(id) => {
                 items.push(item(t("打开"), Cmd::OpenLibrary(id.clone())));
                 items.push(item(t("编辑名称与主题…"), Cmd::EditLibrary(id.clone())));
+                // A library made out of this one (`derive.rs`).
+                items.push(item(t("延伸出新库…"), Cmd::Derive(crate::derive::Do::Ask(id.clone(), vec![]))));
+                // 文库组: the groups it can go to, the way out of its own, a new one begun with it (`groups.rs`).
+                breaks.push(items.len());
+                for (label, cmd) in self.group_items(&id) { items.push(MenuItem { label, checked: false, note: None, cmd }) }
+                breaks.push(items.len());
                 items.push(item(t("导出文献库，含 PDF…"), Cmd::ExportLibrary(id.clone(), true)));
                 items.push(item(t("导出文献库，不含 PDF…"), Cmd::ExportLibrary(id.clone(), false)));
                 // Marked and on show, the mark is taken away; the marked ones are hidden again together (`hidden.rs`).
                 items.push(if self.settings.marked(&id) { item(t("不再隐藏"), Cmd::Hidden(crate::hidden::Do::Unhide(id.clone()))) } else { item(t("隐藏文献库"), Cmd::Hidden(crate::hidden::Do::Hide(id.clone()))) });
                 items.push(item(t("移除文献库…"), Cmd::AskRemoveLibrary(id)));
+            }
+            MenuKind::Group(id) => {
+                let Some(group) = self.settings.library_groups.iter().find(|group| group.id == id) else { return };
+                items.push(item(t(if group.folded { "展开" } else { "折叠" }), Cmd::Groups(crate::groups::Do::Fold(id.clone()))));
+                items.push(item(t("重命名…"), Cmd::Groups(crate::groups::Do::Rename(id.clone()))));
+                breaks.push(items.len());
+                items.push(item(t("解散这一组"), Cmd::Groups(crate::groups::Do::Disband(id))));
             }
             MenuKind::PdfZoom => {
                 let Some(current) = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).map(|pdf| pdf.read(cx).zoom()) else { return };

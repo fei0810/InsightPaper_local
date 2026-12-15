@@ -145,6 +145,7 @@ impl Workspace {
             Modal::Extract(_) => self.render_extract_dialog(cx)?,
             Modal::Headings(_) => self.render_headings_dialog(cx)?,
             Modal::MoveTo { .. } => self.render_move_dialog(cx)?,
+            Modal::Derive(_) => self.render_derive_dialog(window, cx)?,
             Modal::Play(_) => self.render_play_dialog(cx)?,
             Modal::Sign => self.render_signing(window, cx)?,
             Modal::Pair => self.render_pair_dialog(cx)?,
@@ -567,6 +568,12 @@ impl Workspace {
                     .child(ui::form_row(t("令牌"), ui::field(token, window, cx)))
                     .child(error))
                 .child(footer(t("连接"), false, self, cx)),
+
+            // 文库组: what a group is said once, where one is made; a group renamed needs no telling.
+            Modal::Group { id, name, .. } => ui::dialog(420.)
+                .child(ui::dialog_title(t(if id.is_some() { "重命名文库组" } else { "新建文库组" })))
+                .child(body().child(ui::field(name, window, cx)).when(id.is_none(), |d| d.child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("文库组只是首页上的一节：把几个文献库放在一起，可以折成一行。里面的每个文献库还是各自独立的。")))).child(error))
+                .child(footer(t(if id.is_some() { "改名" } else { "新建" }), false, self, cx)),
 
             Modal::Rename { name, .. } => ui::dialog(420.)
                 .child(ui::dialog_title(t("重命名对话")))

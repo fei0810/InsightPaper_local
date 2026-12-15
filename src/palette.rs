@@ -305,6 +305,10 @@ impl Workspace {
                 made("export", tf!("导出：{}", "Export: {}", t("整个文献库，不含 PDF（.wispstudy）…")), "导出 文献库 export library wispstudy", "", Cmd::ExportLibrary(id, false));
             }
         }
+        // 延伸出新库 (`derive.rs`) from inside a library: the papers marked, or what the list shows when it is narrowed.
+        if let Some(lib) = self.lib.as_ref().filter(|lib| !lib.info.draft) { made("git-branch", t("延伸出新库…").to_string(), "延伸出新库 分出 新建文献库 复制到新库 筛选 new library from this one split branch", "", Cmd::Derive(crate::derive::Do::Ask(lib.info.id.clone(), lib.marked.clone()))) }
+        // 文库组 (`groups.rs`): an empty one, to drag libraries into. Where the libraries are, on the home page.
+        if self.lib.is_none() { made("folder-open", t("新建文库组…").to_string(), "新建文库组 分组 文件夹 new library group folder", "", Cmd::Groups(crate::groups::Do::New(vec![]))) }
         let open = self.lib.as_ref().map(|lib| lib.info.id.as_str());
         // The marked libraries hidden or shown, all with this one row (`hidden.rs`); before the rows that name one.
         let marked = self.settings.marked_count(&self.libraries);

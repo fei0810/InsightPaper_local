@@ -877,6 +877,14 @@ impl Store {
         count(&format!("SELECT count(*) FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers) AND NOT {INBOX}")).or_else(|_| count("SELECT count(*) FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers)")).unwrap_or(0)
     }
 
+    /// The papers a library made out of this one takes when it takes all (`derive`): those of the list but the ones
+    /// judged irrelevant, which were put out of sight here and are no start for another library. Ids, in the list's order.
+    pub fn kept_ids(&self) -> Result<Vec<String>> {
+        let mut statement = self.db.prepare(&format!("SELECT id FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers) AND NOT {INBOX} AND screening_status <> 'irrelevant' ORDER BY first_seen_at DESC, id"))?;
+        let ids = statement.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ids)
+    }
+
     // ---- papers
 
     /// Every paper of the library outside the trash, newest first. Those a search brought in that wait for a
