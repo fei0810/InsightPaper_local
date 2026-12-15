@@ -173,6 +173,7 @@ pub mod quoting;
 pub mod referee;
 pub mod relay;
 pub mod delivery;
+pub mod derive;
 pub mod remote;
 pub mod reflist;
 pub mod restyle;

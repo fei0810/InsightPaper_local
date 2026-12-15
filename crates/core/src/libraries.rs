@@ -87,13 +87,55 @@ pub struct LibraryInfo {
     /// A conversation the window made before anything was put in it: left with nothing in it, it goes (`glance::blank`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub blank: bool,
+    /// The library this one was made out of, when it was (延伸, `derive`). Not written while there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     #[serde(skip)]
     pub dir: PathBuf,
     #[serde(skip)]
     pub paper_count: usize,
 }
 
-fn check(name: &str, topic: &str, criteria: &str, color: &str) -> Result<()> {
+/// Where a library came from, when it was made out of another one (`derive`): a record of how it began and nothing
+/// more. The two are apart from then on, each with its own papers, criteria and searches; nothing is kept in step.
+/// It is in the library's own file, so it goes where the folder goes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Origin {
+    /// The library it was made out of, by id.
+    pub library: String,
+    /// What that library was called then: what is said once it is renamed out of knowing, removed, or on another machine.
+    pub name: String,
+    /// When.
+    pub at: String,
+    /// How: empty when the person made it out of that library's papers (延伸出新库), `citing` when it holds the works
+    /// that cite a paper of that library (`tools::citing_library`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub how: String,
+}
+
+/// `Origin::how` of a library made of the works citing a paper.
+pub const CITING: &str = "citing";
+
+impl Origin {
+    pub fn of(from: &LibraryInfo, how: &str) -> Origin {
+        Origin { library: from.id.clone(), name: from.name.clone(), at: now_iso(), how: how.into() }
+    }
+
+    /// What the library it names is called: as it is called now while it is among `all`, else as it was called then.
+    pub fn name_now<'a>(&'a self, all: &'a [LibraryInfo]) -> &'a str {
+        all.iter().find(|info| info.id == self.library).map_or(self.name.as_str(), |info| info.name.as_str())
+    }
+}
+
+/// The libraries of `all` that were made out of the library `id`, in the order they were made.
+pub fn offshoots<'a>(all: &'a [LibraryInfo], id: &str) -> Vec<&'a LibraryInfo> {
+    let mut made: Vec<&LibraryInfo> = all.iter().filter(|info| !info.draft && info.origin.as_ref().is_some_and(|origin| origin.library == id)).collect();
+    made.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+    made
+}
+
+pub(crate) fn check(name: &str, topic: &str, criteria: &str, color: &str) -> Result<()> {
     if name.trim().is_empty() { bail!("请填写文献库名称。") }
     if name.chars().count() > 60 { bail!("文献库名称不能超过 60 个字符。") }
     if topic.chars().count() > 2000 { bail!("主题描述不能超过 2000 个字符。") }
@@ -176,6 +218,116 @@ pub fn reorder(all: &[LibraryInfo], order: &[String], moved: &str, onto: &str) -
     if let (Some(from), Some(to)) = (ids.iter().position(|id| id == moved), ids.iter().position(|id| id == onto)) {
         let id = ids.remove(from);
         ids.insert(to, id);
+    }
+    ids
+}
+
+/// 文库组: a folder of the home page, holding libraries the person put together. It has a name and nothing else: no topic,
+/// no criteria, no assistant of its own, so it is a place on the shelf and never a library of libraries. Which library
+/// is in which group is how this person's shelf is arranged, kept with the shelf's order in the settings
+/// (`Settings::library_groups`), not in a library's own file, which is shared and copied.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    /// The libraries in it, by id. In what order they stand is the shelf's (`shelf`), not this list's. One removed
+    /// since stays named: restored, it is back in its group.
+    pub libraries: Vec<String>,
+    /// Folded to its heading on the home page.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
+}
+
+/// How long a group's name may be, in characters.
+pub const GROUP_NAME_CHARS: usize = 40;
+
+/// One stretch of the home page: the libraries in no group (`group` is None), or a group and its libraries.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Section<'g, 'l> {
+    pub group: Option<&'g Group>,
+    pub libraries: Vec<&'l LibraryInfo>,
+}
+
+/// The shelf by groups: first the libraries in no group, then every group in the order the groups keep, each with its
+/// libraries in the shelf's order. `shelf` is what is on show (`shelf`, without the hidden ones). The first stretch is
+/// always there, empty or not, and so is a group with no library on show. A library named by two groups is in the first.
+pub fn sections<'g, 'l>(shelf: &[&'l LibraryInfo], groups: &'g [Group]) -> Vec<Section<'g, 'l>> {
+    let mut sections = vec![Section { group: None, libraries: vec![] }];
+    sections.extend(groups.iter().map(|group| Section { group: Some(group), libraries: vec![] }));
+    for &info in shelf {
+        let at = groups.iter().position(|group| group.libraries.contains(&info.id)).map_or(0, |at| at + 1);
+        sections[at].libraries.push(info);
+    }
+    sections
+}
+
+/// The group a library is in, if any.
+pub fn group_of<'a>(groups: &'a [Group], library: &str) -> Option<&'a Group> {
+    groups.iter().find(|group| group.libraries.iter().any(|id| id == library))
+}
+
+fn group_name(groups: &[Group], name: &str, but: &str) -> Result<String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() { bail!("请填写文库组的名称。") }
+    if name.chars().count() > GROUP_NAME_CHARS { bail!("文库组的名称不能超过 {GROUP_NAME_CHARS} 个字符。") }
+    if groups.iter().any(|group| group.id != but && group.name.to_lowercase() == name.to_lowercase()) { bail!("已经有一个文库组叫「{name}」。") }
+    Ok(name)
+}
+
+/// A new group of this name, after the others, with these libraries taken into it; its id.
+pub fn add_group(groups: &mut Vec<Group>, name: &str, libraries: &[String]) -> Result<String> {
+    let name = group_name(groups, name, "")?;
+    let id = new_id("G");
+    groups.push(Group { id: id.clone(), name, ..Default::default() });
+    for library in libraries { put_in_group(groups, library, Some(&id)) }
+    Ok(id)
+}
+
+pub fn rename_group(groups: &mut [Group], id: &str, name: &str) -> Result<()> {
+    let name = group_name(groups, name, id)?;
+    let Some(group) = groups.iter_mut().find(|group| group.id == id) else { bail!("这个文库组已经不在了。") };
+    group.name = name;
+    Ok(())
+}
+
+/// A library put into a group, or with None into none: it leaves the one it was in. A group that is not there takes nothing.
+pub fn put_in_group(groups: &mut [Group], library: &str, group: Option<&str>) {
+    if group.is_some_and(|id| !groups.iter().any(|group| group.id == id)) { return }
+    for one in groups.iter_mut() {
+        one.libraries.retain(|id| id != library);
+        if Some(one.id.as_str()) == group { one.libraries.push(library.into()) }
+    }
+}
+
+/// A group taken apart: it is gone, its libraries stand on the shelf in no group. Nothing of a library is touched.
+pub fn disband_group(groups: &mut Vec<Group>, id: &str) -> Option<Group> {
+    let at = groups.iter().position(|group| group.id == id)?;
+    Some(groups.remove(at))
+}
+
+/// The group `moved` dragged onto the group `onto`: it takes that one's place, the ones between step aside.
+pub fn move_group(groups: &mut Vec<Group>, moved: &str, onto: &str) {
+    if let (Some(from), Some(to)) = (groups.iter().position(|group| group.id == moved), groups.iter().position(|group| group.id == onto)) {
+        let group = groups.remove(from);
+        groups.insert(to, group);
+    }
+}
+
+/// The library `moved` dragged onto the library `onto`, on a shelf with groups: it goes where that one is. In the same
+/// group (or both in none) it takes that one's place as `reorder` has it; from another it joins that one's group (or
+/// leaves its own, when that one is in none) and stands before it. The order to keep is returned, the groups are changed.
+pub fn drop_onto(all: &[LibraryInfo], order: &[String], groups: &mut [Group], moved: &str, onto: &str) -> Vec<String> {
+    if moved == onto { return shelf(all, order).into_iter().map(|info| info.id.clone()).collect() }
+    let (was, to) = (group_of(groups, moved).map(|group| group.id.clone()), group_of(groups, onto).map(|group| group.id.clone()));
+    if was == to { return reorder(all, order, moved, onto) }
+    let mut ids: Vec<String> = shelf(all, order).into_iter().map(|info| info.id.clone()).collect();
+    if !ids.iter().any(|id| id == onto) { return ids }
+    if let Some(from) = ids.iter().position(|id| id == moved) {
+        let id = ids.remove(from);
+        let before = ids.iter().position(|id| id == onto).unwrap_or(ids.len());
+        ids.insert(before, id);
+        put_in_group(groups, moved, to.as_deref());
     }
     ids
 }
@@ -394,6 +546,45 @@ mod tests {
         assert!(moved.join(DB_FILE).exists());
         assert_eq!(list(&root).len(), 1);
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn the_shelf_by_groups() {
+        let lib = |id: &str, made: &str| LibraryInfo { id: id.into(), name: id.into(), created_at: made.into(), ..Default::default() };
+        let all = vec![lib("a", "1"), lib("b", "2"), lib("c", "3"), lib("d", "4"), LibraryInfo { draft: true, ..lib("talk", "5") }];
+        let ids = |sections: &[Section]| sections.iter().map(|s| (s.group.map(|g| g.name.clone()), s.libraries.iter().map(|l| l.id.clone()).collect::<Vec<_>>().join(""))).collect::<Vec<_>>();
+        let mut groups = vec![];
+        let mut order: Vec<String> = vec![];
+        // No group: one stretch, the shelf as it was.
+        assert_eq!(ids(&sections(&shelf(&all, &order), &groups)), [(None, "abcd".to_string())]);
+        let roots = add_group(&mut groups, "  根系   发育 ", &["b".to_string(), "d".to_string()]).unwrap();
+        let cells = add_group(&mut groups, "单细胞", &[]).unwrap();
+        assert_eq!(groups[0].name, "根系 发育");
+        assert!(add_group(&mut groups, "", &[]).is_err() && add_group(&mut groups, "单细胞", &[]).is_err() && add_group(&mut groups, &"长".repeat(GROUP_NAME_CHARS + 1), &[]).is_err());
+        // A group may keep its name, not take another's.
+        assert!(rename_group(&mut groups, &cells, "单细胞").is_ok() && rename_group(&mut groups, &cells, "根系 发育").is_err());
+        // Those in no group first, then the groups, an empty one too; a conversation is in none of them.
+        assert_eq!(ids(&sections(&shelf(&all, &order), &groups)), [(None, "ac".to_string()), (Some("根系 发育".into()), "bd".into()), (Some("单细胞".into()), String::new())]);
+        assert_eq!(group_of(&groups, "d").map(|g| g.id.as_str()), Some(roots.as_str()));
+        // A library is in one group: put into another it leaves the first; into one that is not there, it stays.
+        put_in_group(&mut groups, "d", Some(&cells));
+        put_in_group(&mut groups, "b", Some("gone"));
+        assert_eq!((groups[0].libraries.join(""), groups[1].libraries.join("")), ("b".to_string(), "d".to_string()));
+        // Dropped onto a library of another group it joins that group, before the one it was dropped on.
+        order = drop_onto(&all, &order, &mut groups, "a", "d");
+        assert_eq!(ids(&sections(&shelf(&all, &order), &groups)), [(None, "c".to_string()), (Some("根系 发育".into()), "b".into()), (Some("单细胞".into()), "ad".into())]);
+        // In the same group it takes the other's place; onto one in no group, it leaves its group.
+        order = drop_onto(&all, &order, &mut groups, "a", "d");
+        assert_eq!(ids(&sections(&shelf(&all, &order), &groups))[2].1, "da");
+        order = drop_onto(&all, &order, &mut groups, "d", "c");
+        assert_eq!(ids(&sections(&shelf(&all, &order), &groups)), [(None, "dc".to_string()), (Some("根系 发育".into()), "b".into()), (Some("单细胞".into()), "a".into())]);
+        // The groups keep an order of their own; one taken apart leaves its libraries on the shelf.
+        move_group(&mut groups, &cells, &roots);
+        assert_eq!(groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["单细胞", "根系 发育"]);
+        assert_eq!(disband_group(&mut groups, &cells).map(|g| g.libraries), Some(vec!["a".to_string()]));
+        assert_eq!(ids(&sections(&shelf(&all, &order), &groups)), [(None, "dca".to_string()), (Some("根系 发育".into()), "b".into())]);
+        // Written only when folded, and read without it.
+        assert_eq!(serde_json::to_value(&groups[0]).unwrap(), serde_json::json!({"id": roots, "name": "根系 发育", "libraries": ["b"]}));
     }
 
     #[test]
