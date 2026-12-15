@@ -257,9 +257,10 @@ impl Workspace {
                 // The one PDF read in a conversation of its own goes by the name its button has.
                 if self.shelvable().as_deref() == Some(id.as_str()) {
                     items.push(item(t("收进文献库…"), Cmd::Shelve(crate::shelve::Do::Ask)));
-                } else if !self.move_targets().is_empty() {
-                    items.push(item(t("移到文献库…"), Cmd::AskMovePapers(vec![id.clone()])));
-                    items.push(item(t("复制到文献库…"), Cmd::AskCopyPapers(vec![id.clone()])));
+                } else {
+                    // A copy can go to a library made for it (`derive.rs`), so it is offered with no other library too.
+                    if !self.move_targets().is_empty() { items.push(item(t("移到文献库…"), Cmd::AskMovePapers(vec![id.clone()]))) }
+                    if !self.move_targets().is_empty() || !lib.info.draft { items.push(item(t("复制到文献库…"), Cmd::AskCopyPapers(vec![id.clone()]))) }
                 }
                 items.push(MenuItem { label: t("移到回收站").into(), checked: false, note: Some(crate::shortcuts::pretty("secondary-backspace").into()), cmd: Cmd::TrashPaper(id.clone()) });
             }
@@ -271,9 +272,10 @@ impl Workspace {
                 // The one PDF read in a conversation of its own goes by the name its button has.
                 if self.shelvable().as_deref() == Some(id.as_str()) {
                     items.push(item(t("收进文献库…"), Cmd::Shelve(crate::shelve::Do::Ask)));
-                } else if !self.move_targets().is_empty() {
-                    items.push(item(t("移到文献库…"), Cmd::AskMovePapers(vec![id.clone()])));
-                    items.push(item(t("复制到文献库…"), Cmd::AskCopyPapers(vec![id.clone()])));
+                } else {
+                    // A copy can go to a library made for it (`derive.rs`), so it is offered with no other library too.
+                    if !self.move_targets().is_empty() { items.push(item(t("移到文献库…"), Cmd::AskMovePapers(vec![id.clone()]))) }
+                    if !self.move_targets().is_empty() || !lib.info.draft { items.push(item(t("复制到文献库…"), Cmd::AskCopyPapers(vec![id.clone()]))) }
                 }
                 if !items.is_empty() { breaks.push(items.len()) }
                 items.push(MenuItem { label: t("移到回收站").into(), checked: false, note: Some(crate::shortcuts::pretty("secondary-backspace").into()), cmd: Cmd::TrashPaper(id.clone()) });
@@ -314,10 +316,10 @@ impl Workspace {
                 items.push(item(t("复制 BibTeX"), Cmd::CopyText(wisp_core::export::bibtex(&papers))));
 
                 breaks.push(items.len());
-                if !self.move_targets().is_empty() {
-                    items.push(item(&tn!("把 {n} 篇移到文献库…", "Move {n} to library…", count, "paper"), Cmd::AskMovePapers(ids.clone())));
-                    items.push(item(&tn!("把 {n} 篇复制到文献库…", "Copy {n} to library…", count, "paper"), Cmd::AskCopyPapers(ids.clone())));
-                }
+                if !self.move_targets().is_empty() { items.push(item(&tn!("把 {n} 篇移到文献库…", "Move {n} to library…", count, "paper"), Cmd::AskMovePapers(ids.clone()))) }
+                if !self.move_targets().is_empty() || !lib.info.draft { items.push(item(&tn!("把 {n} 篇复制到文献库…", "Copy {n} to library…", count, "paper"), Cmd::AskCopyPapers(ids.clone()))) }
+                // A library of their own for the marked papers, made out of this one (`derive.rs`); a conversation is no library to make one out of.
+                if !lib.info.draft { items.push(item(&tn!("用这 {n} 篇延伸出新库…", "New library out of these {n}…", count, "paper"), Cmd::Derive(crate::derive::Do::Ask(lib.info.id.clone(), ids.clone())))) }
                 items.push(MenuItem { label: tf!("把 {count} 篇移到回收站…", "Move {count} papers to trash…").into(), checked: false, note: Some(crate::shortcuts::pretty("secondary-backspace").into()), cmd: Cmd::AskTrashPapers(ids.clone()) });
             }
             MenuKind::Trashed(id) => {

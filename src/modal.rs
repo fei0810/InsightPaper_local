@@ -93,6 +93,10 @@ pub enum Modal {
     /// `hex` is where a colour of one's own is typed (`#RRGGBB`): one that reads becomes `color` as it is typed. It is in
     /// the palette the + after the swatches opens, `picking` while that is open (`own_colors.rs`).
     Library { editing: Option<String>, name: Entity<TextInput>, topic: Entity<TextInput>, color: String, hex: Entity<TextInput>, proposing: bool, picking: bool },
+    /// 延伸出新库 (`derive.rs`): a library made out of another one.
+    Derive(Box<crate::derive::Form>),
+    /// 文库组 (`groups.rs`): a new group named, `libraries` to be taken into it, or the group `id` given another name.
+    Group { id: Option<String>, libraries: Vec<String>, name: Entity<TextInput> },
     /// Another name for a conversation of the home page.
     Rename { id: String, name: Entity<TextInput> },
     /// Another name for a conversation of a library's 历史, in that place's list.
@@ -667,6 +671,11 @@ impl Workspace {
                     }
                     Err(err) => self.modal_error = format!("{err:#}"),
                 }
+            }
+            Modal::Derive(_) => self.derive_submit(cx),
+            Modal::Group { id, libraries, name } => {
+                let (id, libraries, name) = (id.clone(), libraries.clone(), text(name, cx));
+                self.group_submit(id, libraries, name, window, cx);
             }
             Modal::Rename { id, name } => {
                 let (id, name) = (id.clone(), text(name, cx));

@@ -101,7 +101,7 @@ pub enum ScopeDo {
 pub enum Cmd {
     // Home
     OpenLibrary(String),
-    /// A library's card was dragged onto another's (moved, onto): it takes that place on the home page.
+    /// A library's card was dragged onto another's (moved, onto): it takes that place on the home page, in that one's group.
     MoveLibrary(String, String),
     /// The home page's libraries as rows (true) or as cards: the switch over them, kept in the settings.
     HomeList(bool),
@@ -147,6 +147,10 @@ pub enum Cmd {
     Collected(crate::collected::Do),
     /// 隐藏文献库: a library marked to be hidden, the marked ones hidden or shown (`hidden.rs`).
     Hidden(crate::hidden::Do),
+    /// 文库组: the home page's libraries put together under a name (`groups.rs`).
+    Groups(crate::groups::Do),
+    /// 延伸出新库: a library made out of another one, and its dialog (`derive.rs`).
+    Derive(crate::derive::Do),
     /// 笔记: a library's notes as one list, the notebook on the home page that lists every library's, and the way
     /// from a paper to its notes (`notebook.rs`).
     Notebook(crate::notebook::Do),
@@ -1024,7 +1028,7 @@ impl Workspace {
             Cmd::OpenLibrary(id) => self.open_library(&id, window, cx),
             Cmd::MoveLibrary(moved, onto) => {
                 if moved == onto { return }
-                self.settings.library_order = libraries::reorder(&self.libraries, &self.settings.library_order, &moved, &onto);
+                self.settings.library_order = libraries::drop_onto(&self.libraries, &self.settings.library_order, &mut self.settings.library_groups, &moved, &onto);
                 self.save_settings(cx);
                 cx.notify();
             }
@@ -1061,8 +1065,8 @@ impl Workspace {
             Cmd::Audit(what) => self.run_audit(what, window, cx),
             Cmd::Werewolf(what) => self.run_werewolf(what, cx),
             Cmd::Guandan(what) => self.run_guandan(what, cx),
-            Cmd::AskMovePapers(papers) => self.ask_move_papers(papers, false, cx),
-            Cmd::AskCopyPapers(papers) => self.ask_move_papers(papers, true, cx),
+            Cmd::AskMovePapers(papers) => self.ask_move_papers(papers, false, window, cx),
+            Cmd::AskCopyPapers(papers) => self.ask_move_papers(papers, true, window, cx),
             Cmd::ChooseMoveTarget(id) => self.choose_move_target(id),
             Cmd::MovePapers(papers, to, held) => self.move_papers(papers, to, held, window, cx),
             Cmd::CopyPapers(papers, to, held) => self.copy_papers(papers, to, held, window, cx),
@@ -1155,6 +1159,8 @@ impl Workspace {
             Cmd::Tutorial(what) => self.tutorial_do(what, window, cx),
             Cmd::Collected(what) => self.collected_do(what, window, cx),
             Cmd::Hidden(what) => self.hidden_do(what, window, cx),
+            Cmd::Groups(what) => self.groups_do(what, window, cx),
+            Cmd::Derive(what) => self.derive_do(what, window, cx),
             Cmd::Notebook(what) => self.notebook_do(what, window, cx),
             Cmd::Written(what) => self.written_do(what, window, cx),
             Cmd::PdfMode(what) => self.pdf_mode_do(what, window, cx),

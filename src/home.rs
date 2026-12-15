@@ -9,6 +9,7 @@ use crate::shortcuts::{NewWindow, AskAssistant, DecideIncluded, DecideIrrelevant
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
+use wisp_core::libraries::LibraryInfo;
 use wisp_core::time;
 
 impl Render for Workspace {
@@ -212,6 +213,13 @@ pub struct LibraryDrag {
     held: Point<Pixels>,
 }
 
+impl LibraryDrag {
+    /// The library held.
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 impl Render for LibraryDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let accent = theme::accent_of(&self.color);
@@ -344,147 +352,181 @@ impl Workspace {
         )
     }
 
-    /// The libraries one to a line, for a shelf too long to be looked over as cards: the name, the topic on one line,
+    /// A library as one line, for a shelf too long to be looked over as cards: the name, the topic on one line,
     /// how many papers and when it was opened, in columns that line up. A row does what a card does: a click opens,
-    /// the right button and ⋯ have the menu, and dragged onto another row it takes that place.
-    fn library_rows(&mut self, cx: &mut Context<Self>) -> Div {
-        // The first library is where 新手引导 points once there is one.
-        let first = self.settings.shelf(&self.libraries).first().map(|info| info.id.clone());
-        let rows: Vec<AnyElement> = self.settings.shelf(&self.libraries)
-            .into_iter()
-            .map(|info| {
-                let accent = theme::accent_of(&info.color);
-                let topic = if info.topic.is_empty() { t("还没有写主题描述").to_string() } else { ui::one_line(&info.topic) };
-                div()
-                    .id(SharedString::from(format!("library-{}", info.id)))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(12.))
-                    .w_full()
-                    .h(text_px(46.))
-                    .pl(px(12.))
-                    .pr(px(8.))
-                    .border_b_1()
-                    .border_color(Theme::line())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(Theme::hover()))
-                    .on_click(self.on(Cmd::OpenLibrary(info.id.clone()), cx))
-                    .on_mouse_down(MouseButton::Right, self.on_context(MenuKind::LibraryCard(info.id.clone()), cx))
-                    .on_drag(LibraryDrag { id: info.id.clone(), name: info.name.clone(), color: info.color.clone(), held: Point::default() }, |drag, held, _, cx| cx.new(|_| LibraryDrag { held, ..drag.clone() }))
-                    .drag_over::<LibraryDrag>(move |style, _, _, _| style.bg(accent.soft()))
-                    .on_drop(cx.listener({
-                        let onto = info.id.clone();
-                        move |this, drag: &LibraryDrag, window, cx| this.run(Cmd::MoveLibrary(drag.id.clone(), onto.clone()), window, cx)
-                    }))
-                    .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).rounded(px(7.)).bg(accent.soft()).child(ui::icon("library", 14., accent.strong())))
-                    .child(div().flex().flex_none().items_center().gap(px(6.)).w(text_px(ROW_NAME)).child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::one_line(&info.name))).children(self.hidden_mark(&info.id)))
-                    .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(if info.topic.is_empty() { Theme::text_placeholder() } else { Theme::text_secondary() }).child(topic))
-                    .child(div().flex().flex_none().justify_end().w(text_px(84.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tn!("{n} 篇文献", "{n}", info.paper_count, "paper")))
-                    // Left while its assistant was answering, it goes on: said in place of when it was opened.
-                    .child(div().flex().flex_none().justify_end().w(text_px(ROW_OPENED)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(match self.off_screen_mark(&info.id) {
-                        Some(mark) => mark.into_any_element(),
-                        None => div().child(tf!("打开于 {}", "Opened {}", time::date_text(&info.opened_at))).into_any_element(),
-                    }))
-                    .child(ui::ghost_button(SharedString::from(format!("library-menu-{}", info.id)), Some("ellipsis"), None).on_click({
-                        let open = self.on_menu(MenuKind::LibraryCard(info.id.clone()), cx);
-                        move |ev, window, cx| {
-                            cx.stop_propagation();
-                            open(ev, window, cx);
-                        }
-                    }))
-                    .children(self.tour_spot("home-library").filter(|_| first.as_deref() == Some(info.id.as_str())))
-                    .into_any_element()
-            })
-            .collect();
-        let new_row = div().id("library-new").flex().flex_none().items_center().gap(px(12.)).w_full().h(text_px(46.)).pl(px(12.)).text_color(Theme::text_secondary()).cursor_pointer().hover(|s| s.bg(Theme::hover())).on_click(self.on(Cmd::NewLibrary, cx)).child(div().flex().flex_none().items_center().justify_center().size(px(24.)).child(ui::icon("plus", 16., Theme::text_secondary()))).child(t("新建文献库")).children(self.tour_spot("library-new"));
-        div().flex().flex_col().w_full().rounded(px(12.)).border_1().border_color(Theme::line()).bg(Theme::bg_body()).overflow_hidden().children(rows).child(new_row)
+    /// the right button and ⋯ have the menu, and dragged onto another row it takes that place. `first` is the one
+    /// 新手引导 points at; `lined` has a line under it, for a row that is not the last of its box.
+    fn library_row(&self, info: &LibraryInfo, first: bool, lined: bool, cx: &mut Context<Self>) -> AnyElement {
+        let accent = theme::accent_of(&info.color);
+        let topic = if info.topic.is_empty() { t("还没有写主题描述").to_string() } else { ui::one_line(&info.topic) };
+        div()
+            .id(SharedString::from(format!("library-{}", info.id)))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .w_full()
+            .h(text_px(46.))
+            .pl(px(12.))
+            .pr(px(8.))
+            .when(lined, |d| d.border_b_1().border_color(Theme::line()))
+            .cursor_pointer()
+            .hover(|s| s.bg(Theme::hover()))
+            .on_click(self.on(Cmd::OpenLibrary(info.id.clone()), cx))
+            .on_mouse_down(MouseButton::Right, self.on_context(MenuKind::LibraryCard(info.id.clone()), cx))
+            .on_drag(LibraryDrag { id: info.id.clone(), name: info.name.clone(), color: info.color.clone(), held: Point::default() }, |drag, held, _, cx| cx.new(|_| LibraryDrag { held, ..drag.clone() }))
+            .drag_over::<LibraryDrag>(move |style, _, _, _| style.bg(accent.soft()))
+            .on_drop(cx.listener({
+                let onto = info.id.clone();
+                move |this, drag: &LibraryDrag, window, cx| this.run(Cmd::MoveLibrary(drag.id.clone(), onto.clone()), window, cx)
+            }))
+            .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).rounded(px(7.)).bg(accent.soft()).child(ui::icon("library", 14., accent.strong())))
+            .child(div().flex().flex_none().items_center().gap(px(6.)).w(text_px(ROW_NAME)).child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(ui::one_line(&info.name))).children(self.offshoots_mark(info)).children(self.hidden_mark(&info.id)))
+            // The library it was made out of (`derive.rs`), before what it is about: said in a few quiet words, the rest on hover.
+            .child(div().flex().flex_1().min_w_0().items_center().gap(px(10.)).text_size(text_px(12.)).children(self.origin_mark(info, 180.)).child(div().flex_1().min_w_0().truncate().text_color(if info.topic.is_empty() { Theme::text_placeholder() } else { Theme::text_secondary() }).child(topic)))
+            .child(div().flex().flex_none().justify_end().w(text_px(84.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tn!("{n} 篇文献", "{n}", info.paper_count, "paper")))
+            // Left while its assistant was answering, it goes on: said in place of when it was opened.
+            .child(div().flex().flex_none().justify_end().w(text_px(ROW_OPENED)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(match self.off_screen_mark(&info.id) {
+                Some(mark) => mark.into_any_element(),
+                None => div().child(tf!("打开于 {}", "Opened {}", time::date_text(&info.opened_at))).into_any_element(),
+            }))
+            .child(ui::ghost_button(SharedString::from(format!("library-menu-{}", info.id)), Some("ellipsis"), None).on_click({
+                let open = self.on_menu(MenuKind::LibraryCard(info.id.clone()), cx);
+                move |ev, window, cx| {
+                    cx.stop_propagation();
+                    open(ev, window, cx);
+                }
+            }))
+            .children(self.tour_spot("home-library").filter(|_| first))
+            .into_any_element()
     }
 
-    fn render_home(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        // The conversations not yet made libraries are the assistant's, behind the button in the corner, not among the libraries.
-        // In the order the person dragged them to, the rest as they were made (`libraries::shelf`); opening one does not move it.
-        // As rows instead (`Settings::home_list`), the cards are not made.
-        let listed = self.settings.home_list;
-        let rows = listed.then(|| self.library_rows(cx));
-        let first = self.settings.shelf(&self.libraries).first().map(|info| info.id.clone());
-        let cards: Vec<AnyElement> = self.settings.shelf(&self.libraries)
-            .into_iter()
-            .filter(|_| !listed)
-            .map(|info| {
-                let accent = theme::accent_of(&info.color);
-                // Three lines of the card hold about this much; a longer topic ends in 「…」 on a whole character instead of being clipped mid-glyph.
-                let topic = if info.topic.is_empty() { t("还没有写主题描述").to_string() } else if info.topic.chars().count() > 60 { format!("{}…", info.topic.chars().take(58).collect::<String>().trim_end()) } else { info.topic.clone() };
+    /// A library as a card of the home page.
+    fn library_card(&self, info: &LibraryInfo, first: bool, cx: &mut Context<Self>) -> AnyElement {
+        let accent = theme::accent_of(&info.color);
+        // Three lines of the card hold about this much; a longer topic ends in 「…」 on a whole character instead of being clipped mid-glyph.
+        let derived = self.origin_of(info).is_some();
+        let most = if derived { 40 } else { 60 };
+        let topic = if info.topic.is_empty() { t("还没有写主题描述").to_string() } else if info.topic.chars().count() > most { format!("{}…", info.topic.chars().take(most - 2).collect::<String>().trim_end()) } else { info.topic.clone() };
+        div()
+            .id(SharedString::from(format!("library-{}", info.id)))
+            .flex()
+            .flex_col()
+            .w(px(288.))
+            .h(px(168.))
+            .rounded(px(12.))
+            .bg(Theme::bg_body())
+            .border_1()
+            .border_color(Theme::line())
+            .shadow(theme::shadow_card())
+            .overflow_hidden()
+            .cursor_pointer()
+            .hover(|s| s.border_color(accent.strong()))
+            .on_click(self.on(Cmd::OpenLibrary(info.id.clone()), cx))
+            .on_mouse_down(MouseButton::Right, self.on_context(MenuKind::LibraryCard(info.id.clone()), cx))
+            // Dragged onto another card, it takes that card's place; a press that does not move is still a click.
+            .on_drag(LibraryDrag { id: info.id.clone(), name: info.name.clone(), color: info.color.clone(), held: Point::default() }, |drag, held, _, cx| cx.new(|_| LibraryDrag { held, ..drag.clone() }))
+            .drag_over::<LibraryDrag>(move |style, _, _, _| style.border_color(accent.strong()).bg(accent.soft()))
+            .on_drop(cx.listener({
+                let onto = info.id.clone();
+                move |this, drag: &LibraryDrag, window, cx| this.run(Cmd::MoveLibrary(drag.id.clone(), onto.clone()), window, cx)
+            }))
+            // A 6px quad clamps its radius to 3px and the card clips only to a rectangle, so the strip crops a taller quad that keeps the card's inner curve.
+            .child(div().flex_none().h(px(6.)).w_full().overflow_hidden().child(div().h(px(22.)).w_full().rounded_t(px(11.)).bg(accent.strong())))
+            .child(
                 div()
-                    .id(SharedString::from(format!("library-{}", info.id)))
                     .flex()
                     .flex_col()
-                    .w(px(288.))
-                    .h(px(168.))
-                    .rounded(px(12.))
-                    .bg(Theme::bg_body())
-                    .border_1()
-                    .border_color(Theme::line())
-                    .shadow(theme::shadow_card())
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(accent.strong()))
-                    .on_click(self.on(Cmd::OpenLibrary(info.id.clone()), cx))
-                    .on_mouse_down(MouseButton::Right, self.on_context(MenuKind::LibraryCard(info.id.clone()), cx))
-                    // Dragged onto another card, it takes that card's place; a press that does not move is still a click.
-                    .on_drag(LibraryDrag { id: info.id.clone(), name: info.name.clone(), color: info.color.clone(), held: Point::default() }, |drag, held, _, cx| cx.new(|_| LibraryDrag { held, ..drag.clone() }))
-                    .drag_over::<LibraryDrag>(move |style, _, _, _| style.border_color(accent.strong()).bg(accent.soft()))
-                    .on_drop(cx.listener({
-                        let onto = info.id.clone();
-                        move |this, drag: &LibraryDrag, window, cx| this.run(Cmd::MoveLibrary(drag.id.clone(), onto.clone()), window, cx)
-                    }))
-                    // A 6px quad clamps its radius to 3px and the card clips only to a rectangle, so the strip crops a taller quad that keeps the card's inner curve.
-                    .child(div().flex_none().h(px(6.)).w_full().overflow_hidden().child(div().h(px(22.)).w_full().rounded_t(px(11.)).bg(accent.strong())))
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(16.))
+                    .gap(px(6.))
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .p(px(16.))
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(div().flex().flex_none().items_center().justify_center().size(px(28.)).rounded(px(8.)).bg(accent.soft()).child(ui::icon("library", 16., accent.strong())))
-                                    .child(div().flex_1().min_w_0().truncate().text_size(text_px(15.)).font_weight(FontWeight::SEMIBOLD).child(info.name.clone()))
-                                    .children(self.hidden_mark(&info.id))
-                                    .child(ui::ghost_button(SharedString::from(format!("library-menu-{}", info.id)), Some("ellipsis"), None).on_click({
-                                        let open = self.on_menu(MenuKind::LibraryCard(info.id.clone()), cx);
-                                        move |ev, window, cx| {
-                                            cx.stop_propagation();
-                                            open(ev, window, cx);
-                                        }
-                                    })),
-                            )
-                            .child(div().flex_1().min_h_0().overflow_hidden().line_clamp(3).text_size(text_px(12.)).line_height(text_px(18.)).text_color(if info.topic.is_empty() { Theme::text_placeholder() } else { Theme::text_secondary() }).child(topic))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .text_size(text_px(12.))
-                                    .text_color(Theme::text_tertiary())
-                                    .child(tn!("{n} 篇文献", "{n}", info.paper_count, "paper"))
-                                    // Left while its assistant was answering, it goes on: said in place of when it was opened.
-                                    .child(match self.off_screen_mark(&info.id) {
-                                        Some(mark) => mark.into_any_element(),
-                                        None => div().child(tf!("打开于 {}", "Opened {}", time::date_text(&info.opened_at))).into_any_element(),
-                                    }),
-                            ),
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().flex().flex_none().items_center().justify_center().size(px(28.)).rounded(px(8.)).bg(accent.soft()).child(ui::icon("library", 16., accent.strong())))
+                            .child(div().flex_1().min_w_0().truncate().text_size(text_px(15.)).font_weight(FontWeight::SEMIBOLD).child(info.name.clone()))
+                            .children(self.hidden_mark(&info.id))
+                            .child(ui::ghost_button(SharedString::from(format!("library-menu-{}", info.id)), Some("ellipsis"), None).on_click({
+                                let open = self.on_menu(MenuKind::LibraryCard(info.id.clone()), cx);
+                                move |ev, window, cx| {
+                                    cx.stop_propagation();
+                                    open(ev, window, cx);
+                                }
+                            })),
                     )
-                    .children(self.tour_spot("home-library").filter(|_| first.as_deref() == Some(info.id.as_str())))
-                    .into_any_element()
-            })
-            .collect();
-        let new_card = div()
+                    // The library it was made out of (`derive.rs`), under the name: one quiet line, and the topic has two.
+                    .children(self.origin_mark(info, 240.))
+                    .child(div().flex_1().min_h_0().overflow_hidden().line_clamp(if derived { 2 } else { 3 }).text_size(text_px(12.)).line_height(text_px(18.)).text_color(if info.topic.is_empty() { Theme::text_placeholder() } else { Theme::text_secondary() }).child(topic))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(text_px(12.))
+                            .text_color(Theme::text_tertiary())
+                            .child(div().flex().items_center().gap(px(8.)).child(tn!("{n} 篇文献", "{n}", info.paper_count, "paper")).children(self.offshoots_mark(info)))
+                            // Left while its assistant was answering, it goes on: said in place of when it was opened.
+                            .child(match self.off_screen_mark(&info.id) {
+                                Some(mark) => mark.into_any_element(),
+                                None => div().child(tf!("打开于 {}", "Opened {}", time::date_text(&info.opened_at))).into_any_element(),
+                            }),
+                    ),
+            )
+            .children(self.tour_spot("home-library").filter(|_| first))
+            .into_any_element()
+    }
+
+    /// The libraries of the home page, as cards or one to a line (`Settings::home_list`): those in no group first, as
+    /// the page was before there were groups, with the place a new library is made; then every group under its heading
+    /// (`groups.rs`), folded to that or open. In the order the person dragged them to, the rest as they were made
+    /// (`libraries::shelf`); opening one does not move it.
+    fn render_shelf(&self, cx: &mut Context<Self>) -> Div {
+        let listed = self.settings.home_list;
+        let sections = self.settings.sections(&self.libraries);
+        // The first library is where 新手引导 points once there is one.
+        let first = sections.iter().flat_map(|section| &section.libraries).next().map(|info| info.id.clone());
+        let boxed = || div().flex().flex_col().w_full().rounded(px(12.)).border_1().border_color(Theme::line()).bg(Theme::bg_body()).overflow_hidden();
+        let spread = || div().flex().flex_wrap().gap(px(16.));
+        let mut page = div().flex().flex_col().w_full().gap(px(16.));
+        for section in &sections {
+            let (count, grouped) = (section.libraries.len(), section.group.is_some());
+            let items: Vec<AnyElement> = section
+                .libraries
+                .iter()
+                .enumerate()
+                .map(|(at, info)| {
+                    let first = first.as_deref() == Some(info.id.as_str());
+                    // The libraries in no group are followed by the row that makes a new one: every one of them is lined.
+                    if listed { self.library_row(info, first, !grouped || at + 1 < count, cx) } else { self.library_card(info, first, cx) }
+                })
+                .collect();
+            let Some(group) = section.group else {
+                page = page.child(if listed { boxed().children(items).child(self.new_library_row(cx)) } else { spread().children(items).child(self.new_library_card(cx)) });
+                continue;
+            };
+            // Its libraries all hidden, the group is out of sight with them: its name says what it holds.
+            if self.settings.hides_group(group, &self.libraries) { continue }
+            let body = if group.folded {
+                None
+            } else if items.is_empty() {
+                Some(self.group_empty(group, cx))
+            } else {
+                Some(if listed { boxed().children(items).into_any_element() } else { spread().children(items).into_any_element() })
+            };
+            page = page.child(div().flex().flex_col().w_full().gap(px(8.)).child(self.group_heading(group, count, cx)).children(body));
+        }
+        page
+    }
+
+    fn new_library_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        div().id("library-new").flex().flex_none().items_center().gap(px(12.)).w_full().h(text_px(46.)).pl(px(12.)).text_color(Theme::text_secondary()).cursor_pointer().hover(|s| s.bg(Theme::hover())).on_click(self.on(Cmd::NewLibrary, cx)).child(div().flex().flex_none().items_center().justify_center().size(px(24.)).child(ui::icon("plus", 16., Theme::text_secondary()))).child(t("新建文献库")).children(self.tour_spot("library-new"))
+    }
+
+    fn new_library_card(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
             .id("library-new")
             .flex()
             .flex_col()
@@ -503,7 +545,13 @@ impl Workspace {
             .on_click(self.on(Cmd::NewLibrary, cx))
             .child(ui::icon("plus", 20., Theme::text_secondary()))
             .child(t("新建文献库"))
-            .children(self.tour_spot("library-new"));
+            .children(self.tour_spot("library-new"))
+    }
+
+    fn render_home(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        // The conversations not yet made libraries are the assistant's, behind the button in the corner, not among the libraries.
+        let listed = self.settings.home_list;
+        let shelf = self.render_shelf(cx);
         let empty = self.libraries.iter().all(|info| info.draft);
         let new_version = match &self.update {
             UpdateState::Available(release, _) | UpdateState::Downloading(release) | UpdateState::Ready(release, ..) => Some(release.version.clone()),
@@ -580,10 +628,7 @@ impl Workspace {
                     .when(empty && !self.tour.on, |d| {
                         d.child(div().p(px(16.)).rounded(px(10.)).bg(Theme::accent_soft()).text_color(Theme::text_secondary()).child(t("还没有文献库。先为一个研究主题新建文献库，再往里添加文献：粘贴 DOI、拖入 PDF，或导入题录文件（BibTeX、RIS、EndNote 等）。")))
                     })
-                    .child(match rows {
-                        Some(rows) => rows,
-                        None => div().flex().flex_wrap().gap(px(16.)).children(cards).child(new_card),
-                    })
+                    .child(shelf)
                     // Room under the last libraries to scroll them clear of what stands in the corners: the assistant's
                     // button always, the invitation while it is on show.
                     .pb(px(if self.star_ask { STAR_ROOM } else { BUTTON_ROOM })),

@@ -62,9 +62,15 @@ impl Workspace {
         self.settings.shelf(&self.libraries).into_iter().filter(|info| info.id != here).cloned().collect()
     }
 
-    pub(crate) fn ask_move_papers(&mut self, papers: Vec<String>, copy: bool, cx: &mut Context<Self>) {
+    pub(crate) fn ask_move_papers(&mut self, papers: Vec<String>, copy: bool, window: &mut Window, cx: &mut Context<Self>) {
         if papers.is_empty() { return }
-        if self.move_targets().is_empty() { return self.fail(t(if copy { "还没有别的文献库可以复制过去。" } else { "还没有别的文献库可以移过去。" }), cx) }
+        // Copied, they can go to a library made for them (`derive.rs`): with no other library that is the dialog.
+        if self.move_targets().is_empty() {
+            return match self.lib.as_ref().filter(|lib| copy && !lib.info.draft).map(|lib| lib.info.id.clone()) {
+                Some(here) => self.derive_do(crate::derive::Do::Ask(here, papers), window, cx),
+                None => self.fail(t(if copy { "还没有别的文献库可以复制过去。" } else { "还没有别的文献库可以移过去。" }), cx),
+            };
+        }
         self.modal_error.clear();
         self.modal = Some(Modal::MoveTo { papers, to: None, copy, held: vec![] });
         cx.notify();
@@ -292,7 +298,7 @@ impl Workspace {
             [] => String::new(),
         };
         let draft = self.lib.as_ref().is_some_and(|lib| lib.info.draft);
-        let rows = self.move_targets().into_iter().enumerate().map(|(i, info)| {
+        let rows: Vec<Stateful<Div>> = self.move_targets().into_iter().enumerate().map(|(i, info)| {
             let chosen = to.as_deref() == Some(info.id.as_str());
             let accent = theme::accent_of(&info.color);
             div()
@@ -311,8 +317,15 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().font_weight(if chosen { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(ui::one_line(&info.name)))
                 .child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tn!("{n} 篇", "{n}", info.paper_count, "paper")))
                 .on_click(self.on(Cmd::ChooseMoveTarget(info.id.clone()), cx))
-        });
+        }).collect();
         let shelving = self.shelving(papers, *copy);
+        // 复制到文献库 has one more place to go: a library made for these papers out of this one (`derive.rs`).
+        let new_library = self.lib.as_ref().filter(|lib| *copy && !shelving && !lib.info.draft).map(|lib| {
+            div().id("move-to-new").flex().flex_none().items_center().gap(px(10.)).px(px(10.)).py(px(7.)).rounded(px(8.)).cursor_pointer().hover(|s| s.bg(Theme::hover()))
+                .child(div().flex().flex_none().items_center().justify_center().size(px(10.)).child(ui::icon("plus", 12., Theme::text_secondary())))
+                .child(div().flex_1().min_w_0().text_color(Theme::text_secondary()).child(t("新建文献库…")))
+                .on_click(self.on(Cmd::Derive(crate::derive::Do::Ask(lib.info.id.clone(), papers.clone())), cx))
+        });
         let note = match (papers.len() > 1, draft, *copy) {
             _ if shelving => t("PDF、标注、读到的位置和提问都一起过去，收好后接着读。"),
             (false, true, false) => t("PDF、标注、读到的位置和关于它的对话都一起过去；这段对话里不再有它。"),
@@ -359,7 +372,7 @@ impl Workspace {
                     div().id("modal-body").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().gap(px(10.)).px(px(20.)).py(px(8.))
                         .child(div().font_weight(FontWeight::MEDIUM).line_height(text_px(21.)).child(what))
                         .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(note))
-                        .child(div().flex().flex_col().gap(px(2.)).children(rows))
+                        .child(div().flex().flex_col().gap(px(2.)).children(rows).children(new_library))
                         .when_some(held_note, |d, note| d.child(note))
                         .child(ui::error_line(&self.modal_error)),
                 )
