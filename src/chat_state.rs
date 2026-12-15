@@ -69,6 +69,8 @@ pub enum Consent {
     Always,
     /// Run subsequent built-in execute_code calls in this conversation.
     AlwaysCode,
+    /// This and whatever else would be asked about in this conversation: `/permission full`, never a button of the card.
+    Full,
     Deny,
 }
 
@@ -156,11 +158,18 @@ pub(crate) struct ToolPermissions {
     changes: bool,
     code: bool,
     code_approvals: u8,
+    /// `/permission full`: nothing is asked about, programs of any plugin and installs among it.
+    full: bool,
 }
 
 impl ToolPermissions {
     pub(crate) fn asks(&self, call: &PreparedCall) -> bool {
-        call.confirm && if call.is_plugin() { !(self.code && call.builtin_code()) } else { !self.changes }
+        call.confirm && !self.full && if call.is_plugin() { !(self.code && call.builtin_code()) } else { !self.changes }
+    }
+
+    /// Nothing is asked about in this conversation: said at its box for as long as it holds.
+    pub(crate) fn full(&self) -> bool {
+        self.full
     }
 
     pub(crate) fn always_option(&self, calls: &[PreparedCall]) -> Option<Consent> {
@@ -179,6 +188,7 @@ impl ToolPermissions {
                 }
             }
             Consent::Deny => {}
+            Consent::Full => self.full = true,
             grant if self.always_option(calls) != Some(grant) => return false,
             Consent::AlwaysCode => self.code = true,
             Consent::Always => self.changes = true,
@@ -866,6 +876,22 @@ mod tests {
         assert!(next.answer(&[library], Consent::Always));
         assert!(next.asks(&runs[0]));
         assert_eq!(next.always_option(&runs), None);
+    }
+
+    #[test]
+    fn full_permission_asks_about_nothing_until_it_is_taken_back() {
+        use super::{Consent, ToolPermissions};
+        use wisp_core::plugin::{BUILTIN, INSTALL, Run};
+        let plugin = |builtin, name: &str| call("p", false, true, Some(Outside::Plugin(Run { builtin, tool: name.into(), ..Run::default() })));
+        let calls = [call("library", true, true, None), plugin(true, BUILTIN), plugin(true, INSTALL), plugin(false, "other")];
+        let mut permissions = ToolPermissions::default();
+        assert!(calls.iter().all(|call| permissions.asks(call)) && !permissions.full());
+        // With a card waiting or with none: unlike the grants of the card, it is not one the calls have to offer.
+        assert!(permissions.answer(&[], Consent::Full) && permissions.full());
+        assert!(calls.iter().all(|call| !permissions.asks(call)));
+        assert_eq!(permissions.always_option(&calls), None);
+        permissions = ToolPermissions::default();
+        assert!(calls.iter().all(|call| permissions.asks(call)));
     }
 
     #[test]
