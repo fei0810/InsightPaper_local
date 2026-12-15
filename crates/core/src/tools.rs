@@ -68,6 +68,10 @@ const CONFIRMING: [&str; 34] = ["import_cited_works", "copy_papers", "link_citat
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
+/// What a row of `list_papers` carries when `include` names it, besides the brief record: of the record itself. The
+/// parts of a full text (`structure::READ`) are asked for by their own keys.
+const INCLUDE: [(&str, &str); 4] = [("authors", "全部作者"), ("abstract", "摘要"), ("notes", "笔记"), ("fields", "词条")];
+
 /// A tool that works inside one library: it also takes `library`.
 fn scoped(name: &'static str, title: &'static str, description: &'static str, mut properties: Value, required: &[&str]) -> ToolDef {
     properties["library"] = json!({"type": "string", "description": "文献库的 ID 或名称；只有一个文献库时可以省略。"});
@@ -319,9 +323,11 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "list_papers",
             "查询文献",
-            "查询文献库中的文献，返回简要记录和匹配总数。规则与界面上的列表相同：不指定 screening 时不包含判为「排除」的文献，回收站中的文献不返回；检索或共享新带来、还在「筛选」里等用户判断的文献也不在列表里，screening 为 pending（待判断）或 uncertain（不确定，留到下一轮筛选）时才和列表里同一状态的一起返回（inbox 为 true）。",
+            "查询文献库中的文献，返回简要记录和匹配总数。每篇默认是简要记录：作者在三位以上时 authors 只写第一位加「等」（文献库里存着全部作者，authorCount 是人数），也不带摘要；要全部作者、摘要、笔记、词条或全文的某一部分，用 include 点名。要统计很多文献（谁发得多、各年各刊各有多少、按词条分组）时不要逐篇 get_paper：能运行代码时（execute_code）在代码里调用 wisp list_papers 并带上 --all 一次取全（不带时只有前 50 篇），再在代码里算；不能时先用年份、分区等条件缩小范围，用 include 翻页读，文献太多读不完就如实告诉用户，并说明在「设置 › 自定义 › 插件」打开 execute_code 后可以统计整个文献库，不要拿简写的 authors 或前几页当成全部来统计。规则与界面上的列表相同：不指定 screening 时不包含判为「排除」的文献，回收站中的文献不返回；检索或共享新带来、还在「筛选」里等用户判断的文献也不在列表里，screening 为 pending（待判断）或 uncertain（不确定，留到下一轮筛选）时才和列表里同一状态的一起返回（inbox 为 true）。",
             json!({
                 "query": {"type": "string", "description": "在题目、作者、DOI、期刊、摘要、标签、词条和笔记中搜索；空格分开的每个词都必须出现。"},
+                "author": {"type": "string", "description": "作者里有这个人：只看作者，摘要里提到的不算。姓和名的先后、连字符、大小写都不拘（Zhou-Geng Xu、Xu Zhougeng、Xu ZG 是同一个人），只写姓是所有姓这个的人；名按写出来的比，库里只写了 Xu Z 的不当作 Zhou-Geng Xu。"},
+                "journal": {"type": "string", "description": "发表在这种期刊：刊名整个相同才算（Cell 不含 Plant Cell、Cell Reports），大小写不拘，全称和 PubMed 式缩写都认（Nat Commun）。query 是在整条记录里找词，刊名是常用词时用这个。"},
                 "screening": {"type": "string", "enum": keys(&SCREENINGS), "description": "收录判断。"},
                 "reading": {"type": "string", "enum": keys(&READINGS), "description": "阅读状态。"},
                 "fulltext": {"type": "string", "enum": keys(&FULLTEXTS), "description": "全文状态：stored 表示已保存 PDF 并读出了文字，textless 表示有 PDF 但没有读出文字。"},
@@ -334,8 +340,10 @@ pub fn catalog() -> Vec<ToolDef> {
                 "minImpact": {"type": "number", "description": "期刊影响因子不低于这个数，例如 10。期刊不在随应用附带的表里（见 journal_metrics）的文献不返回。"},
                 "zone": {"type": "string", "description": "期刊分区，写成「分区表:最后一区」：cas 中科院、xr 新锐、jcr JCR；cas:1 是中科院 1 区，cas:2 是 1–2 区，jcr:1 是 Q1。期刊在这张表里没有分区的文献不返回。"},
                 "sort": {"type": "string", "description": "newest（默认），或 title / year / journal / authors 加上 -asc、-desc，例如 year-desc。"},
-                "limit": {"type": "integer", "description": "最多返回多少篇，默认 50，最大 500。"},
-                "offset": {"type": "integer", "description": "跳过前多少篇，用于翻页。"},
+                "include": {"type": "array", "items": {"type": "string", "enum": keys(&INCLUDE).into_iter().chain(keys(&crate::structure::READ)).collect::<Vec<_>>()}, "description": "每篇另外带上哪几项：authors 全部作者（「; 」分隔，与 get_paper 的相同；同一个人在不同文献里的写法可能不同，如 Zhang, Tian-Qi 和 Zhang TQ）、abstract 摘要、notes 笔记、fields 词条（按词条名），以及全文的一个部分整段给出：introduction 导言、methods 方法、results 结果、discussion 讨论、other 其他正文、legends 图注和表注（没有全文或没认出这一部分的文献不带；这些很长，适合在代码里成批处理，只读一两篇时用 read_fulltext_section）。"},
+                "limit": {"type": "integer", "description": "最多返回多少篇，默认 50，没有上限；0 是只要总数（total）。"},
+                "all": {"type": "boolean", "description": "填 true 时给出符合条件的全部文献，不分页，limit 不再起作用。在代码里统计时用它。"},
+                "offset": {"type": "integer", "description": "跳过前多少篇，用于翻页；结果里有 next 时后面还有，把它填进来接着读。"},
             }),
             &[],
         ),
@@ -1395,12 +1403,46 @@ fn fit(value: &Value, wanted: &Value) -> Value {
 /// What a tool result may add to a model's context; a longer one is cut and says so.
 pub const MAX_OUTPUT_BYTES: usize = 60_000;
 
-/// A tool result as the text a model reads.
+/// A tool result as the text a model reads. A list of papers too long for it is the rows that fit, whole, with where
+/// to read on (`short_list`); anything else too long is cut and says so.
 pub fn output_text(value: &Value) -> String {
     let text = value.to_string();
     if text.len() <= MAX_OUTPUT_BYTES { return text }
+    let text = match short_list(value) {
+        Some(short) if short.len() <= MAX_OUTPUT_BYTES => return short,
+        // One row alone is too long (a part of a full text): that row, cut.
+        Some(short) => short,
+        None => text,
+    };
     let cut = text.floor_char_boundary(MAX_OUTPUT_BYTES);
     format!("{}\n…[结果过长，只显示了 {} 字节中的前 {cut} 字节；请缩小范围后重试]", &text[..cut], text.len())
+}
+
+/// `list_papers`' answer with as many of its rows as a model is given: a text cut in the middle of a row is no JSON,
+/// and says neither how many rows it kept nor where to go on. `next` is the `offset` of the first row left out, and
+/// `note` says so in words, with the two ways to the rest. At least one row is kept. None for any other answer.
+fn short_list(value: &Value) -> Option<String> {
+    let (rows, offset, total) = (value["papers"].as_array()?, value["offset"].as_u64()? as usize, value["total"].as_u64()?);
+    let note = |kept: usize| format!("结果太长，这里只有前 {kept} 篇（符合条件的共 {total} 篇）。接着读把 offset 设为 next；include 少带几项、limit 小一些，一次能读的篇数更多。要对全部文献做统计时，在代码里调用 wisp list_papers --all 一次取全。");
+    // The rows come last, whatever order the keys are written in: where one row alone is cut, what is said about the
+    // list is before the cut.
+    let mut short: Map<String, Value> = value.as_object()?.iter().filter(|(key, _)| key.as_str() != "papers").map(|(key, value)| (key.clone(), value.clone())).collect();
+    short.insert("next".into(), json!(offset + rows.len()));
+    short.insert("note".into(), json!(note(rows.len())));
+    let about = Value::Object(short.clone()).to_string();
+    let mut room = MAX_OUTPUT_BYTES.saturating_sub(about.len() + r#","papers":[]"#.len());
+    let mut kept = 0;
+    for row in rows {
+        // A row and the comma before the next.
+        let weight = row.to_string().len() + 1;
+        if kept > 0 && weight > room { break }
+        room = room.saturating_sub(weight);
+        kept += 1;
+    }
+    short.insert("next".into(), json!(offset + kept));
+    short.insert("note".into(), json!(note(kept)));
+    let about = Value::Object(short).to_string();
+    Some(format!(r#"{},"papers":{}}}"#, &about[..about.len() - 1], json!(rows[..kept])))
 }
 
 /// The most characters of a call's arguments, and of what came back, a conversation keeps for the person to open.
@@ -2092,7 +2134,14 @@ fn list_papers(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Va
         sort: text(args, "sort")?.into(),
         ..Default::default()
     };
-    let (limit, offset) = (number(args, "limit", 50, 500)?, number(args, "offset", 0, usize::MAX)?);
+    // No most to a call: code that counts over a library takes all of it at once, and what a model is given of a long
+    // answer is the rows that fit (`output_text`).
+    let (limit, offset) = (if truth(args, "all", false)? { usize::MAX } else { number(args, "limit", 50, usize::MAX)? }, number(args, "offset", 0, usize::MAX)?);
+    let wanted = included(args)?;
+    let has = |key: &str| wanted.iter().any(|asked| asked == key);
+    let parts: Vec<&str> = keys(&structure::READ).into_iter().filter(|key| has(key)).collect();
+    // Custom fields by the name a person gave them, in the library's order, as `get_paper` has them.
+    let fields = if has("fields") { store.list_fields()? } else { vec![] };
     let mut papers = store.list_papers()?;
     // The inbox waits for a decision: asked for by it, its papers are listed with the library's.
     let inbox: std::collections::HashSet<String> = if matches!(filters.screening.as_str(), "pending" | "uncertain") {
@@ -2105,29 +2154,60 @@ fn list_papers(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Va
     let suggestions = store.list_suggestions()?;
     let suggested: BTreeMap<&str, &str> = suggestions.iter().map(|s| (s.paper_id.as_str(), s.verdict.as_str())).collect();
     let now = crate::time::now_millis();
-    let shown = filter_papers(&papers, &filters, now);
+    // Who wrote it and where it was published, each read off its own field: `query` looks in the whole record, where a
+    // name an abstract mentions and a journal whose name is a common word (Cell) cannot be told apart.
+    let (author, journal) = (text(args, "author")?, text(args, "journal")?);
+    let also = |p: &Paper| filter::wrote(&p.authors, author) && filter::in_journal(&p.journal, journal);
+    let mut shown = filter_papers(&papers, &filters, now);
+    shown.retain(|&i| also(&papers[i]));
     // Not asked for, the inbox is not listed; the papers of it the question fits are counted, so a caller that
     // found nothing on the list hears that they wait in 筛选, and how to see them.
-    let waiting = if filters.screening.is_empty() { filter_papers(&store.inbox()?, &filters, now).len() } else { 0 };
-    let page: Vec<Value> = shown
-        .iter()
-        .skip(offset)
-        .take(limit)
-        .map(|&i| {
-            let p = &papers[i];
-            let mut row = json!({"id": p.id, "title": p.title, "authors": p.short_authors(), "year": p.year, "journal": p.journal, "doi": p.doi, "pmid": p.pmid,
-                "screening": p.screening, "reading": p.reading, "fulltext": p.fulltext, "starred": p.starred, "tags": p.tags, "suggested": suggested.get(p.id.as_str())});
-            if inbox.contains(&p.id) { row["inbox"] = json!(true) }
-            if crate::retraction::grave(&p.notice) { row["notice"] = json!(p.notice) }
-            row
-        })
-        .collect();
+    let waiting = if filters.screening.is_empty() { let waiting = store.inbox()?; filter_papers(&waiting, &filters, now).into_iter().filter(|&i| also(&waiting[i])).count() } else { 0 };
+    let mut page = vec![];
+    for &i in shown.iter().skip(offset).take(limit) {
+        let p = &papers[i];
+        // The short line is a row's byline, not what the library keeps: `authorCount` says how many names stand behind it,
+        // so that nobody takes 「Zhang 等」 for the record and counts first authors only.
+        let mut row = json!({"id": p.id, "title": p.title, "authors": if has("authors") { p.authors.clone() } else { p.short_authors() }, "authorCount": p.authors.split(';').filter(|name| !name.trim().is_empty()).count(),
+            "year": p.year, "journal": p.journal, "doi": p.doi, "pmid": p.pmid,
+            "screening": p.screening, "reading": p.reading, "fulltext": p.fulltext, "starred": p.starred, "tags": p.tags, "suggested": suggested.get(p.id.as_str())});
+        if inbox.contains(&p.id) { row["inbox"] = json!(true) }
+        if crate::retraction::grave(&p.notice) { row["notice"] = json!(p.notice) }
+        if has("abstract") { row["abstract"] = json!(p.abstract_text) }
+        if has("notes") { row["notes"] = json!(p.notes) }
+        if has("fields") { row["fields"] = Value::Object(fields.iter().filter_map(|field| p.fields.get(&field.id).map(|values| (field.name.clone(), json!(values)))).collect()) }
+        // The parts of its full text asked for, each as one text. A paper without a text that reads has none of them,
+        // and one whose text has no such part not that one.
+        if !parts.is_empty() && p.fulltext == "stored" && let Ok((_, paragraphs)) = parted(store, p) {
+            for part in &parts {
+                let text = paragraphs.iter().filter(|paragraph| paragraph.section == *part).map(|paragraph| paragraph.text.as_str()).collect::<Vec<_>>().join("\n\n");
+                if !text.is_empty() { row[*part] = json!(text) }
+            }
+        }
+        page.push(row);
+    }
+    let next = offset + page.len();
     let mut out = json!({"library": info.name, "total": shown.len(), "offset": offset, "papers": page});
+    // More of the list after these: where it goes on, so that a page is not taken for all of it.
+    if next < shown.len() { out["next"] = json!(next) }
     if waiting > 0 {
         out["inbox"] = json!(waiting);
         out["inboxNote"] = json!(format!("另有 {waiting} 篇符合条件的文献是检索或共享新带来的，还在「筛选」里等用户判断：不在列表里，也不能引用；screening 设为 pending 再查一次可以看到它们（inbox 为 true）。"));
     }
     Ok(out)
+}
+
+/// What `include` asks a row of `list_papers` to carry. A model, and a command line, may write the list as one
+/// string with commas (`authors,abstract`): the keys have none, so it is read as the list it means.
+fn included(args: &Value) -> Result<Vec<String>> {
+    let mut wanted: Vec<String> = vec![];
+    for item in texts(args, "include")? {
+        for key in item.split([',', '，', '、', ' ']).filter(|key| !key.is_empty()) {
+            if !one_of(&INCLUDE, key) && !one_of(&structure::READ, key) { bail!("参数 include 里没有「{key}」这一项。可以给：{}。", keys(&INCLUDE).into_iter().chain(keys(&structure::READ)).collect::<Vec<_>>().join("、")) }
+            if !wanted.iter().any(|known| known == key) { wanted.push(key.to_string()) }
+        }
+    }
+    Ok(wanted)
 }
 
 fn list_figures(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Value> {
@@ -4144,6 +4224,33 @@ pub(crate) mod tests {
         let paged = call(&root, "list_papers", &json!({"limit": 1, "offset": 1})).unwrap();
         assert_eq!((paged["total"].as_u64(), paged["papers"].as_array().map(Vec::len)), (Some(1), Some(0)));
 
+        // The short line is a byline: the row says how many names stand behind it, and `include` gives them all, with
+        // what else of the record is asked for, the custom fields by their names.
+        assert_eq!((all["papers"][0]["authorCount"].as_u64(), all["papers"][0].get("abstract"), all.get("next")), (Some(3), None, None));
+        let whole = call(&root, "list_papers", &json!({"include": ["authors", "abstract", "fields", "notes"]})).unwrap();
+        assert_eq!((whole["papers"][0]["authors"].as_str(), whole["papers"][0]["authorCount"].as_u64(), whole["papers"][0]["abstract"].as_str(), &whole["papers"][0]["fields"], whole["papers"][0]["notes"].as_str()),
+            (Some("Zhang Wei; Li Na; Wang Fang"), Some(3), Some("WOX5 maintains the quiescent centre."), &json!({"物种": ["Arabidopsis"]}), Some("")));
+        // Written as one string with commas, as a command line and some models do.
+        assert_eq!(call(&root, "list_papers", &json!({"include": "authors,abstract"})).unwrap()["papers"][0]["authors"], "Zhang Wei; Li Na; Wang Fang");
+        assert!(call(&root, "list_papers", &json!({"include": ["authors", "citations"]})).unwrap_err().contains("没有「citations」这一项。可以给：authors、abstract、notes、fields、introduction、"));
+        // By who wrote it and where, each read off its own field: the abstract names WOX5, no author does.
+        let by = |args: Value| call(&root, "list_papers", &args).unwrap()["total"].as_u64();
+        assert_eq!((by(json!({"author": "Na Li"})), by(json!({"author": "li"})), by(json!({"author": "Li N"})), by(json!({"author": "Li M"})), by(json!({"author": "WOX5"})), by(json!({"query": "WOX5"}))), (Some(1), Some(1), Some(1), Some(0), Some(0), Some(1)));
+        assert_eq!((by(json!({"journal": "Cell"})), by(json!({"journal": ""}))), (Some(0), Some(1)));
+        // A page is not all of it: `next` says where the list goes on, `all` takes it whole, and no rows are the count alone.
+        let info = find_library(&root, "").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        for n in 0..60 { store.add_paper(Paper { title: format!("Paper {n}"), authors: "Xu, Zhou-Geng; Wang JW".into(), journal: if n % 2 == 0 { "Cell".into() } else { "The Plant Cell".into() }, year: Some(2024), ..Default::default() }).unwrap(); }
+        drop(store);
+        let first = call(&root, "list_papers", &json!({})).unwrap();
+        assert_eq!((first["total"].as_u64(), first["papers"].as_array().map(Vec::len), first["next"].as_u64()), (Some(61), Some(50), Some(50)));
+        let rest = call(&root, "list_papers", &json!({"offset": 50})).unwrap();
+        assert_eq!((rest["papers"].as_array().map(Vec::len), rest.get("next")), (Some(11), None));
+        let every = call(&root, "list_papers", &json!({"all": true, "limit": 3})).unwrap();
+        assert_eq!((every["papers"].as_array().map(Vec::len), every.get("next")), (Some(61), None));
+        assert_eq!((call(&root, "list_papers", &json!({"limit": 0, "journal": "cell"})).unwrap()["total"].as_u64(), by(json!({"journal": "Plant Cell"})), by(json!({"author": "zhou-geng xu", "journal": "Cell"})), by(json!({"author": "Wang J"}))), (Some(30), Some(30), Some(30), Some(0)));
+        assert_eq!(call(&root, "list_papers", &json!({"limit": 1000})).unwrap()["papers"].as_array().map(Vec::len), Some(61));
+
         let paper = call(&root, "get_paper", &json!({"id": id})).unwrap();
         assert_eq!((paper["doi"].as_str(), paper["fields"]["物种"][0].as_str(), paper["link"].as_str()), (Some("10.1000/root"), Some("Arabidopsis"), Some("https://doi.org/10.1000/root")));
         assert_eq!((paper["files"][0]["title"].as_str(), paper["files"][0]["textPages"].as_u64()), (Some("root.txt"), Some(2)));
@@ -4284,6 +4391,12 @@ pub(crate) mod tests {
         assert_eq!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "methods"})).unwrap()["paragraphs"], json!([{"page": 2, "text": DONE}]));
         assert_eq!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "legends"})).unwrap()["paragraphs"][0]["text"], "Fig. 1 | WOX5 expression in the root tip. Scale bar, 50 µm.");
         assert_eq!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results", "from": "3"})).unwrap()["paragraphs"].as_array().unwrap().len(), 3);
+        // The same parts for many papers at once, each as one text in its row: those asked for that the text has, and
+        // nothing for a paper without a text.
+        let listed = call(&root, "list_papers", &json!({"include": ["methods", "legends", "other"]})).unwrap();
+        assert_eq!((listed["papers"][0]["methods"].as_str(), listed["papers"][0]["legends"].as_str(), listed["papers"][0].get("other"), listed["papers"][0].get("results")), (Some(DONE), Some("Fig. 1 | WOX5 expression in the root tip. Scale bar, 50 µm."), None, None));
+        let unread = call(&root, "list_papers", &json!({"include": "introduction", "screening": "irrelevant"})).unwrap();
+        assert_eq!((unread["total"].as_u64(), unread["papers"][0].get("introduction")), (Some(1), None));
         // What is not there is said with what is.
         let none = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "other"})).unwrap_err();
         assert!(none.contains("其他正文") && none.contains("introduction（导言）、methods（方法）、results（结果）、discussion（讨论）、legends（图注和表注）") && none.contains("read_fulltext 按页读"), "{none}");
@@ -4822,6 +4935,18 @@ pub(crate) mod tests {
         let shown = output_text(&long);
         assert!(shown.len() < MAX_OUTPUT_BYTES + 200 && shown.contains("结果过长"));
         assert_eq!(output_text(&json!({"a": 1})), r#"{"a":1}"#);
+        // A list of papers too long is its first rows, whole: still JSON, with how many it kept and where to go on.
+        let rows: Vec<Value> = (0..400).map(|n| json!({"id": format!("P-{n}"), "abstract": "摘要".repeat(100)})).collect();
+        let list = json!({"library": "根", "total": 900, "offset": 100, "papers": rows, "next": 500});
+        let short = output_text(&list);
+        let read: Value = serde_json::from_str(&short).unwrap();
+        let kept = read["papers"].as_array().unwrap().len();
+        assert!(short.len() <= MAX_OUTPUT_BYTES && kept > 80 && kept < 100, "{kept}");
+        assert_eq!((read["papers"][kept - 1]["id"].as_str(), read["next"].as_u64(), read["total"].as_u64()), (Some(format!("P-{}", kept - 1).as_str()), Some(100 + kept as u64), Some(900)));
+        assert!(read["note"].as_str().unwrap().contains(&format!("只有前 {kept} 篇（符合条件的共 900 篇）")));
+        // One row longer than all the room: that row, cut as any long text is.
+        let one = output_text(&json!({"total": 2, "offset": 0, "papers": [{"id": "P-1", "results": "页".repeat(MAX_OUTPUT_BYTES)}, {"id": "P-2"}]}));
+        assert!(one.len() < MAX_OUTPUT_BYTES + 200 && one.contains("结果过长") && one.contains("\"next\":1") && !one.contains("P-2"));
         // Inside a library there is no library to choose.
         let inside = library_catalog();
         assert!(inside.iter().all(|t| t.name != "list_libraries" && t.input_schema["properties"].get("library").is_none()));

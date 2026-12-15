@@ -188,10 +188,14 @@ print(json.dumps({"characters": len(text), "lines": len(text.splitlines())}))
 ```python
 import json, os, subprocess
 
-papers = json.loads(subprocess.run(
-    [os.environ["WISP_CLI"], "list_papers", "--library", os.environ["WISP_LIBRARY"]],
+listed = json.loads(subprocess.run(
+    [os.environ["WISP_CLI"], "list_papers", "--library", os.environ["WISP_LIBRARY"],
+     "--all", "--include", "authors,abstract"],
     capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+papers = listed["papers"]
 ```
+
+`list_papers` 不带 `--all` 时只给前 50 篇（`total` 是符合条件的总数，后面还有时 `next` 是接着读的 `offset`），每篇是简要记录：`authors` 在三位以上时只写第一位加「等」，`authorCount` 是人数。要全部作者、摘要、笔记、词条或全文的某一部分，用 `--include` 点名（见 [CLI.md](CLI.md)）。统计作者、期刊这类事情，要的是 `--all --include authors`。
 
 不要直接打开 `wisp-paper.sqlite`，原因和能依赖哪些工具见[写扩展](EXTENSIONS.md)。
 

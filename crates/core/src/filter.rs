@@ -267,6 +267,95 @@ pub fn says(p: &Paper, query: &str) -> bool {
     query.split_whitespace().all(|word| hay.contains(word))
 }
 
+/// Whether one of the authors (`A; B; C`) is the person asked for. A search box looks in the whole record, so a name
+/// an abstract mentions counts there; this reads the names only, and a name as a name: `xu` is not `Xue`, and
+/// `Zhou-Geng Xu`, `Xu, Zhou-Geng`, `Xu Zhougeng`, `Xu Zhou Geng` and PubMed's `Xu ZG` are one person, asked for
+/// either way round. One word alone finds everyone with that word in their name, so a family name everyone of the
+/// family. Nothing asked matches every paper.
+pub fn wrote(authors: &str, asked: &str) -> bool {
+    if asked.trim().is_empty() { return true }
+    let asked = name_words(asked);
+    authors.split(';').any(|name| same_person(&asked, &name_words(name)))
+}
+
+/// A word of a name: written out, as the parts a hyphen joins (`Zhou-Geng` is `zhou` and `geng`, `Zhougeng` one
+/// part), or initials (`ZG`, `T-Q`, `J.`). Lower case.
+#[derive(Clone, Debug, PartialEq)]
+enum NameWord {
+    Whole(Vec<String>),
+    Initials(String),
+}
+
+impl NameWord {
+    /// Written out and run together: `zhougeng` for `Zhou-Geng` and for `Zhougeng`.
+    fn joined(&self) -> Option<String> {
+        match self {
+            NameWord::Whole(parts) => Some(parts.concat()),
+            NameWord::Initials(_) => None,
+        }
+    }
+
+    /// Its letters whatever it is, for a family name written in capitals (`LI Wei`): two capitals read as initials
+    /// may be one. A single letter is no family name.
+    fn family(&self) -> Option<String> {
+        match self {
+            NameWord::Whole(parts) => Some(parts.concat()),
+            NameWord::Initials(letters) => Some(letters.clone()).filter(|letters| letters.chars().count() > 1),
+        }
+    }
+
+    /// The initials it would be written as: `zg` for `Zhou-Geng`, `z` for `Zhougeng`, itself for initials.
+    fn initials(&self) -> String {
+        match self {
+            NameWord::Whole(parts) => parts.iter().filter_map(|part| part.chars().next()).collect(),
+            NameWord::Initials(letters) => letters.clone(),
+        }
+    }
+}
+
+/// A name as its words. One letter is an initial, and so are up to three capitals.
+fn name_words(name: &str) -> Vec<NameWord> {
+    name.split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | ';'))
+        .filter_map(|word| {
+            let parts: Vec<String> = word.split(['-', '‐', '‑']).map(|part| part.chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|part| !part.is_empty()).collect();
+            let letters: String = parts.concat();
+            let count = letters.chars().count();
+            if count == 0 { return None }
+            let initials = count == 1 || (count <= 3 && letters.chars().all(char::is_uppercase));
+            Some(if initials { NameWord::Initials(letters.to_lowercase()) } else { NameWord::Whole(parts.iter().map(|part| part.to_lowercase()).collect()) })
+        })
+        .collect()
+}
+
+/// Whether a name asked for and a name written are one person's. Some word of the one asked is a word of the other:
+/// the family name, written out on one side at least (`LI Wei` is Wei Li, but two people are not one for sharing
+/// their initials). What is left on each side is the given names, and they agree: written out on both
+/// sides, every one asked for is there, or the words run together are the same (`Zhou Geng`, `Zhougeng`); with
+/// initials alone on either side, the initials are the same (`Zhou-Geng` and `ZG`; `Zhougeng` shows only its `z`, so
+/// it is not taken for `ZG`). Nothing left of the one asked is one word alone, which is anyone who has it.
+fn same_person(asked: &[NameWord], written: &[NameWord]) -> bool {
+    let without = |words: &[NameWord], family: usize| -> Vec<NameWord> { words.iter().enumerate().filter(|(n, _)| *n != family).map(|(_, word)| word.clone()).collect() };
+    let whole = |words: &[NameWord]| -> Vec<String> { words.iter().filter_map(NameWord::joined).collect() };
+    let initials = |words: &[NameWord]| -> String { words.iter().map(NameWord::initials).collect() };
+    (0..asked.len()).any(|i| {
+        let Some(family) = asked[i].family() else { return false };
+        (0..written.len()).filter(|&j| written[j].family().as_deref() == Some(family.as_str()) && (asked[i].joined().is_some() || written[j].joined().is_some())).any(|j| {
+            let (given, theirs) = (without(asked, i), without(written, j));
+            if given.is_empty() { return true }
+            let (ours, there) = (whole(&given), whole(&theirs));
+            if !ours.is_empty() && !there.is_empty() { return ours.iter().all(|word| there.contains(word)) || ours.concat() == there.concat() }
+            !theirs.is_empty() && initials(&given) == initials(&theirs)
+        })
+    })
+}
+
+/// Whether a paper's journal is the one asked for: the same name whole (`Cell` is not `Plant Cell` or `Cell Reports`), however it is
+/// capitalised, or two ways of writing one journal the table knows (`Nat Commun`, `Nature Communications`).
+pub fn in_journal(journal: &str, asked: &str) -> bool {
+    if asked.trim().is_empty() { return true }
+    journals::key(journal) == journals::key(asked) || journals::find(asked).is_some_and(|known| journals::find(journal).is_some_and(|own| std::ptr::eq(own, known)))
+}
+
 /// The key and direction of a sort value; anything unknown is "newest".
 pub fn sort_parts(sort: &str) -> (&str, bool) {
     match sort.rsplit_once('-') {
@@ -717,6 +806,31 @@ pub fn years(papers: &[Paper]) -> Vec<(String, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_author_asked_for_is_read_as_a_name() {
+        let authors = "Xue, Hao-Chen; Xu, Zhou-Geng; Ettema, Thijs J. G.; Wang JW";
+        // Either way round, with the hyphen or without, in the case it was typed in.
+        for asked in ["Zhou-Geng Xu", "zhou-geng xu", "Xu, Zhou-Geng", "Xu Zhougeng", "Xu Zhou Geng", "Xu ZG", "Xu", "XU", "Ettema", "Thijs Ettema", "Ettema TJG", "Ettema, Thijs J. G.", "Wang JW", "Jia-Wei Wang", "Hao-Chen Xue", "Xue HC", "Thijs"] {
+            assert!(wrote(authors, asked), "{asked}");
+        }
+        // A name is a name: no part of a longer one, nobody else of the family, and other initials are someone else.
+        for asked in ["Xu Hao-Chen", "Zhou-Geng Xue", "Xu, Zhen", "Xu ZH", "Wang J", "Xue H", "Jiawei Wang", "Ett", "Ettema Hao-Chen", "Chen"] {
+            assert!(!wrote(authors, asked), "{asked}");
+        }
+        // PubMed's way of writing the same people, and a family name written in capitals.
+        assert!(wrote("Xu ZG; Zhang TQ; LI Wei", "Zhou-Geng Xu") && wrote("Xu ZG; Zhang TQ; LI Wei", "Tian-Qi Zhang") && wrote("Xu ZG; Zhang TQ; LI Wei", "Wei Li") && wrote("Xu ZG", "Xu ZG"));
+        assert!(!wrote("Xu ZG; Zhang TQ", "Zhang T") && !wrote("Xu Z", "Zhou-Geng Xu") && !wrote("", "Xu"));
+        assert!(wrote("", "") && wrote(authors, " "));
+    }
+
+    #[test]
+    fn a_journal_asked_for_is_the_whole_name() {
+        assert!(in_journal("Cell", "cell") && in_journal("The Plant Cell", "Plant Cell") && in_journal("Anything", ""));
+        assert!(!in_journal("Plant Cell", "Cell") && !in_journal("Cell Reports", "Cell") && !in_journal("", "Cell"));
+        // Two ways of writing one journal the table knows.
+        assert!(in_journal("Nat Commun", "Nature Communications") && in_journal("Nature Communications", "Nat Commun") && !in_journal("Nature", "Nat Commun"));
+    }
 
     fn paper(title: &str, year: Option<i32>, added: &str) -> Paper {
         let mut p = Paper { id: title.into(), title: title.into(), year, added_at: added.into(), ..Default::default() };

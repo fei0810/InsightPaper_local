@@ -107,7 +107,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `import_zotero` | 从本机 `zotero.sqlite` 迁移文献、笔记、标签和 PDF，`--path` 必填；`--zotero-library` 只导入其中一个文献库，`--zotero-collections` 只导入其中几个分类（会改动目标文献库） |
 | `list_zotero_libraries` | 列出本机 `zotero.sqlite` 里的个人库和群组库，各有 `id`、名称和会导入的条目数；以及各文献库的分类（`collections`：`id`、`path`、所属文献库 `library` 和含子分类的条目数），`--path` 必填（只读） |
 | `library_status` | 一个库的概况：各状态的数量、自定义词条、状态值的显示名称 |
-| `list_papers` | 搜索、筛选、翻页；规则与界面上的列表相同。年份可以是区间（`--year-from 2020 --year-to 2026`，只给一头也可以），期刊可以按影响因子（`--min-impact 10`）和分区（`--zone cas:2` 是中科院 1–2 区，`xr:1` 新锐 1 区，`jcr:1` JCR Q1）筛 |
+| `list_papers` | 搜索、筛选、翻页；规则与界面上的列表相同。默认给前 50 篇的简要记录（作者三位以上只写第一位加「等」，`authorCount` 是人数；后面还有时 `next` 是接着读的 `--offset`）：`--all` 给出全部，`--limit` 没有上限（`--limit 0` 只要总数），`--include` 点名每篇另外带上什么（`authors` 全部作者、`abstract` 摘要、`notes` 笔记、`fields` 词条，以及全文的一个部分 `introduction`、`methods`、`results`、`discussion`、`other`、`legends`；几项用逗号隔开，如 `--include authors,abstract`）。`--author` 只看作者（姓名先后、连字符、大小写不拘，`Zhou-Geng Xu`、`Xu ZG` 是同一个人），`--journal` 是刊名整个相同（`Cell` 不含 `Plant Cell`，缩写也认）。年份可以是区间（`--year-from 2020 --year-to 2026`，只给一头也可以），期刊可以按影响因子（`--min-impact 10`）和分区（`--zone cas:2` 是中科院 1–2 区，`xr:1` 新锐 1 区，`jcr:1` JCR Q1）筛 |
 | `mind_map` | 一篇文献的思维导图：大纲（Markdown 嵌套列表），节点后面方括号里是出处的页码和原句；没有导图时 `nodes` 为 0 |
 | `get_paper` | 一篇文献的完整记录、词条和附件；`journalMetrics` 是它的期刊的影响因子与分区（查不到为 null） |
 | `journal_metrics` | 查一种期刊的影响因子与分区（JCR 2025、中科院分区表升级版 2025、新锐期刊分区表 2026、国际期刊预警名单 2025）：`--journal` 给刊名（全称或缩写）或 ISSN，或 `--paper-id` 用一篇文献的期刊；数据随应用附带，不联网 |
