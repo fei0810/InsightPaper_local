@@ -1,7 +1,8 @@
-//! The paper's conversation as a window floating over its PDF: where the
+//! A conversation as a window floating over what is read (a paper's over its
+//! PDF, the library's over another page, `follows`): where the
 //! window and its folded-up button may stand, how large the window may be,
 //! and when a press on the button is a drag rather than a click. Plain
-//! arithmetic in logical pixels, measured from the PDF area's top left; the
+//! arithmetic in logical pixels, measured from the area's top left; the
 //! window draws whatever these give.
 
 use serde::{Deserialize, Serialize};
@@ -28,11 +29,12 @@ pub struct Rect {
     pub height: f32,
 }
 
-/// What `settings.json` keeps of the floating conversation.
+/// What `settings.json` keeps of a floating conversation: the paper's (`Settings::floating`) or the library's (`Settings::following`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Floating {
-    /// The paper's conversation floats over the PDF instead of standing beside it.
+    /// The paper's conversation floats over the PDF instead of standing beside it; the library's is pinned,
+    /// floating over every other page whether it is at work or not.
     pub on: bool,
     /// Where the window was left; none until it is moved or resized.
     pub rect: Option<Rect>,
@@ -76,6 +78,27 @@ pub fn shown(stored: Option<Rect>, area: (f32, f32)) -> Rect {
     stored.map_or_else(|| opening(area), |rect| fit(rect, area))
 }
 
+/// Where the library's conversation opens the first time: at the area's bottom right.
+pub fn opening_low(area: (f32, f32)) -> Rect {
+    fit(Rect { x: area.0 - OPEN_WIDTH - MARGIN, y: area.1 - OPEN_HEIGHT - MARGIN, width: OPEN_WIDTH, height: OPEN_HEIGHT }, area)
+}
+
+/// That window on show: where it was left, or in the corner, which it keeps to as the area changes its size.
+pub fn shown_low(stored: Option<Rect>, area: (f32, f32)) -> Rect {
+    stored.map_or_else(|| opening_low(area), |rect| fit(rect, area))
+}
+
+/// Whether the library's conversation goes on floating, not pinned, as the window is drawn again. `was` is whether
+/// it did; `here` says its own page is on show now, and `came` that it was the last time; `moved` that another page
+/// is on show than then. Left at work it comes along (`auto`, the person's setting), and from page to page for as
+/// long as it works. Done, it stays where the answer can be read, and is gone with the next page. Put away, it does
+/// not come back until it is left at work again.
+pub fn follows(was: bool, here: bool, came: bool, moved: bool, at_work: bool, auto: bool) -> bool {
+    if here { return false }
+    if !moved { return was }
+    at_work && (was || came && auto)
+}
+
 /// The window held by its title bar and moved by `delta` since the press.
 pub fn moved(start: Rect, delta: (f32, f32), area: (f32, f32)) -> Rect {
     fit(Rect { x: start.x + delta.0, y: start.y + delta.1, ..start }, area)
@@ -87,6 +110,15 @@ pub fn resized(start: Rect, delta: (f32, f32), area: (f32, f32)) -> Rect {
     let width = (start.width + delta.0).min(area.0 - MARGIN - start.x);
     let height = (start.height + delta.1).min(area.1 - MARGIN - start.y);
     fit(Rect { width, height, ..start }, area)
+}
+
+/// The window held by its top-left corner and pulled by `delta`: the bottom right stays, as it does for a
+/// window that stands in the area's bottom-right corner and has no room to grow there.
+pub fn resized_up(start: Rect, delta: (f32, f32), area: (f32, f32)) -> Rect {
+    let (right, bottom) = (start.x + start.width, start.y + start.height);
+    let width = (start.width - delta.0).min(right - MARGIN).max(MIN_WIDTH);
+    let height = (start.height - delta.1).min(bottom - MARGIN).max(MIN_HEIGHT);
+    fit(Rect { x: right - width, y: bottom - height, width, height }, area)
 }
 
 /// The round button's top left in an area of this size.
@@ -196,6 +228,48 @@ mod tests {
         assert_eq!(corner, (AREA.0 - BUTTON - MARGIN - 8., AREA.1 - BUTTON - MARGIN - 8.));
         assert_eq!(button_at(Some((-50., 5000.)), AREA), (MARGIN, AREA.1 - BUTTON - MARGIN));
         assert_eq!(button_at(Some((200., 300.)), AREA), (200., 300.));
+    }
+
+    #[test]
+    fn the_librarys_window_keeps_to_the_bottom_right() {
+        for area in [AREA, (1400., 900.)] {
+            let rect = shown_low(None, area);
+            assert!(inside(rect, area));
+            assert_eq!((rect.x + rect.width, rect.y + rect.height), (area.0 - MARGIN, area.1 - MARGIN));
+        }
+        let left = Rect { x: 40., y: 50., width: 400., height: 400. };
+        assert_eq!(shown_low(Some(left), AREA), left);
+    }
+
+    #[test]
+    fn the_top_left_corner_leaves_the_bottom_right_where_it_is() {
+        let start = opening_low(AREA);
+        let end = |rect: Rect| (rect.x + rect.width, rect.y + rect.height);
+        let larger = resized_up(start, (-100., -40.), AREA);
+        assert_eq!((larger.width, larger.height, end(larger)), (start.width + 100., start.height + 40., end(start)));
+        // No smaller than the least window, no larger than the area, and the far corner does not move for either.
+        let least = resized_up(start, (900., 900.), AREA);
+        assert_eq!((least.width, least.height, end(least)), (MIN_WIDTH, MIN_HEIGHT, end(start)));
+        let most = resized_up(start, (-5000., -5000.), AREA);
+        assert_eq!((most.x, most.y, end(most)), (MARGIN, MARGIN, end(start)));
+    }
+
+    #[test]
+    fn a_conversation_left_at_work_comes_along() {
+        // Left at work: it floats. Left at rest, or with the setting off, it does not.
+        assert!(follows(false, false, true, true, true, true));
+        assert!(!follows(false, false, true, true, false, true));
+        assert!(!follows(false, false, true, true, true, false));
+        // Done on the page it came to, it stays to be read; another page is come to without it.
+        assert!(follows(true, false, false, false, false, true));
+        assert!(!follows(true, false, false, true, false, true));
+        // At work it goes on from page to page.
+        assert!(follows(true, false, false, true, true, true));
+        // Put away, it stays away on this page and the next, at work or not.
+        assert!(!follows(false, false, false, false, true, true));
+        assert!(!follows(false, false, false, true, true, true));
+        // On its own page it is the page.
+        assert!(!follows(true, true, false, true, true, true));
     }
 
     #[test]

@@ -521,6 +521,7 @@ impl Workspace {
             Err(err) => return self.fail(format!("{err:#}"), cx),
         };
         if let Some(held) = lib.papers.iter_mut().chain(&mut lib.inbox).find(|held| held.id == paper.id) { *held = paper }
+        lib.standing_changed();
         lib.notes_typed += 1;
         let (typed, library) = (lib.notes_typed, lib.info.id.clone());
         cx.spawn(async move |this, cx| {

@@ -60,7 +60,7 @@ impl Workspace {
     pub(crate) fn render_advice(&self, paper: &Paper, ask: bool, cx: &mut Context<Self>) -> Div {
         let lib = self.lib.as_ref().unwrap();
         let id = |part: &str| SharedString::from(format!("advice-{part}-{}", paper.id));
-        let group = lib.screen_group(&paper.id);
+        let group = lib.screen_group(paper);
         let reading = lib.screen.reading.contains(&paper.id);
         let mut again = |text: &'static str| ui::ghost_button(id("ask"), None, Some(text.into())).h(text_px(24.)).text_size(text_px(12.)).child(ui::keycap("G")).on_click(self.on(Cmd::ScreenAskOne(paper.id.clone()), cx));
         let head = div().flex().items_center().gap(px(8.)).min_h(px(24.)).child(ui::icon("sparkle", 14., Theme::accent())).child(div().flex_none().text_size(text_px(12.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text_secondary()).child(t("助手的建议")));
@@ -107,22 +107,19 @@ impl Workspace {
         }
         let lib = self.lib.as_ref().unwrap();
         let screen = &lib.screen;
-        let all = lib.screen_queue();
-        let pending = all.iter().filter(|p| p.screening == "pending").count();
-        let suggested = all.iter().filter(|p| p.screening == "pending" && lib.current_suggestion(&p.id).is_some()).count();
-        let stale = all.iter().filter(|p| lib.screen_group(&p.id) == "stale").count();
-        let differs = all.len() - pending;
-        let waiting = lib.screen_unasked(false).len();
-        let unchecked = lib.screen_unasked(true).len();
+        // What is counted here was worked out when the queue was (`Library::standing`), not in this frame.
+        let standing = lib.standing();
+        let (pending, suggested, stale, all) = (standing.pending, standing.suggested, standing.part("stale"), standing.queue.len());
+        let differs = all - pending;
+        let (waiting, unchecked) = (pending - suggested, standing.unchecked);
         // 继续筛: the included papers not yet asked about under the goal as it is now.
-        let narrowing = lib.screen_unasked(true).iter().filter(|p| p.screening == "included").count();
+        let narrowing = standing.narrowing;
         let unincluded = lib.unincluded().len();
         // 不确定: decided for now, and the next round's. Those the assistant sees otherwise are in the queue already.
         let uncertain = lib.uncertain().len();
-        let confirmable = lib.confirmable();
         let (queue, filter) = lib.screen_view();
         // The parts of the queue: one per suggested verdict, the decided papers seen otherwise, the suggestions made for an earlier goal, and the papers without a suggestion.
-        let parts: Vec<(&str, &str, usize)> = SCREENINGS.iter().filter(|(key, _)| *key != "pending").map(|(key, name)| (*key, t(name))).chain([("differs", t("与你的判断不同")), ("stale", t("按旧目标的建议")), ("none", t("还没有建议"))]).map(|(key, name)| (key, name, all.iter().filter(|p| lib.screen_group(&p.id) == key).count())).filter(|(_, _, count)| *count > 0).collect();
+        let parts: Vec<(&str, &str, usize)> = standing.parts.iter().map(|&(key, count)| (key, match key { "differs" => t("与你的判断不同"), "stale" => t("按旧目标的建议"), "none" => t("还没有建议"), verdict => label(&SCREENINGS, verdict) }, count)).collect();
         let part = |n: usize, key: &str, text: String, this: &Self, cx: &mut Context<Self>| {
             let on = filter == key;
             let (color, fill) = match key {
@@ -132,10 +129,10 @@ impl Workspace {
             };
             div().id(("screen-part", n)).flex().flex_none().items_center().h(text_px(26.)).px(px(10.)).rounded(px(13.)).text_size(text_px(12.)).cursor_pointer().border_1().when(on, |d| d.bg(fill).text_color(color).border_color(color.opacity(0.35)).font_weight(FontWeight::MEDIUM)).when(!on, |d| d.border_color(Theme::line()).text_color(Theme::text_secondary()).hover(|s| s.bg(Theme::hover()))).on_click(this.on(Cmd::ScreenFilter(key.to_string()), cx)).child(text)
         };
-        let mut bar: Vec<AnyElement> = vec![part(0, "", tf!("全部 {}", "All {}", all.len()), self, cx).into_any_element()];
+        let mut bar: Vec<AnyElement> = vec![part(0, "", tf!("全部 {}", "All {}", all), self, cx).into_any_element()];
         bar.extend(parts.iter().enumerate().map(|(n, (key, name, count))| part(n + 1, key, format!("{name} {count}"), self, cx).into_any_element()));
         // The suggestions are confirmed together on a page of their own: all of them (the decided papers back in the queue too), or the verdict on show.
-        let confirming = if SCREENINGS.iter().any(|(key, _)| *key == filter) { confirmable.iter().filter(|(_, s)| s.verdict == filter).count() } else { confirmable.len() };
+        let confirming = SCREENINGS.iter().position(|(key, _)| *key == filter).map_or(standing.confirmable.iter().sum(), |at| standing.confirmable[at]);
         let confirm = (confirming > 0 && !screen.running()).then(|| {
             let text = if SCREENINGS.iter().any(|(key, _)| *key == filter) { tf!("确认这 {confirming} 条「{}」", "Confirm {confirming} “{}” suggestions", label(&SCREENINGS, filter)) } else { tf!("确认 {confirming} 条建议", "Confirm {confirming} suggestions") };
             // Once the assistant has nothing left to read, confirming is what comes next.
@@ -156,7 +153,7 @@ impl Workspace {
             (_, 0) => tf!("让助手判断 {waiting} 篇", "Ask assistant to screen {waiting} papers"),
             _ => tf!("按当前目标判断 {waiting} 篇", "Screen {waiting} under current criteria"),
         };
-        let rows: Vec<AnyElement> = queue.iter().take(SHOWN).map(|paper| self.render_screen_row(paper, lib.suggestions.get(&paper.id), lib.screen_group(&paper.id), lib.selected.as_deref() == Some(paper.id.as_str()), screen.reading.contains(&paper.id), cx)).collect();
+        let rows: Vec<AnyElement> = queue.iter().take(SHOWN).map(|paper| self.render_screen_row(paper, lib.suggestions.get(&paper.id), lib.screen_group(paper), lib.selected.as_deref() == Some(paper.id.as_str()), screen.reading.contains(&paper.id), cx)).collect();
         let titles: Vec<String> = screen.reading.iter().filter_map(|id| lib.paper(id)).map(|p| p.title.clone()).collect();
         let chips = parts.len() > 1 || parts.first().is_some_and(|(key, _, _)| *key != "none");
         let order = self.render_screen_order(cx);
@@ -362,7 +359,7 @@ impl Workspace {
     pub(crate) fn render_screen_beside(&self, paper: &Paper, cx: &mut Context<Self>) -> Div {
         let lib = self.lib.as_ref().unwrap();
         let suggestion = lib.suggestions.get(&paper.id);
-        let group = lib.screen_group(&paper.id);
+        let group = lib.screen_group(paper);
         let decided = paper.screening != "pending";
         let advice = self.render_advice(paper, true, cx);
         // The decision: every choice is there, the suggested one stands out.

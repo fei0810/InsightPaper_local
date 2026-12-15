@@ -1738,6 +1738,7 @@ impl Workspace {
                     .child(note(t("所有文献库都在这个文件夹下，每个文献库是其中的一个子文件夹。改到别的目录后，首页显示那个目录里的文献库；原目录里的文献库不会被移动。"))),
             )
             .child(group(Some(t("启动")), vec![row(t("回到上次的界面"), Some(t("打开应用时回到上次离开的文献库、页面和文献；关闭后总是从首页开始。").into()), switch("restore-session", self.settings.restore_session).on_click(self.on(Cmd::ToggleRestoreSession, cx))).into_any_element()]))
+            .child(group(Some(t("助手")), vec![row(t("没做完就离开时，对话浮在右下角"), Some(t("助手还在做事时离开「助手」页，对话变成右下角的小窗，做完留着给你看。小窗顶上的图钉让它做完以后也一直开着。").into()), switch("follow-at-work", self.settings.follow_at_work).on_click(self.on(Cmd::Follow(crate::follow::Do::Auto), cx))).into_any_element()]))
             .when(crate::background::SUPPORTED, |d| {
                 let detail = if cfg!(target_os = "macos") { t("关闭窗口后应用留在程序坞中，检索同步、筛选和导入照常进行；点程序坞图标回到窗口，⌘Q 退出。") } else { t("关闭窗口后应用留在通知区域，检索同步、筛选和导入照常进行；点托盘图标回到窗口，在它的菜单里退出。") };
                 d.child(group(Some(t("后台")), vec![row(t("关闭窗口后在后台运行"), Some(detail.into()), switch("keep-running", self.settings.keep_running).on_click(self.on(Cmd::ToggleKeepRunning, cx))).into_any_element()]))

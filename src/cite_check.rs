@@ -212,7 +212,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let ready: Vec<String> = (0..lib.cite_checks.checks.len()).filter(|at| citecheck::ready(&lib.cite_checks.states(*at))).map(|at| lib.cite_checks.checks[at].id.clone()).filter(|id| !lib.cite_checks.held.contains(id)).collect();
         let Some(first) = ready.first().cloned() else { return };
-        let on_show = lib.info.draft || lib.page == Page::Ask;
+        let on_show = lib.info.draft || lib.assistant_shown();
         lib.cite_checks.held.extend(ready);
         let chat = &lib.library_chat;
         let free = !chat.busy && chat.history.is_none() && (chat.messages.is_empty() || lib.info.draft);

@@ -46,6 +46,8 @@ impl Render for Workspace {
         } else {
             self.render_home(cx)
         };
+        // 助手's conversation over a page that is not its own (follow.rs).
+        let follow = self.render_follow(window, cx);
         // A question box asked for the keyboard and not drawn this frame does not take it later (#205).
         if let Some(lib) = self.lib.as_mut() { lib.focus_box = None }
         // An element says only when the pointer comes or goes: once the folded filters are not drawn, nothing would say it went.
@@ -139,6 +141,7 @@ impl Render for Workspace {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_paths(paths.paths().to_vec(), window, cx)))
 
             .child(page)
+            .children(follow)
             // 新手引导: the step on show, over the page and under whatever is opened over it (tour.rs).
             .children(self.render_tour(cx))
             // Once a version, until put away: where the guide is found again (tour.rs).
