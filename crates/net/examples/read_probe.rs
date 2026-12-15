@@ -9,7 +9,7 @@
 //!
 //!     cargo run -p wisp_net --example read_probe -- --base http://127.0.0.1:3425/v1 --model deepseek/deepseek-flash
 //!         [--protocol openai|anthropic|responses] [--key …] [--effort off] [--steps 8] [--context 128000]
-//!         [--ask <question>]…
+//!         [--ask <question>]… [--library <name>] [--code <path to wisp>]
 //!
 //! Each paper says something in one part only that its abstract does not (how its seedlings were grown, how much
 //! shorter the mutant's roots were, what it was sequenced on, what it could not show), so an answer is judged by
@@ -20,13 +20,21 @@
 //! `--ask`, once for each question, asks those instead, in one conversation, and prints each answer whole with
 //! nothing judged: what a model says and calls when asked something else of these papers (to see a figure of one,
 //! say), before and after a change to what it is told.
+//!
+//! `--library <name>` asks of a library that is there instead of the made-up one: one of the data folder
+//! `WISP_STUDY_HOME` names (a folder kept apart; without the variable it is refused, so the person's own libraries
+//! are never asked of), with no full text in the documents. It is for what three papers cannot show: a question of
+//! thousands of records (who published most, how many a year). `--code <path to wisp>` switches on the plugin that
+//! runs code a model wrote (`execute_code`), as a person would in 设置, with that `wisp` for its code to call: each
+//! run's code is printed. With `--ask`, every call is printed with its arguments and how long its answer was.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use wisp_core::ai::{self, ChatEvent, Profile, Protocol, Scope};
 use wisp_core::compact;
 use wisp_core::libraries::{self, LibraryInfo};
 use wisp_core::model::{Paper, PaperFile};
+use wisp_core::plugin;
 use wisp_core::store::Store;
 use wisp_core::tools;
 
@@ -64,6 +72,10 @@ struct Options {
     steps: usize,
     /// Questions asked in place of `ASKS`, their answers printed whole.
     asks: Vec<String>,
+    /// A library of the data folder `WISP_STUDY_HOME` names, asked of in place of the made-up one.
+    library: Option<String>,
+    /// The `wisp` the code a model wrote may call: with it the plugin that runs code is switched on.
+    code: Option<PathBuf>,
 }
 
 fn options() -> Result<Options, String> {
@@ -83,7 +95,7 @@ fn options() -> Result<Options, String> {
     let api_key = take("key").or_else(|| std::env::var("WISP_PROBE_KEY").ok()).unwrap_or_else(|| if local { "local".into() } else { String::new() });
     let profile = Profile { protocol, base_url, model, api_key, effort: take("effort").unwrap_or_default(), proxy: take("proxy").unwrap_or_else(|| if local { "direct".into() } else { String::new() }), context: number("context", compact::DEFAULT_WINDOW as u64)? as usize, ..Default::default() };
     let asks = words.iter().enumerate().filter(|(_, word)| *word == "--ask").filter_map(|(at, _)| words.get(at + 1)).cloned().collect();
-    Ok(Options { profile, steps: number("steps", 8)? as usize, asks })
+    Ok(Options { profile, steps: number("steps", 8)? as usize, asks, library: take("library"), code: take("code").map(PathBuf::from) })
 }
 
 /// An error of the engine as a sentence, its causes with it.
@@ -151,8 +163,27 @@ fn seed(root: &Path) -> Result<(LibraryInfo, Store, BTreeMap<String, (PaperFile,
 }
 
 fn probe(options: &Options, root: &Path) -> Result<(), String> {
-    let (info, mut store, texts) = seed(root)?;
+    let (info, mut store, texts) = match &options.library {
+        Some(name) => {
+            // Only of a folder kept apart: the person's own libraries are not for a probe to read and send.
+            if std::env::var("WISP_STUDY_HOME").map_or(true, |home| home.trim().is_empty()) { return Err("--library asks of a library of the data folder WISP_STUDY_HOME names: set it to a folder kept apart".into()) }
+            let info = tools::find_library(&wisp_core::settings::default_root(), name)?;
+            let store = Store::open(&info.dir).map_err(said)?;
+            (info, store, BTreeMap::new())
+        }
+        None => seed(root)?,
+    };
     let papers = store.list_papers().map_err(said)?;
+    // The plugin that runs code, switched on as in 设置 › 自定义 › 插件, in a folder of its own.
+    let code = match &options.code {
+        Some(_) => {
+            let dir = root.join("plugins");
+            plugin::install_builtin(&dir)?;
+            plugin::tools(&plugin::list(&dir), &[plugin::BUILTIN.to_string()], &plugin::Runtime::default())
+        }
+        None => vec![],
+    };
+    let outside: Vec<wisp_core::connector::Tool> = code.iter().map(|(tool, _)| tool.clone()).collect();
     let (profile, protocol) = (&options.profile, options.profile.protocol);
     // Built once, with the first question, as the window does.
     let none: &[&str] = &[];
@@ -174,7 +205,7 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
         for step in 0..options.steps {
             sent += 1;
             let offered = tools::table(&catalog, &[], &serde_json::to_string(&wire).unwrap_or_default());
-            if step == 0 { table.offer(&offered, &[]) } else { table.add(&offered) }
+            if step == 0 { table.offer(&offered, &outside) } else { table.add(&offered) }
             let request = ai::chat_request_with(profile, &ctx, &wire, &[], table.tools())?;
             let (events, heard) = async_channel::unbounded();
             wisp_net::stream_chat(request, protocol, events);
@@ -202,6 +233,18 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
             let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
             let mut results = vec![];
             for call in turn.calls {
+                let shown = call.args.as_ref().map_or_else(Clone::clone, |args| args.to_string());
+                // A tool of the plugin: the code is run in its work folder, with the library and the `wisp` to call it by.
+                if let Some((_, run)) = code.iter().find(|(tool, _)| tool.name == call.name) {
+                    let ran = call.args.clone().and_then(|args| {
+                        if let Some(code) = args["code"].as_str() { println!("    ┌ {}\n{}\n    └", args["language"].as_str().unwrap_or(""), code.lines().map(|line| format!("    │ {line}")).collect::<Vec<_>>().join("\n")) }
+                        wisp_net::plugin::run(run, &args, &run.env(Some(&info.id), options.code.as_deref()), &call.id)
+                    });
+                    if !options.asks.is_empty() { println!("    {} → {}", call.name, ran.as_ref().map_or_else(|error| format!("failed: {}", error.chars().take(600).collect::<String>()), |said| format!("{} bytes: {}", said.len(), said.chars().take(600).collect::<String>()))) }
+                    results.push(match ran { Ok(said) => (call.id, said, false), Err(error) => (call.id, error, true) });
+                    continue;
+                }
+                let name = call.name.clone();
                 let ended = call.args.clone().and_then(|mut args| {
                     // As the window does: a paper may be named by its label, and a result says each paper's.
                     ai::resolve_labels(&mut args, &ctx.sources);
@@ -210,6 +253,7 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
                     ai::add_labels(&mut value, &ctx.sources);
                     Ok(value)
                 });
+                if !options.asks.is_empty() { println!("    {name} {} → {}", shown.chars().take(300).collect::<String>(), ended.as_ref().map_or_else(|error| format!("failed: {error}"), |value| format!("{} bytes", tools::output_text(value).len()))) }
                 results.push(match ended {
                     Ok(value) => {
                         let output = tools::output_text(&value);
@@ -244,7 +288,7 @@ fn main() {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("{error}\n\nread_probe --base <address> --model <name> [--key <key>] [--protocol openai|anthropic|responses] [--effort <level>] [--steps 8] [--context 128000] [--ask <question>]…");
+            eprintln!("{error}\n\nread_probe --base <address> --model <name> [--key <key>] [--protocol openai|anthropic|responses] [--effort <level>] [--steps 8] [--context 128000] [--ask <question>]… [--library <name>] [--code <path to wisp>]");
             std::process::exit(2);
         }
     };
